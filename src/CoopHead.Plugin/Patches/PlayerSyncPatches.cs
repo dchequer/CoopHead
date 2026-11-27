@@ -1,0 +1,390 @@
+using CoopHead.Core.Net;
+using CoopHead.Plugin.Session;
+using CoopHead.Plugin.Sync;
+using HarmonyLib;
+using UnityEngine;
+
+namespace CoopHead.Plugin.Patches
+{
+    [HarmonyPatch(typeof(LevelPlayerMotor))]
+    internal static class LevelPlayerMotorSyncPatches
+    {
+        private static bool IsRemote(LevelPlayerMotor m)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && m != null && m.player != null && m.player.id == session.RemotePlayerId;
+        }
+
+        [HarmonyPatch("FixedUpdate")]
+        [HarmonyPrefix]
+        private static bool FixedUpdate_Prefix(LevelPlayerMotor __instance)
+        {
+            return !IsRemote(__instance);
+        }
+    }
+
+    [HarmonyPatch(typeof(PlanePlayerMotor))]
+    internal static class PlanePlayerMotorSyncPatches
+    {
+        private static bool IsRemote(PlanePlayerMotor m)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && m != null && m.player != null && m.player.id == session.RemotePlayerId;
+        }
+
+        [HarmonyPatch("FixedUpdate")]
+        [HarmonyPrefix]
+        private static bool FixedUpdate_Prefix(PlanePlayerMotor __instance)
+        {
+            return !IsRemote(__instance);
+        }
+    }
+
+    [HarmonyPatch(typeof(MapPlayerMotor))]
+    internal static class MapPlayerMotorSyncPatches
+    {
+        [HarmonyPatch("Update")]
+        [HarmonyPrefix]
+        private static bool Update_Prefix(MapPlayerMotor __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || __instance == null || __instance.player == null)
+            {
+                return true;
+            }
+            return __instance.player.id != session.RemotePlayerId;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapPlayerAnimationController))]
+    internal static class MapPlayerAnimSyncPatches
+    {
+        [HarmonyPatch("Update")]
+        [HarmonyPrefix]
+        private static bool Update_Prefix(MapPlayerAnimationController __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || __instance == null || __instance.player == null)
+            {
+                return true;
+            }
+            return __instance.player.id != session.RemotePlayerId;
+        }
+    }
+
+    [HarmonyPatch(typeof(LevelPlayerWeaponManager))]
+    internal static class LevelWeaponSyncPatches
+    {
+        private static bool IsRemote(LevelPlayerWeaponManager mgr)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && mgr != null && mgr.player != null && mgr.player.id == session.RemotePlayerId;
+        }
+
+        private static bool ShouldEmit(LevelPlayerWeaponManager mgr)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && mgr != null && mgr.player != null && mgr.player.id == session.LocalPlayerId;
+        }
+
+        [HarmonyPatch("HandleWeaponFiring")]
+        [HarmonyPrefix]
+        private static bool HandleWeaponFiring_Prefix(LevelPlayerWeaponManager __instance) => !IsRemote(__instance);
+
+        [HarmonyPatch("HandleWeaponSwitch")]
+        [HarmonyPrefix]
+        private static bool HandleWeaponSwitch_Prefix(LevelPlayerWeaponManager __instance) => !IsRemote(__instance);
+
+        [HarmonyPatch("StartBasic")]
+        [HarmonyPostfix]
+        private static void StartBasic_Postfix(LevelPlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartBasic);
+        }
+
+        [HarmonyPatch("EndBasic")]
+        [HarmonyPostfix]
+        private static void EndBasic_Postfix(LevelPlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.EndBasic);
+        }
+
+        [HarmonyPatch("SwitchWeapon")]
+        [HarmonyPostfix]
+        private static void SwitchWeapon_Postfix(LevelPlayerWeaponManager __instance, Weapon weapon)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.SwitchWeapon, (int)weapon);
+        }
+
+        [HarmonyPatch("StartEx")]
+        [HarmonyPostfix]
+        private static void StartEx_Postfix(LevelPlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartEx);
+        }
+
+        [HarmonyPatch("FireEx")]
+        [HarmonyPostfix]
+        private static void FireEx_Postfix(LevelPlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.FireEx);
+        }
+
+        [HarmonyPatch("EndEx")]
+        [HarmonyPostfix]
+        private static void EndEx_Postfix(LevelPlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.EndEx);
+        }
+
+        [HarmonyPatch("StartSuper")]
+        [HarmonyPostfix]
+        private static void StartSuper_Postfix(LevelPlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartSuper);
+        }
+
+        [HarmonyPatch("EndSuper")]
+        [HarmonyPostfix]
+        private static void EndSuper_Postfix(LevelPlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.EndSuper);
+        }
+    }
+
+    [HarmonyPatch(typeof(PlanePlayerWeaponManager))]
+    internal static class PlaneWeaponSyncPatches
+    {
+        private static bool IsRemote(PlanePlayerWeaponManager mgr)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && mgr != null && mgr.player != null && mgr.player.id == session.RemotePlayerId;
+        }
+
+        private static bool ShouldEmit(PlanePlayerWeaponManager mgr)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && mgr != null && mgr.player != null && mgr.player.id == session.LocalPlayerId;
+        }
+
+        [HarmonyPatch("CheckBasic")]
+        [HarmonyPrefix]
+        private static bool CheckBasic_Prefix(PlanePlayerWeaponManager __instance) => !IsRemote(__instance);
+
+        [HarmonyPatch("CheckEx")]
+        [HarmonyPrefix]
+        private static bool CheckEx_Prefix(PlanePlayerWeaponManager __instance) => !IsRemote(__instance);
+
+        [HarmonyPatch("HandleWeaponSwitch")]
+        [HarmonyPrefix]
+        private static bool HandleWeaponSwitch_Prefix(PlanePlayerWeaponManager __instance) => !IsRemote(__instance);
+
+        [HarmonyPatch("StartBasic")]
+        [HarmonyPostfix]
+        private static void StartBasic_Postfix(PlanePlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartBasic);
+        }
+
+        [HarmonyPatch("EndBasic")]
+        [HarmonyPostfix]
+        private static void EndBasic_Postfix(PlanePlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.EndBasic);
+        }
+
+        [HarmonyPatch("SwitchWeapon")]
+        [HarmonyPostfix]
+        private static void SwitchWeapon_Postfix(PlanePlayerWeaponManager __instance, Weapon weapon)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.SwitchWeapon, (int)weapon);
+        }
+
+        [HarmonyPatch("StartEx")]
+        [HarmonyPostfix]
+        private static void StartEx_Postfix(PlanePlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartEx);
+        }
+
+        [HarmonyPatch("StartSuper")]
+        [HarmonyPostfix]
+        private static void StartSuper_Postfix(PlanePlayerWeaponManager __instance)
+        {
+            if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartSuper);
+        }
+    }
+
+    [HarmonyPatch(typeof(LevelPlayerParryController))]
+    internal static class LevelParrySyncPatches
+    {
+        [HarmonyPatch("StartParry")]
+        [HarmonyPostfix]
+        private static void StartParry_Postfix(LevelPlayerParryController __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && __instance.player != null && __instance.player.id == session.LocalPlayerId)
+            {
+                PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartParry);
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlanePlayerParryController))]
+    internal static class PlaneParrySyncPatches
+    {
+        [HarmonyPatch("StartParry")]
+        [HarmonyPostfix]
+        private static void StartParry_Postfix(PlanePlayerParryController __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && __instance.player != null && __instance.player.id == session.LocalPlayerId)
+            {
+                PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartParry);
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerDamageReceiver))]
+    internal static class PlayerDamageSyncPatches
+    {
+        [HarmonyPatch("TakeDamage")]
+        [HarmonyPrefix]
+        private static bool TakeDamage_Prefix(PlayerDamageReceiver __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            {
+                return true;
+            }
+            AbstractPlayerController p = GameAccess.PlayerDamageReceiverPlayer?.GetValue(__instance) as AbstractPlayerController;
+            if (p != null && p.id == session.RemotePlayerId)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        [HarmonyPatch("TakeDamage")]
+        [HarmonyPostfix]
+        private static void TakeDamage_Postfix(PlayerDamageReceiver __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            {
+                return;
+            }
+            AbstractPlayerController p = GameAccess.PlayerDamageReceiverPlayer?.GetValue(__instance) as AbstractPlayerController;
+            if (p != null && p.id == session.LocalPlayerId)
+            {
+                PlayerSyncController.Instance?.SendLocalHealthState(p);
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerStatsManager))]
+    internal static class PlayerStatsSyncPatches
+    {
+        private static void EmitLocalHealth(PlayerStatsManager stats)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && stats != null && stats.basePlayer != null && stats.basePlayer.id == session.LocalPlayerId)
+            {
+                PlayerSyncController.Instance?.SendLocalHealthState(stats.basePlayer);
+            }
+        }
+
+        [HarmonyPatch("OnParry")]
+        [HarmonyPostfix]
+        private static void OnParry_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
+
+        [HarmonyPatch("OnEx")]
+        [HarmonyPostfix]
+        private static void OnEx_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
+
+        [HarmonyPatch("OnSuper")]
+        [HarmonyPostfix]
+        private static void OnSuper_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
+
+        [HarmonyPatch("OnStatsDeath")]
+        [HarmonyPostfix]
+        private static void OnStatsDeath_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
+
+        [HarmonyPatch("OnPreRevive")]
+        [HarmonyPostfix]
+        private static void OnPreRevive_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
+
+        [HarmonyPatch("OnRevive")]
+        [HarmonyPostfix]
+        private static void OnRevive_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
+
+        [HarmonyPatch("OnPartnerStealHealth")]
+        [HarmonyPostfix]
+        private static void OnPartnerStealHealth_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
+    }
+
+    [HarmonyPatch(typeof(PlayerDeathEffect))]
+    internal static class PlayerDeathEffectSyncPatches
+    {
+        [HarmonyPatch("Init", new[] { typeof(PlayerId), typeof(PlayerInput), typeof(Vector2), typeof(int), typeof(PlayerMode), typeof(bool) })]
+        [HarmonyPostfix]
+        private static void Init_Postfix(PlayerDeathEffect __instance, PlayerId playerId)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive)
+            {
+                PlayerSyncController.Instance?.RegisterDeathEffect(__instance, playerId);
+            }
+        }
+
+        [HarmonyPatch("OnDestroy")]
+        [HarmonyPostfix]
+        private static void OnDestroy_Postfix(PlayerDeathEffect __instance)
+        {
+            PlayerSyncController.Instance?.UnregisterDeathEffect(__instance);
+        }
+
+        [HarmonyPatch("OnParrySwitch")]
+        [HarmonyPostfix]
+        private static void OnParrySwitch_Postfix(PlayerDeathEffect __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            {
+                return;
+            }
+            PlayerId deadId = (PlayerId)GameAccess.DeathEffectPlayerId.GetValue(__instance);
+            PlayerSyncController.Instance?.SendPlayerRevived(deadId, __instance.transform.position, isSteal: false);
+        }
+
+        [HarmonyPatch("ReviveOutOfFrame")]
+        [HarmonyPrefix]
+        private static bool ReviveOutOfFrame_Prefix(PlayerDeathEffect __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            {
+                return true;
+            }
+            // Only the dead player's owner reads Jump input for out-of-frame steal revive.
+            PlayerId deadId = (PlayerId)GameAccess.DeathEffectPlayerId.GetValue(__instance);
+            return deadId == session.LocalPlayerId;
+        }
+
+        [HarmonyPatch("ReviveOutOfFrame")]
+        [HarmonyPostfix]
+        private static void ReviveOutOfFrame_Postfix(PlayerDeathEffect __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            {
+                return;
+            }
+            PlayerId deadId = (PlayerId)GameAccess.DeathEffectPlayerId.GetValue(__instance);
+            if (deadId == session.LocalPlayerId)
+            {
+                PlayerSyncController.Instance?.SendPlayerRevived(deadId, __instance.transform.position, isSteal: true);
+            }
+        }
+    }
+}
