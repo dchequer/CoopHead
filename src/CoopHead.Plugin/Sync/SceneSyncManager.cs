@@ -1,0 +1,372 @@
+using CoopHead.Core.Net;
+using CoopHead.Plugin.Save;
+using CoopHead.Plugin.Session;
+using UnityEngine;
+
+namespace CoopHead.Plugin.Sync
+{
+    public sealed class SceneSyncManager : MonoBehaviour
+    {
+        private const float BarrierTimeoutSec = 8.0f;
+
+        private CoopSessionManager _session;
+        private bool _waitingForPartnerReady;
+        private float _barrierStartRealtime;
+        private bool _partnerSceneReady;
+
+        public static SceneSyncManager Instance { get; private set; }
+        public static bool IsApplyingRemoteSceneCommand { get; internal set; }
+        public static bool IsApplyingRemotePauseCommand { get; internal set; }
+        public static bool AllowLocalOutExecution { get; internal set; }
+        public static int CurrentLevelSeed { get; private set; } = 12345;
+
+        public void Initialize(CoopSessionManager session)
+        {
+            Instance = this;
+            _session = session;
+            _session.RegisterHandler(PacketType.SceneTransitionRequest, OnSceneTransitionRequest);
+            _session.RegisterHandler(PacketType.SceneTransitionExecute, OnSceneTransitionExecute);
+            _session.RegisterHandler(PacketType.SceneLoadedReady, OnSceneLoadedReady);
+            _session.RegisterHandler(PacketType.PauseStateChanged, OnPauseStateChanged);
+            _session.OnSessionEnded += OnSessionEnded;
+        }
+
+        private void OnSessionEnded(string reason)
+        {
+            _waitingForPartnerReady = false;
+            _partnerSceneReady = false;
+            IsApplyingRemoteSceneCommand = false;
+            IsApplyingRemotePauseCommand = false;
+            AllowLocalOutExecution = false;
+        }
+
+        private void Update()
+        {
+            if (_waitingForPartnerReady)
+            {
+                bool timedOut = Time.realtimeSinceStartup - _barrierStartRealtime >= BarrierTimeoutSec;
+                if (_partnerSceneReady || timedOut)
+                {
+                    if (timedOut)
+                    {
+                        _session.Log?.LogWarning("SceneLoadedReady barrier timed out; opening iris.");
+                    }
+                    ReleaseSceneOut();
+                }
+            }
+        }
+
+        public void RequestSceneTransition(
+            SceneTransitionKind kind,
+            string sceneName,
+            int enumValue,
+            SceneLoader.Transition transStart,
+            SceneLoader.Transition transEnd,
+            SceneLoader.Icon icon,
+            SceneLoader.Context context)
+        {
+            if (_session == null || !_session.IsActive)
+            {
+                return;
+            }
+
+            bool isGauntlet = context is GauntletContext;
+            bool gauntletComplete = isGauntlet && ((GauntletContext)context).complete;
+            byte levelMode = (byte)Level.CurrentMode;
+
+            if (_session.IsHost)
+            {
+                // When Host starts from Slot Select, ensure Guest receives the chosen Save Slot BEFORE scene load executes.
+                // Note: SlotSelectScreen.EnterGame() sets PlayerData.inGame = true AFTER SceneLoader.LoadScene(), so pass forceInGame: true.
+                if (SceneLoader.SceneName == "scene_slot_select" || SceneLoader.SceneName == "scene_title")
+                {
+                    SaveSyncManager.Instance?.SendFullSaveToGuest(includeSceneLoad: false, forceInGame: true);
+                }
+
+                int seed = UnityEngine.Random.Range(int.MinValue, int.MaxValue);
+                BroadcastAndExecute(kind, sceneName, enumValue, transStart, transEnd, icon, isGauntlet, gauntletComplete, levelMode, seed);
+            }
+            else
+            {
+                PacketWriter w = new PacketWriter(96);
+                w.WriteByte((byte)kind);
+                w.WriteString(sceneName ?? string.Empty);
+                w.WriteInt32(enumValue);
+                w.WriteInt32((int)transStart);
+                w.WriteInt32((int)transEnd);
+                w.WriteInt32((int)icon);
+                w.WriteBool(isGauntlet);
+                w.WriteBool(gauntletComplete);
+                w.WriteByte(levelMode);
+                _session.Send(PacketType.SceneTransitionRequest, w, SendMode.Reliable);
+            }
+        }
+
+        public void ExecuteRemoteSceneName(string sceneName, int seed)
+        {
+            CurrentLevelSeed = seed;
+            UnityEngine.Random.InitState(seed);
+            _partnerSceneReady = false;
+            _waitingForPartnerReady = false;
+
+            IsApplyingRemoteSceneCommand = true;
+            try
+            {
+                SceneLoader.LoadScene(
+                    sceneName,
+                    SceneLoader.Transition.Iris,
+                    SceneLoader.Transition.Iris,
+                    SceneLoader.Icon.Hourglass,
+                    null);
+            }
+            finally
+            {
+                IsApplyingRemoteSceneCommand = false;
+            }
+        }
+
+        public bool HandleLocalOutAttempt()
+        {
+            if (_session == null || !_session.IsActive || AllowLocalOutExecution)
+            {
+                return true;
+            }
+
+            SendSceneLoadedReady();
+            if (_partnerSceneReady)
+            {
+                _partnerSceneReady = false;
+                return true;
+            }
+
+            _waitingForPartnerReady = true;
+            _barrierStartRealtime = Time.realtimeSinceStartup;
+            return false;
+        }
+
+        public void BroadcastPauseState(bool paused)
+        {
+            if (_session == null || !_session.IsActive || IsApplyingRemotePauseCommand)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(4);
+            w.WriteBool(paused);
+            _session.Send(PacketType.PauseStateChanged, w, SendMode.Reliable);
+        }
+
+        private void SendSceneLoadedReady()
+        {
+            PacketWriter w = new PacketWriter(16);
+            w.WriteString(SceneLoader.SceneName ?? string.Empty);
+            _session.Send(PacketType.SceneLoadedReady, w, SendMode.Reliable);
+        }
+
+        private void ReleaseSceneOut()
+        {
+            _waitingForPartnerReady = false;
+            _partnerSceneReady = false;
+            if (SceneLoader.Exists && SceneLoader.instance != null)
+            {
+                AllowLocalOutExecution = true;
+                try
+                {
+                    GameAccess.SceneLoaderOut?.Invoke(SceneLoader.instance, null);
+                }
+                finally
+                {
+                    AllowLocalOutExecution = false;
+                }
+            }
+        }
+
+        private void BroadcastAndExecute(
+            SceneTransitionKind kind,
+            string sceneName,
+            int enumValue,
+            SceneLoader.Transition transStart,
+            SceneLoader.Transition transEnd,
+            SceneLoader.Icon icon,
+            bool isGauntlet,
+            bool gauntletComplete,
+            byte levelMode,
+            int seed)
+        {
+            PacketWriter w = new PacketWriter(96);
+            w.WriteByte((byte)kind);
+            w.WriteString(sceneName ?? string.Empty);
+            w.WriteInt32(enumValue);
+            w.WriteInt32((int)transStart);
+            w.WriteInt32((int)transEnd);
+            w.WriteInt32((int)icon);
+            w.WriteBool(isGauntlet);
+            w.WriteBool(gauntletComplete);
+            w.WriteByte(levelMode);
+            w.WriteInt32(seed);
+            _session.Send(PacketType.SceneTransitionExecute, w, SendMode.Reliable);
+
+            SceneLoader.Context ctx = isGauntlet ? new GauntletContext(gauntletComplete) : null;
+            ExecuteTransitionLocally(kind, sceneName, enumValue, transStart, transEnd, icon, ctx, (Level.Mode)levelMode, seed);
+        }
+
+        private void OnSceneTransitionRequest(PacketReader reader)
+        {
+            if (!_session.IsHost)
+            {
+                return;
+            }
+
+            SceneTransitionKind kind = (SceneTransitionKind)reader.ReadByte();
+            string sceneName = reader.ReadString();
+            int enumValue = reader.ReadInt32();
+            SceneLoader.Transition transStart = (SceneLoader.Transition)reader.ReadInt32();
+            SceneLoader.Transition transEnd = (SceneLoader.Transition)reader.ReadInt32();
+            SceneLoader.Icon icon = (SceneLoader.Icon)reader.ReadInt32();
+            bool isGauntlet = reader.ReadBool();
+            bool gauntletComplete = reader.ReadBool();
+            byte levelMode = reader.ReadByte();
+
+            if (SceneLoader.CurrentlyLoading)
+            {
+                return;
+            }
+
+            int seed = UnityEngine.Random.Range(int.MinValue, int.MaxValue);
+            BroadcastAndExecute(kind, sceneName, enumValue, transStart, transEnd, icon, isGauntlet, gauntletComplete, levelMode, seed);
+        }
+
+        private void OnSceneTransitionExecute(PacketReader reader)
+        {
+            if (_session.IsHost)
+            {
+                return;
+            }
+
+            SceneTransitionKind kind = (SceneTransitionKind)reader.ReadByte();
+            string sceneName = reader.ReadString();
+            int enumValue = reader.ReadInt32();
+            SceneLoader.Transition transStart = (SceneLoader.Transition)reader.ReadInt32();
+            SceneLoader.Transition transEnd = (SceneLoader.Transition)reader.ReadInt32();
+            SceneLoader.Icon icon = (SceneLoader.Icon)reader.ReadInt32();
+            bool isGauntlet = reader.ReadBool();
+            bool gauntletComplete = reader.ReadBool();
+            byte levelMode = reader.ReadByte();
+            int seed = reader.ReadInt32();
+
+            SceneLoader.Context ctx = isGauntlet ? new GauntletContext(gauntletComplete) : null;
+            ExecuteTransitionLocally(kind, sceneName, enumValue, transStart, transEnd, icon, ctx, (Level.Mode)levelMode, seed);
+        }
+
+        private void ExecuteTransitionLocally(
+            SceneTransitionKind kind,
+            string sceneName,
+            int enumValue,
+            SceneLoader.Transition transStart,
+            SceneLoader.Transition transEnd,
+            SceneLoader.Icon icon,
+            SceneLoader.Context context,
+            Level.Mode levelMode,
+            int seed)
+        {
+            CurrentLevelSeed = seed;
+            UnityEngine.Random.InitState(seed);
+            _partnerSceneReady = false;
+            _waitingForPartnerReady = false;
+
+            if (PauseManager.state == PauseManager.State.Paused)
+            {
+                PauseManager.Unpause();
+            }
+
+            Level.SetCurrentMode(levelMode);
+
+            IsApplyingRemoteSceneCommand = true;
+            try
+            {
+                switch (kind)
+                {
+                    case SceneTransitionKind.SceneName:
+                        SceneLoader.LoadScene(sceneName, transStart, transEnd, icon, context);
+                        break;
+                    case SceneTransitionKind.Level:
+                        SceneLoader.LoadLevel((Levels)enumValue, transStart, icon, context);
+                        break;
+                    case SceneTransitionKind.DicePalaceLevel:
+                        SceneLoader.LoadDicePalaceLevel((DicePalaceLevels)enumValue);
+                        break;
+                    case SceneTransitionKind.ReloadLevel:
+                        SceneLoader.ReloadLevel();
+                        break;
+                    case SceneTransitionKind.LoadLastMap:
+                        SceneLoader.LoadLastMap();
+                        break;
+                }
+            }
+            finally
+            {
+                IsApplyingRemoteSceneCommand = false;
+            }
+        }
+
+        private void OnSceneLoadedReady(PacketReader reader)
+        {
+            reader.ReadString();
+            _partnerSceneReady = true;
+        }
+
+        private void OnPauseStateChanged(PacketReader reader)
+        {
+            bool paused = reader.ReadBool();
+            IsApplyingRemotePauseCommand = true;
+            try
+            {
+                if (paused)
+                {
+                    if (PauseManager.state != PauseManager.State.Paused)
+                    {
+                        AbstractPauseGUI[] guis = FindObjectsOfType<AbstractPauseGUI>();
+                        bool toggled = false;
+                        for (int i = 0; i < guis.Length; i++)
+                        {
+                            if (guis[i] != null && !(guis[i] is AbstractEquipUI) && guis[i].state == AbstractPauseGUI.State.Unpaused)
+                            {
+                                GameAccess.PauseGuiPause?.Invoke(guis[i], null);
+                                toggled = true;
+                                break;
+                            }
+                        }
+                        if (!toggled)
+                        {
+                            PauseManager.Pause();
+                        }
+                    }
+                }
+                else
+                {
+                    if (PauseManager.state == PauseManager.State.Paused)
+                    {
+                        AbstractPauseGUI[] guis = FindObjectsOfType<AbstractPauseGUI>();
+                        bool toggled = false;
+                        for (int i = 0; i < guis.Length; i++)
+                        {
+                            if (guis[i] != null && !(guis[i] is AbstractEquipUI) && guis[i].state == AbstractPauseGUI.State.Paused)
+                            {
+                                GameAccess.PauseGuiUnpause?.Invoke(guis[i], null);
+                                toggled = true;
+                                break;
+                            }
+                        }
+                        if (!toggled)
+                        {
+                            PauseManager.Unpause();
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                IsApplyingRemotePauseCommand = false;
+            }
+        }
+    }
+}

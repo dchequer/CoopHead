@@ -1,0 +1,239 @@
+using CoopHead.Plugin.Session;
+using HarmonyLib;
+using Rewired;
+
+namespace CoopHead.Plugin.Patches
+{
+    [HarmonyPatch(typeof(PlayerInput))]
+    internal static class PlayerInputPatches
+    {
+        private static bool IsRemote(PlayerInput instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && instance != null && instance.playerId == session.RemotePlayerId;
+        }
+
+        [HarmonyPatch("Init")]
+        [HarmonyPostfix]
+        private static void Init_Postfix(PlayerInput __instance, PlayerId playerId)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive)
+            {
+                return;
+            }
+            GameAccess.PlayerInputActionsBacking?.SetValue(__instance, PlayerManager.GetPlayerInput(playerId));
+        }
+
+        [HarmonyPatch("GetAxis")]
+        [HarmonyPrefix]
+        private static bool GetAxis_Prefix(PlayerInput __instance, ref float __result)
+        {
+            if (IsRemote(__instance))
+            {
+                __result = 0f;
+                return false;
+            }
+            return true;
+        }
+
+        [HarmonyPatch("GetAxisInt")]
+        [HarmonyPrefix]
+        private static bool GetAxisInt_Prefix(PlayerInput __instance, ref int __result)
+        {
+            if (IsRemote(__instance))
+            {
+                __result = 0;
+                return false;
+            }
+            return true;
+        }
+
+        [HarmonyPatch("GetButton")]
+        [HarmonyPrefix]
+        private static bool GetButton_Prefix(PlayerInput __instance, ref bool __result)
+        {
+            if (IsRemote(__instance))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(CupheadInput.AnyPlayerInput))]
+    internal static class AnyPlayerInputPatches
+    {
+        private static bool ShouldFilter(out Rewired.Player localHardware)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive)
+            {
+                localHardware = ReInput.players.GetPlayer(0);
+                return localHardware != null;
+            }
+            localHardware = null;
+            return false;
+        }
+
+        private static bool IsLocalPlayerDead(CupheadInput.AnyPlayerInput instance)
+        {
+            bool checkIfDead = GameAccess.AnyPlayerCheckIfDead != null && (bool)GameAccess.AnyPlayerCheckIfDead.GetValue(instance);
+            if (!checkIfDead)
+            {
+                return false;
+            }
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null)
+            {
+                return false;
+            }
+            AbstractPlayerController localPlayer = PlayerManager.GetPlayer(session.LocalPlayerId);
+            return localPlayer != null && localPlayer.IsDead;
+        }
+
+        [HarmonyPatch("GetButton")]
+        [HarmonyPrefix]
+        private static bool GetButton_Prefix(CupheadInput.AnyPlayerInput __instance, CupheadButton button, ref bool __result)
+        {
+            if (!ShouldFilter(out Rewired.Player p)) return true;
+            if (InterruptingPrompt.IsInterrupting() || IsLocalPlayerDead(__instance))
+            {
+                __result = false;
+                return false;
+            }
+            __result = p.GetButton((int)button);
+            return false;
+        }
+
+        [HarmonyPatch("GetButtonDown")]
+        [HarmonyPrefix]
+        private static bool GetButtonDown_Prefix(CupheadInput.AnyPlayerInput __instance, CupheadButton button, ref bool __result)
+        {
+            if (!ShouldFilter(out Rewired.Player p)) return true;
+            if (InterruptingPrompt.IsInterrupting() || IsLocalPlayerDead(__instance))
+            {
+                __result = false;
+                return false;
+            }
+            __result = p.GetButtonDown((int)button);
+            return false;
+        }
+
+        [HarmonyPatch("GetButtonUp")]
+        [HarmonyPrefix]
+        private static bool GetButtonUp_Prefix(CupheadInput.AnyPlayerInput __instance, CupheadButton button, ref bool __result)
+        {
+            if (!ShouldFilter(out Rewired.Player p)) return true;
+            if (InterruptingPrompt.IsInterrupting() || IsLocalPlayerDead(__instance))
+            {
+                __result = false;
+                return false;
+            }
+            __result = p.GetButtonUp((int)button);
+            return false;
+        }
+
+        [HarmonyPatch("GetActionButtonDown")]
+        [HarmonyPrefix]
+        private static bool GetActionButtonDown_Prefix(CupheadInput.AnyPlayerInput __instance, ref bool __result)
+        {
+            if (!ShouldFilter(out Rewired.Player p)) return true;
+            if (InterruptingPrompt.IsInterrupting() || IsLocalPlayerDead(__instance))
+            {
+                __result = false;
+                return false;
+            }
+            __result = p.GetButtonDown((int)CupheadButton.Accept);
+            return false;
+        }
+
+        [HarmonyPatch("GetAnyButtonDown")]
+        [HarmonyPrefix]
+        private static bool GetAnyButtonDown_Prefix(CupheadInput.AnyPlayerInput __instance, ref bool __result)
+        {
+            if (!ShouldFilter(out Rewired.Player p)) return true;
+            if (InterruptingPrompt.IsInterrupting() || IsLocalPlayerDead(__instance))
+            {
+                __result = false;
+                return false;
+            }
+            __result = p.GetAnyButtonDown();
+            return false;
+        }
+
+        [HarmonyPatch("GetAnyButtonHeld")]
+        [HarmonyPrefix]
+        private static bool GetAnyButtonHeld_Prefix(CupheadInput.AnyPlayerInput __instance, ref bool __result)
+        {
+            if (!ShouldFilter(out Rewired.Player p)) return true;
+            if (InterruptingPrompt.IsInterrupting() || IsLocalPlayerDead(__instance))
+            {
+                __result = false;
+                return false;
+            }
+            __result = p.GetAnyButton();
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapEquipUICard))]
+    internal static class MapEquipUICardInputPatches
+    {
+        [HarmonyPatch("Init")]
+        [HarmonyPostfix]
+        private static void Init_Postfix(MapEquipUICard __instance, PlayerId id)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive)
+            {
+                return;
+            }
+            GameAccess.EquipCardPlayerInput?.SetValue(__instance, PlayerManager.GetPlayerInput(id));
+        }
+
+        [HarmonyPatch("HandleInput")]
+        [HarmonyPrefix]
+        private static bool HandleInput_Prefix(MapEquipUICard __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive)
+            {
+                return true;
+            }
+            PlayerId id = (PlayerId)GameAccess.EquipCardPlayerId.GetValue(__instance);
+            return id == session.LocalPlayerId;
+        }
+    }
+
+    [HarmonyPatch(typeof(ShopScenePlayer))]
+    internal static class ShopScenePlayerInputPatches
+    {
+        [HarmonyPatch("Start")]
+        [HarmonyPostfix]
+        private static void Start_Postfix(ShopScenePlayer __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive)
+            {
+                return;
+            }
+            PlayerId id = (PlayerId)GameAccess.ShopPlayerId.GetValue(__instance);
+            GameAccess.ShopPlayerInput?.SetValue(__instance, PlayerManager.GetPlayerInput(id));
+        }
+
+        [HarmonyPatch("Update")]
+        [HarmonyPrefix]
+        private static void Update_Prefix(ShopScenePlayer __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive)
+            {
+                return;
+            }
+            PlayerId id = (PlayerId)GameAccess.ShopPlayerId.GetValue(__instance);
+            GameAccess.ShopPlayerInput?.SetValue(__instance, PlayerManager.GetPlayerInput(id));
+        }
+    }
+}
