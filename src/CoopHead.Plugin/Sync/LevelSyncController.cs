@@ -1,0 +1,562 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using CoopHead.Core.Net;
+using CoopHead.Plugin.Session;
+using HarmonyLib;
+using UnityEngine;
+
+namespace CoopHead.Plugin.Sync
+{
+    public sealed class LevelSyncController : MonoBehaviour
+    {
+        private sealed class BossPropsDescriptor
+        {
+            public FieldInfo PropertiesField;
+            public FieldInfo CurrentHealthField;
+            public FieldInfo StateIndexField;
+            public FieldInfo OnStateChangeField;
+        }
+
+        private static readonly Dictionary<Type, BossPropsDescriptor> PropsCache = new Dictionary<Type, BossPropsDescriptor>();
+
+        private readonly Dictionary<int, DamageReceiver> _receiversById = new Dictionary<int, DamageReceiver>();
+        private readonly Dictionary<DamageReceiver, int> _idsByReceiver = new Dictionary<DamageReceiver, int>();
+        private readonly Dictionary<string, List<DamageReceiver>> _receiversByKey = new Dictionary<string, List<DamageReceiver>>();
+        private int _nextReceiverId = 1;
+        private float _lastSentBossHealth = float.NaN;
+        private int _lastSentBossState = -1;
+        private float _nextBossHealthSyncTime;
+
+        private CoopSessionManager _session;
+
+        public static LevelSyncController Instance { get; private set; }
+        public static bool IsApplyingAuthoritativeDamage { get; internal set; }
+        public static bool IsApplyingAuthoritativeOutcome { get; internal set; }
+        public static bool HasPendingTargetOverride { get; private set; }
+        public static PlayerId PendingTargetOverride { get; private set; }
+
+        public void Initialize(CoopSessionManager session)
+        {
+            Instance = this;
+            _session = session;
+            _session.RegisterHandler(PacketType.DealDamageToTarget, OnDealDamageToTarget);
+            _session.RegisterHandler(PacketType.AuthoritativeReceiverHit, OnAuthoritativeReceiverHit);
+            _session.RegisterHandler(PacketType.BossHealthSync, OnBossHealthSync);
+            _session.RegisterHandler(PacketType.BossPhaseSync, OnBossPhaseSync);
+            _session.RegisterHandler(PacketType.BossTargetSelected, OnBossTargetSelected);
+            _session.RegisterHandler(PacketType.ObjectParried, OnObjectParried);
+            _session.RegisterHandler(PacketType.LevelOutcome, OnLevelOutcome);
+        }
+
+        public void ResetSceneRegistry()
+        {
+            _receiversById.Clear();
+            _idsByReceiver.Clear();
+            _receiversByKey.Clear();
+            _nextReceiverId = 1;
+            _lastSentBossHealth = float.NaN;
+            _lastSentBossState = -1;
+            _nextBossHealthSyncTime = 0f;
+            HasPendingTargetOverride = false;
+        }
+
+        private void Update()
+        {
+            if (_session == null || !_session.IsActive || !_session.IsHost || Level.Current == null)
+            {
+                return;
+            }
+
+            if (Time.realtimeSinceStartup < _nextBossHealthSyncTime)
+            {
+                return;
+            }
+
+            if (TryGetBossProps(out object _, out BossPropsDescriptor _, out int stateIndex, out float currentHealth))
+            {
+                if (stateIndex != _lastSentBossState || Mathf.Abs(currentHealth - _lastSentBossHealth) > 0.01f)
+                {
+                    _lastSentBossState = stateIndex;
+                    _lastSentBossHealth = currentHealth;
+                    _nextBossHealthSyncTime = Time.realtimeSinceStartup + 0.15f;
+
+                    PacketWriter w = new PacketWriter(12);
+                    w.WriteInt32(stateIndex);
+                    w.WriteSingle(currentHealth);
+                    _session.Send(PacketType.BossHealthSync, w, SendMode.Reliable);
+                }
+            }
+        }
+
+        public void RegisterReceiver(DamageReceiver receiver)
+        {
+            if (receiver == null || receiver is PlayerDamageReceiver || _idsByReceiver.ContainsKey(receiver))
+            {
+                return;
+            }
+
+            int id = _nextReceiverId++;
+            string key = BuildReceiverKey(receiver);
+            _receiversById[id] = receiver;
+            _idsByReceiver[receiver] = id;
+
+            if (!_receiversByKey.TryGetValue(key, out List<DamageReceiver> list))
+            {
+                list = new List<DamageReceiver>();
+                _receiversByKey[key] = list;
+            }
+            list.Add(receiver);
+        }
+
+        public int GetReceiverId(DamageReceiver receiver)
+        {
+            if (receiver != null && _idsByReceiver.TryGetValue(receiver, out int id))
+            {
+                return id;
+            }
+            return 0;
+        }
+
+        public static string BuildReceiverKey(DamageReceiver receiver)
+        {
+            if (receiver == null)
+            {
+                return string.Empty;
+            }
+            Transform t = receiver.transform;
+            string name = t.name ?? "Receiver";
+            Transform p = t.parent;
+            return p != null ? p.name + "/" + name : name;
+        }
+
+        public void SendGuestDamageRequest(DamageReceiver receiver, float damage, DamageDealer.DamageSource source, DamageDealer.Direction dir, Vector2 origin, float stoneTime)
+        {
+            if (_session == null || !_session.IsActive || _session.IsHost || receiver == null)
+            {
+                return;
+            }
+
+            int id = GetReceiverId(receiver);
+            string key = BuildReceiverKey(receiver);
+            Vector2 pos = receiver.transform.position;
+
+            PacketWriter w = new PacketWriter(64);
+            w.WriteInt32(id);
+            w.WriteString(key);
+            w.WriteSingle(pos.x);
+            w.WriteSingle(pos.y);
+            w.WriteSingle(damage);
+            w.WriteInt32((int)source);
+            w.WriteInt32((int)dir);
+            w.WriteSingle(origin.x);
+            w.WriteSingle(origin.y);
+            w.WriteSingle(stoneTime);
+            _session.Send(PacketType.DealDamageToTarget, w, SendMode.Reliable);
+        }
+
+        public void BroadcastAuthoritativeReceiverHit(DamageReceiver receiver, DamageDealer.DamageInfo info)
+        {
+            if (_session == null || !_session.IsActive || !_session.IsHost || receiver == null || info == null)
+            {
+                return;
+            }
+
+            int id = GetReceiverId(receiver);
+            string key = BuildReceiverKey(receiver);
+            Vector2 pos = receiver.transform.position;
+            bool hasBossProps = TryGetBossProps(out object _, out BossPropsDescriptor _, out int stateIndex, out float currentHealth);
+
+            PacketWriter w = new PacketWriter(76);
+            w.WriteInt32(id);
+            w.WriteString(key);
+            w.WriteSingle(pos.x);
+            w.WriteSingle(pos.y);
+            w.WriteSingle(info.damage);
+            w.WriteInt32((int)info.damageSource);
+            w.WriteInt32((int)info.direction);
+            w.WriteSingle(info.origin.x);
+            w.WriteSingle(info.origin.y);
+            w.WriteSingle(info.stoneTime);
+            w.WriteBool(hasBossProps);
+            if (hasBossProps)
+            {
+                w.WriteInt32(stateIndex);
+                w.WriteSingle(currentHealth);
+            }
+            _session.Send(PacketType.AuthoritativeReceiverHit, w, SendMode.Reliable);
+        }
+
+        public void BroadcastBossPhaseChange()
+        {
+            if (_session == null || !_session.IsActive || !_session.IsHost)
+            {
+                return;
+            }
+            int nextSeed = UnityEngine.Random.Range(int.MinValue, int.MaxValue);
+            UnityEngine.Random.InitState(nextSeed);
+
+            bool hasBossProps = TryGetBossProps(out object _, out BossPropsDescriptor _, out int stateIndex, out float currentHealth);
+            if (hasBossProps)
+            {
+                _lastSentBossState = stateIndex;
+                _lastSentBossHealth = currentHealth;
+            }
+
+            PacketWriter w = new PacketWriter(20);
+            w.WriteInt32(nextSeed);
+            w.WriteBool(hasBossProps);
+            if (hasBossProps)
+            {
+                w.WriteInt32(stateIndex);
+                w.WriteSingle(currentHealth);
+            }
+            _session.Send(PacketType.BossPhaseSync, w, SendMode.Reliable);
+        }
+
+        public void BroadcastTargetSelection(PlayerId targetId)
+        {
+            if (_session == null || !_session.IsActive || !_session.IsHost)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(4);
+            w.WriteByte((byte)targetId);
+            _session.Send(PacketType.BossTargetSelected, w, SendMode.Reliable);
+        }
+
+        public void BroadcastObjectParried(string key, Vector2 pos, PlayerId parrier)
+        {
+            if (_session == null || !_session.IsActive || IsApplyingAuthoritativeOutcome)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(48);
+            w.WriteString(key ?? string.Empty);
+            w.WriteSingle(pos.x);
+            w.WriteSingle(pos.y);
+            w.WriteByte((byte)parrier);
+            _session.Send(PacketType.ObjectParried, w, SendMode.Reliable);
+        }
+
+        public void BroadcastLevelOutcome(bool won)
+        {
+            if (_session == null || !_session.IsActive || !_session.IsHost)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(4);
+            w.WriteBool(won);
+            _session.Send(PacketType.LevelOutcome, w, SendMode.Reliable);
+        }
+
+        private void OnDealDamageToTarget(PacketReader reader)
+        {
+            if (!_session.IsHost)
+            {
+                return;
+            }
+
+            DamageReceiver receiver = ReadAndResolveReceiver(reader, out DamageDealer.DamageInfo info);
+            if (receiver != null && receiver.enabled)
+            {
+                receiver.TakeDamage(info);
+            }
+        }
+
+        private void OnAuthoritativeReceiverHit(PacketReader reader)
+        {
+            if (_session.IsHost)
+            {
+                return;
+            }
+
+            DamageReceiver receiver = ReadAndResolveReceiver(reader, out DamageDealer.DamageInfo info);
+            bool hasBossProps = reader.ReadBool();
+            int hostStateIndex = hasBossProps ? reader.ReadInt32() : 0;
+            float hostHealth = hasBossProps ? reader.ReadSingle() : 0f;
+
+            if (receiver != null)
+            {
+                // Keep Guest boss health aligned before applying hit so DealDamage triggers states in lockstep with Host.
+                if (hasBossProps && TryGetBossProps(out object propsObj, out BossPropsDescriptor desc, out int guestState, out float guestHp))
+                {
+                    if (hostHealth > 0f && guestState <= hostStateIndex)
+                    {
+                        desc.CurrentHealthField?.SetValue(propsObj, hostHealth + info.damage);
+                    }
+                }
+
+                IsApplyingAuthoritativeDamage = true;
+                try
+                {
+                    receiver.TakeDamage(info);
+                }
+                finally
+                {
+                    IsApplyingAuthoritativeDamage = false;
+                }
+            }
+
+            if (hasBossProps)
+            {
+                ApplyAuthoritativeBossHealthAndPhase(hostStateIndex, hostHealth);
+            }
+        }
+
+        private void OnBossHealthSync(PacketReader reader)
+        {
+            int hostStateIndex = reader.ReadInt32();
+            float hostHealth = reader.ReadSingle();
+            if (_session.IsHost)
+            {
+                return;
+            }
+            ApplyAuthoritativeBossHealthAndPhase(hostStateIndex, hostHealth);
+        }
+
+        private void OnBossPhaseSync(PacketReader reader)
+        {
+            int nextSeed = reader.ReadInt32();
+            UnityEngine.Random.InitState(nextSeed);
+
+            bool hasBossProps = reader.ReadBool();
+            int hostStateIndex = hasBossProps ? reader.ReadInt32() : 0;
+            float hostHealth = hasBossProps ? reader.ReadSingle() : 0f;
+
+            if (!_session.IsHost && hasBossProps)
+            {
+                ApplyAuthoritativeBossHealthAndPhase(hostStateIndex, hostHealth);
+            }
+        }
+
+        private static bool TryGetBossProps(out object propsObj, out BossPropsDescriptor desc, out int stateIndex, out float currentHealth)
+        {
+            propsObj = null;
+            desc = null;
+            stateIndex = 0;
+            currentHealth = 0f;
+
+            Level lvl = Level.Current;
+            if (lvl == null)
+            {
+                return false;
+            }
+
+            Type lvlType = lvl.GetType();
+            if (!PropsCache.TryGetValue(lvlType, out desc))
+            {
+                FieldInfo propsField = AccessTools.Field(lvlType, "properties");
+                if (propsField != null && !propsField.IsStatic)
+                {
+                    Type pType = propsField.FieldType;
+                    FieldInfo chField = FindFieldInHierarchy(pType, "<CurrentHealth>k__BackingField");
+                    FieldInfo siField = FindFieldInHierarchy(pType, "stateIndex");
+                    FieldInfo scField = FindFieldInHierarchy(pType, "OnStateChange");
+                    if (chField != null && siField != null)
+                    {
+                        desc = new BossPropsDescriptor
+                        {
+                            PropertiesField = propsField,
+                            CurrentHealthField = chField,
+                            StateIndexField = siField,
+                            OnStateChangeField = scField
+                        };
+                    }
+                }
+                PropsCache[lvlType] = desc;
+            }
+
+            if (desc == null)
+            {
+                return false;
+            }
+
+            propsObj = desc.PropertiesField.GetValue(lvl);
+            if (propsObj == null)
+            {
+                return false;
+            }
+
+            stateIndex = (int)desc.StateIndexField.GetValue(propsObj);
+            currentHealth = (float)desc.CurrentHealthField.GetValue(propsObj);
+            return true;
+        }
+
+        private static FieldInfo FindFieldInHierarchy(Type t, string name)
+        {
+            while (t != null)
+            {
+                FieldInfo fi = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (fi != null)
+                {
+                    return fi;
+                }
+                t = t.BaseType;
+            }
+            return null;
+        }
+
+        private static void ApplyAuthoritativeBossHealthAndPhase(int hostStateIndex, float hostHealth)
+        {
+            if (!TryGetBossProps(out object propsObj, out BossPropsDescriptor desc, out int guestState, out float _))
+            {
+                return;
+            }
+
+            // Never let Guest local health reach <= 0 and call WinInstantly; Wait for Host's LevelOutcome(true).
+            float clampedHealth = Mathf.Max(0.01f, hostHealth);
+            desc.CurrentHealthField.SetValue(propsObj, clampedHealth);
+
+            if (guestState < hostStateIndex)
+            {
+                Action onStateChange = desc.OnStateChangeField?.GetValue(propsObj) as Action;
+                for (int next = guestState + 1; next <= hostStateIndex; next++)
+                {
+                    desc.StateIndexField.SetValue(propsObj, next);
+                    onStateChange?.Invoke();
+                }
+            }
+            else if (guestState > hostStateIndex)
+            {
+                desc.StateIndexField.SetValue(propsObj, hostStateIndex);
+            }
+        }
+
+        private DamageReceiver ReadAndResolveReceiver(PacketReader reader, out DamageDealer.DamageInfo info)
+        {
+            int id = reader.ReadInt32();
+            string key = reader.ReadString();
+            float rx = reader.ReadSingle();
+            float ry = reader.ReadSingle();
+            float damage = reader.ReadSingle();
+            DamageDealer.DamageSource source = (DamageDealer.DamageSource)reader.ReadInt32();
+            DamageDealer.Direction dir = (DamageDealer.Direction)reader.ReadInt32();
+            float ox = reader.ReadSingle();
+            float oy = reader.ReadSingle();
+            float stoneTime = reader.ReadSingle();
+
+            info = new DamageDealer.DamageInfo(damage, dir, new Vector2(ox, oy), source);
+            if (stoneTime > 0f)
+            {
+                info.SetStoneTime(stoneTime);
+            }
+
+            if (id > 0 && _receiversById.TryGetValue(id, out DamageReceiver exact) && exact != null && BuildReceiverKey(exact) == key)
+            {
+                return exact;
+            }
+
+            if (!string.IsNullOrEmpty(key) && _receiversByKey.TryGetValue(key, out List<DamageReceiver> list))
+            {
+                DamageReceiver closest = null;
+                float bestDist = float.MaxValue;
+                Vector2 targetPos = new Vector2(rx, ry);
+                for (int i = 0; i < list.Count; i++)
+                {
+                    DamageReceiver cand = list[i];
+                    if (cand == null) continue;
+                    float dist = ((Vector2)cand.transform.position - targetPos).sqrMagnitude;
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        closest = cand;
+                    }
+                }
+                if (closest != null)
+                {
+                    return closest;
+                }
+            }
+
+            return null;
+        }
+
+        private void OnBossTargetSelected(PacketReader reader)
+        {
+            PendingTargetOverride = (PlayerId)reader.ReadByte();
+            HasPendingTargetOverride = true;
+        }
+
+        public static bool ConsumeTargetOverride(out PlayerId targetId)
+        {
+            if (HasPendingTargetOverride)
+            {
+                targetId = PendingTargetOverride;
+                HasPendingTargetOverride = false;
+                return true;
+            }
+            targetId = PlayerId.PlayerOne;
+            return false;
+        }
+
+        private void OnObjectParried(PacketReader reader)
+        {
+            string key = reader.ReadString();
+            float x = reader.ReadSingle();
+            float y = reader.ReadSingle();
+            PlayerId parrierId = (PlayerId)reader.ReadByte();
+
+            AbstractPlayerController parrier = PlayerManager.GetPlayer(parrierId);
+            if (parrier == null)
+            {
+                return;
+            }
+
+            Vector2 pos = new Vector2(x, y);
+            AbstractLevelEntity[] entities = FindObjectsOfType<AbstractLevelEntity>();
+            AbstractLevelEntity best = null;
+            float bestDist = 40000f;
+            for (int i = 0; i < entities.Length; i++)
+            {
+                AbstractLevelEntity e = entities[i];
+                if (e == null || !e.canParry) continue;
+                float d = ((Vector2)e.transform.position - pos).sqrMagnitude;
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = e;
+                }
+            }
+
+            if (best != null)
+            {
+                IsApplyingAuthoritativeOutcome = true;
+                try
+                {
+                    best.OnParry(parrier);
+                }
+                finally
+                {
+                    IsApplyingAuthoritativeOutcome = false;
+                }
+            }
+        }
+
+        private void OnLevelOutcome(PacketReader reader)
+        {
+            if (_session.IsHost || Level.Current == null)
+            {
+                return;
+            }
+
+            bool won = reader.ReadBool();
+            IsApplyingAuthoritativeOutcome = true;
+            try
+            {
+                if (won)
+                {
+                    GameAccess.LevelOnWin?.Invoke(Level.Current, null);
+                }
+                else
+                {
+                    GameAccess.LevelOnLose?.Invoke(Level.Current, null);
+                }
+            }
+            finally
+            {
+                IsApplyingAuthoritativeOutcome = false;
+            }
+        }
+    }
+}
