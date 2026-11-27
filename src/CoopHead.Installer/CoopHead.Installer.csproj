@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>CoopHeadInstaller</AssemblyName>
+    <RootNamespace>CoopHead.Installer</RootNamespace>
+    <Version>0.1.0</Version>
+    <BepInExZipPath>$(IntermediateOutputPath)BepInEx_win_x64_5.4.23.6.zip</BepInExZipPath>
+    <BepInExUrl>https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip</BepInExUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CoopHead.Core\CoopHead.Core.csproj" />
+  </ItemGroup>
+
+  <Target Name="BuildPluginAndBepInExPayloads" BeforeTargets="AssignTargetPaths;PrepareResources">
+    <MSBuild Projects="..\CoopHead.Plugin\CoopHead.Plugin.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);CopyToCupheadPlugins=false"
+             RemoveProperties="RuntimeIdentifier;TargetFramework;SelfContained;PublishSingleFile" />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Condition="!Exists('$(BepInExZipPath)')"
+          Command="powershell -NoProfile -Command &quot;Invoke-WebRequest -Uri '$(BepInExUrl)' -OutFile '$(BepInExZipPath)'&quot;" />
+  </Target>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(BepInExZipPath)">
+      <LogicalName>CoopHead.Installer.Payloads.BepInEx_win_x64_5.4.23.6.zip</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\CoopHead.Plugin\bin\$(Configuration)\net35\CoopHead.Plugin.dll">
+      <LogicalName>CoopHead.Installer.Payloads.CoopHead.Plugin.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\CoopHead.Plugin\bin\$(Configuration)\net35\CoopHead.Core.dll">
+      <LogicalName>CoopHead.Installer.Payloads.CoopHead.Core.dll</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

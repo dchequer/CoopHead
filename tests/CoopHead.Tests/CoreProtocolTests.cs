@@ -1,0 +1,165 @@
+using CoopHead.Core.Net;
+using CoopHead.Core.Save;
+using Xunit;
+
+namespace CoopHead.Tests
+{
+    public class CoreProtocolTests
+    {
+        [Fact]
+        public void PacketIO_RoundTrips_AllPrimitivesAndSnapshots()
+        {
+            PlayerSnapshotData expected = new PlayerSnapshotData
+            {
+                Sequence = 42,
+                Mode = CoopPlayerMode.Plane,
+                PosX = -123.5f,
+                PosY = 77.25f,
+                VelX = 12.5f,
+                VelY = -4.25f,
+                LookX = 0,
+                LookY = 1,
+                TrueLookX = -1,
+                MoveX = 1,
+                MoveY = 0,
+                Grounded = false,
+                Ducking = true,
+                Dashing = false,
+                Shrunk = true,
+                GravityReversed = true,
+                IsShooting = true,
+                Locked = true,
+                WeaponId = 1460621839,
+                AnimStateHash = -991234,
+                AnimNormalizedTime = 0.625f
+            };
+
+            PacketWriter writer = new PacketWriter();
+            writer.WriteString("Hello CoopHead");
+            writer.WriteUInt64(76561198000000001UL);
+            expected.WriteTo(writer);
+
+            byte[] raw = writer.ToArray();
+            PacketReader reader = new PacketReader(raw, 0, raw.Length);
+
+            Assert.Equal("Hello CoopHead", reader.ReadString());
+            Assert.Equal(76561198000000001UL, reader.ReadUInt64());
+            PlayerSnapshotData actual = PlayerSnapshotData.ReadFrom(reader);
+
+            Assert.Equal(expected.Sequence, actual.Sequence);
+            Assert.Equal(expected.Mode, actual.Mode);
+            Assert.Equal(expected.PosX, actual.PosX);
+            Assert.Equal(expected.PosY, actual.PosY);
+            Assert.Equal(expected.VelX, actual.VelX);
+            Assert.Equal(expected.VelY, actual.VelY);
+            Assert.Equal(expected.LookX, actual.LookX);
+            Assert.Equal(expected.LookY, actual.LookY);
+            Assert.Equal(expected.TrueLookX, actual.TrueLookX);
+            Assert.Equal(expected.MoveX, actual.MoveX);
+            Assert.Equal(expected.MoveY, actual.MoveY);
+            Assert.Equal(expected.Grounded, actual.Grounded);
+            Assert.Equal(expected.Ducking, actual.Ducking);
+            Assert.Equal(expected.Dashing, actual.Dashing);
+            Assert.Equal(expected.Shrunk, actual.Shrunk);
+            Assert.Equal(expected.GravityReversed, actual.GravityReversed);
+            Assert.Equal(expected.IsShooting, actual.IsShooting);
+            Assert.Equal(expected.Locked, actual.Locked);
+            Assert.Equal(expected.WeaponId, actual.WeaponId);
+            Assert.Equal(expected.AnimStateHash, actual.AnimStateHash);
+            Assert.Equal(expected.AnimNormalizedTime, actual.AnimNormalizedTime);
+            Assert.Equal(0, reader.Remaining);
+        }
+
+        [Fact]
+        public void LocalUdpTransport_DeliversReliableOrderedPackets_EvenWithPacketLoss()
+        {
+            // Ephemeral high ports unlikely to collide
+            int hostPort = 39155;
+            int guestPort = 39156;
+
+            using var host = new LocalUdpTransport(true, hostPort, guestPort);
+            using var guest = new LocalUdpTransport(false, guestPort, hostPort);
+
+            host.Host("test");
+            guest.Join("127.0.0.1");
+            host.SimulatedDropRate = 0.25;
+            guest.SimulatedDropRate = 0.25;
+
+            var received = new List<int>();
+            for (int i = 0; i < 20; i++)
+            {
+                var w = new PacketWriter();
+                w.WriteInt32(i);
+                host.Send(PacketType.ShopPurchase, w.ToArray(), SendMode.Reliable);
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (received.Count < 20 && sw.ElapsedMilliseconds < 4000)
+            {
+                host.Poll((_, __) => { });
+                guest.Poll((type, reader) =>
+                {
+                    if (type == PacketType.ShopPurchase)
+                    {
+                        received.Add(reader.ReadInt32());
+                    }
+                });
+                Thread.Sleep(15);
+            }
+
+            Assert.Equal(Enumerable.Range(0, 20).ToList(), received);
+        }
+
+        [Fact]
+        public void SnapshotInterpolator_InterpolatesSmoothlyAndIgnoresStale()
+        {
+            var interp = new SnapshotInterpolator(interpolationDelaySec: 0.05, maxExtrapolationSec: 0.08);
+
+            interp.Push(new PlayerSnapshotData { Sequence = 1, Mode = CoopPlayerMode.Level, PosX = 0f, PosY = 10f }, 1.00);
+            interp.Push(new PlayerSnapshotData { Sequence = 3, Mode = CoopPlayerMode.Level, PosX = 100f, PosY = 20f }, 1.10);
+            // Out-of-order older packet should be ignored
+            interp.Push(new PlayerSnapshotData { Sequence = 2, Mode = CoopPlayerMode.Level, PosX = 999f, PosY = 999f }, 1.11);
+
+            // Render time at t=1.10 => 1.10 - 0.05 = 1.05 (halfway between 1.00 and 1.10)
+            bool ok = interp.TrySample(1.10, out var sampled);
+            Assert.True(ok);
+            Assert.InRange(sampled.PosX, 49.9f, 50.1f);
+            Assert.InRange(sampled.PosY, 14.9f, 15.1f);
+        }
+
+        [Fact]
+        public void ChunkTransferAndAssembler_ReassemblesMultiChunkUtf8Json()
+        {
+            string payload = new string('A', 20000) + "\"emoji\":\"☕\"";
+            var chunks = ChunkTransferBuilder.SplitString(payload, CoopProtocol.MaxSaveChunkBytes);
+            Assert.True(chunks.Count >= 2);
+
+            var assembler = new ChunkAssembler();
+            string? result = null;
+            // Deliver out of order (last chunk first)
+            for (int i = chunks.Count - 1; i >= 0; i--)
+            {
+                bool done = assembler.AddChunk(7, i, chunks.Count, chunks[i], out result);
+                Assert.Equal(i == 0, done);
+            }
+
+            Assert.Equal(payload, result);
+        }
+
+        [Fact]
+        public void SharedWalletRules_UnlocksBothAndDeductsSharedPurse()
+        {
+            var p1Unlocks = new List<int> { 100 };
+            var p2Unlocks = new List<int> { 100 };
+            int p1Money = 5;
+            int p2Money = 5;
+
+            SharedWalletRules.ApplySharedPurchase(p1Unlocks, p2Unlocks, 200, ref p1Money, ref p2Money, 4);
+
+            Assert.Contains(200, p1Unlocks);
+            Assert.Contains(200, p2Unlocks);
+            Assert.Equal(1, p1Money);
+            Assert.Equal(1, p2Money);
+        }
+    }
+}
