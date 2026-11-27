@@ -1,0 +1,172 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+
+namespace CoopHead.Plugin
+{
+    /// <summary>
+    /// Cached reflection accessors for non-public members in Assembly-CSharp,
+    /// avoiding runtime FieldAccessException / MethodAccessException on Unity 2017.4 Mono.
+    /// </summary>
+    internal static class GameAccess
+    {
+        private static readonly Type SteamManagerType = AccessTools.TypeByName("SteamManager");
+        private static readonly FieldInfo SteamInstanceField = SteamManagerType != null
+            ? AccessTools.Field(SteamManagerType, "s_instance")
+            : null;
+        private static readonly FieldInfo SteamInitializedField = SteamManagerType != null
+            ? AccessTools.Field(SteamManagerType, "m_bInitialized")
+            : null;
+
+        public static bool IsSteamInitialized()
+        {
+            if (SteamInstanceField == null || SteamInitializedField == null)
+            {
+                return false;
+            }
+            // Read s_instance directly without invoking SteamManager.get_Instance(),
+            // avoiding premature creation before Cuphead's persistent OnlineInterfaceSteam.Init().
+            object instance = SteamInstanceField.GetValue(null);
+            if (!(instance is UnityEngine.Object unityObj) || unityObj == null)
+            {
+                return false;
+            }
+            object val = SteamInitializedField.GetValue(instance);
+            return val is bool b && b;
+        }
+
+        // Level & Map
+        public static readonly FieldInfo LevelAllowMultiplayer = AccessTools.Field(typeof(Level), "allowMultiplayer");
+        public static readonly MethodInfo MapOnPlayerJoined = AccessTools.Method(typeof(Map), "OnPlayerJoined", new[] { typeof(PlayerId) });
+        public static readonly MethodInfo LevelOnWin = AccessTools.Method(typeof(Level), "zHack_OnWin");
+        public static readonly MethodInfo LevelOnLose = AccessTools.Method(typeof(Level), "_OnLose");
+
+        // PlayerManager
+        public static readonly FieldInfo PlayerManagerSlots = AccessTools.Field(typeof(PlayerManager), "playerSlots");
+        public static readonly Type PlayerSlotType = typeof(PlayerManager).GetNestedType("PlayerSlot", BindingFlags.Public | BindingFlags.NonPublic);
+        public static readonly FieldInfo SlotJoinState = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "joinState") : null;
+        public static readonly FieldInfo SlotDisconnectPlm = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "controllerDisconnectFromPlm") : null;
+        public static readonly Type JoinStateType = PlayerSlotType != null ? PlayerSlotType.GetNestedType("JoinState", BindingFlags.Public | BindingFlags.NonPublic) : null;
+        public static readonly object JoinStateJoined = JoinStateType != null ? Enum.Parse(JoinStateType, "Joined") : null;
+
+        // Input
+        public static readonly FieldInfo PlayerInputActionsBacking = AccessTools.Field(typeof(PlayerInput), "<actions>k__BackingField");
+        public static readonly FieldInfo AnyPlayerCheckIfDead = AccessTools.Field(typeof(CupheadInput.AnyPlayerInput), "checkIfDead");
+
+        // PlayerData
+        public static readonly FieldInfo PlayerDataInventories = AccessTools.Field(typeof(PlayerData), "inventories");
+        public static readonly FieldInfo PlayerDataDialoguerState = AccessTools.Field(typeof(PlayerData), "dialoguerState");
+        public static readonly MethodInfo PlayerDataLoadDialogue = AccessTools.Method(typeof(PlayerData), "LoadDialogueVariables");
+        public static readonly MethodInfo PlayerDataMigrate = AccessTools.Method(typeof(PlayerData), "Migrate");
+        public static readonly FieldInfo InvWeapons = AccessTools.Field(typeof(PlayerData.PlayerInventory), "_weapons");
+        public static readonly FieldInfo InvSupers = AccessTools.Field(typeof(PlayerData.PlayerInventory), "_supers");
+        public static readonly FieldInfo InvCharms = AccessTools.Field(typeof(PlayerData.PlayerInventory), "_charms");
+        public static readonly PropertyInfo SteamSavePathProp = AccessTools.Property(typeof(OnlineInterfaceSteam), "SavePath");
+
+        // Shop & Equip UI
+        public static readonly FieldInfo ShopPlayerOne = AccessTools.Field(typeof(ShopScene), "playerOne");
+        public static readonly FieldInfo ShopPlayerTwo = AccessTools.Field(typeof(ShopScene), "playerTwo");
+        public static readonly PropertyInfo ShopCurrentItem = AccessTools.Property(typeof(ShopScenePlayer), "CurrentItem");
+        public static readonly FieldInfo ShopPlayerId = AccessTools.Field(typeof(ShopScenePlayer), "player");
+        public static readonly FieldInfo ShopPlayerInput = AccessTools.Field(typeof(ShopScenePlayer), "input");
+        public static readonly MethodInfo ShopPlayerPurchase = AccessTools.Method(typeof(ShopScenePlayer), "Purchase");
+        public static readonly MethodInfo ShopPlayerExit = AccessTools.Method(typeof(ShopScenePlayer), "Exit");
+        public static readonly MethodInfo ShopPlayerUpdateSelection = AccessTools.Method(typeof(ShopScenePlayer), "UpdateSelection");
+
+        public static readonly FieldInfo EquipPlayerOne = AccessTools.Field(typeof(AbstractEquipUI), "playerOne");
+        public static readonly FieldInfo EquipPlayerTwo = AccessTools.Field(typeof(AbstractEquipUI), "playerTwo");
+        public static readonly FieldInfo EquipCardPlayerId = AccessTools.Field(typeof(MapEquipUICard), "playerID");
+        public static readonly FieldInfo EquipCardPlayerInput = AccessTools.Field(typeof(MapEquipUICard), "playerInput");
+        public static readonly MethodInfo EquipCardClose = AccessTools.Method(typeof(MapEquipUICard), "Close");
+        public static readonly MethodInfo EquipCardRotateToFront = AccessTools.Method(typeof(MapEquipUICard), "RotateToFront");
+        public static readonly PropertyInfo EquipSidePlayerId = AccessTools.Property(typeof(AbstractMapEquipUICardSide), "playerID");
+
+        // Scene & Pause
+        public static readonly MethodInfo SceneLoaderOut = AccessTools.Method(typeof(SceneLoader), "Out");
+        public static readonly MethodInfo PauseGuiPause = AccessTools.Method(typeof(AbstractPauseGUI), "Pause");
+        public static readonly MethodInfo PauseGuiUnpause = AccessTools.Method(typeof(AbstractPauseGUI), "Unpause");
+        public static readonly MethodInfo LevelCoinCollect = AccessTools.Method(typeof(LevelCoin), "Collect", new[] { typeof(PlayerId) });
+
+        // Players, Motors, Weapons, Stats, Damage
+        public static readonly FieldInfo LevelMotorLookDir = AccessTools.Field(typeof(LevelPlayerMotor), "<LookDirection>k__BackingField");
+        public static readonly FieldInfo LevelMotorTrueLookDir = AccessTools.Field(typeof(LevelPlayerMotor), "<TrueLookDirection>k__BackingField");
+        public static readonly FieldInfo LevelMotorMoveDir = AccessTools.Field(typeof(LevelPlayerMotor), "<MoveDirection>k__BackingField");
+        public static readonly FieldInfo LevelMotorGrounded = AccessTools.Field(typeof(LevelPlayerMotor), "<Grounded>k__BackingField");
+        public static readonly FieldInfo LevelMotorLocked = AccessTools.Field(typeof(LevelPlayerMotor), "<Locked>k__BackingField");
+        public static readonly FieldInfo LevelMotorGravRev = AccessTools.Field(typeof(LevelPlayerMotor), "<GravityReversed>k__BackingField");
+
+        public static readonly FieldInfo PlaneMotorMoveDir = AccessTools.Field(typeof(PlanePlayerMotor), "<MoveDirection>k__BackingField");
+        public static readonly FieldInfo MapMotorVelocity = AccessTools.Field(typeof(MapPlayerMotor), "<velocity>k__BackingField");
+        public static readonly FieldInfo MapAnimAxis = AccessTools.Field(typeof(MapPlayerAnimationController), "axis");
+        public static readonly FieldInfo MapAnimState = AccessTools.Field(typeof(MapPlayerAnimationController), "<state>k__BackingField");
+        public static readonly MethodInfo MapAnimSetDirRotation = AccessTools.Method(typeof(MapPlayerAnimationController), "SetDirectionRotation");
+
+        public static readonly FieldInfo LevelWeaponCurrent = AccessTools.Field(typeof(LevelPlayerWeaponManager), "currentWeapon");
+        public static readonly FieldInfo LevelWeaponBasic = AccessTools.Field(typeof(LevelPlayerWeaponManager), "basic");
+        public static readonly FieldInfo WeaponStateFiring = AccessTools.Field(typeof(LevelPlayerWeaponManager.WeaponState), "firing");
+        public static readonly MethodInfo LevelWeaponUpdateAim = AccessTools.Method(typeof(LevelPlayerWeaponManager), "UpdateAim");
+        public static readonly FieldInfo PlaneWeaponCurrent = AccessTools.Field(typeof(PlanePlayerWeaponManager), "currentWeapon");
+
+        public static readonly FieldInfo LevelWeaponPlayer = AccessTools.Field(typeof(AbstractLevelWeapon), "player");
+        public static readonly FieldInfo SpreadExChildPrefab = AccessTools.Field(typeof(PlayerLevelSpreadEx), "childPrefab");
+        public static readonly FieldInfo ExploderExplosionDamageDealer = AccessTools.Field(typeof(WeaponExploderProjectileExplosion), "damageDealer");
+        public static readonly FieldInfo ExploderExplosionWeapon = AccessTools.Field(typeof(WeaponExploderProjectileExplosion), "weapon");
+        public static readonly FieldInfo BombExplosionDamageDealer = AccessTools.Field(typeof(PlaneWeaponBombExplosion), "damageDealer");
+        public static readonly FieldInfo ChaliceBounceBallSuper = AccessTools.Field(typeof(PlayerSuperChaliceBounceBall), "super");
+        public static readonly FieldInfo AbstractSuperPlayer = AccessTools.Field(typeof(AbstractPlayerSuper), "player");
+
+        public static readonly FieldInfo DamageDealerTimers = AccessTools.Field(typeof(DamageDealer), "timers");
+        public static readonly FieldInfo DamageDealerTimersList = AccessTools.Field(typeof(DamageDealer), "timersList");
+        public static readonly FieldInfo DamageDealerPlayerId = AccessTools.Field(typeof(DamageDealer), "playerId");
+        public static readonly FieldInfo DamageDealerDamage = AccessTools.Field(typeof(DamageDealer), "damage");
+        public static readonly FieldInfo DamageDealerMultiplier = AccessTools.Field(typeof(DamageDealer), "damageMultiplier");
+        public static readonly FieldInfo DamageDealerRate = AccessTools.Field(typeof(DamageDealer), "damageRate");
+        public static readonly FieldInfo DamageDealerSource = AccessTools.Field(typeof(DamageDealer), "damageSource");
+        public static readonly FieldInfo DamageDealerDirection = AccessTools.Field(typeof(DamageDealer), "direction");
+        public static readonly FieldInfo DamageDealerOrigin = AccessTools.Field(typeof(DamageDealer), "origin");
+        public static readonly FieldInfo DamageDealerDamageTypes = AccessTools.Field(typeof(DamageDealer), "damageTypes");
+        public static readonly FieldInfo DamageDealerOnDealDamage = AccessTools.Field(typeof(DamageDealer), "OnDealDamage");
+        public static readonly FieldInfo DamageDealerDamageDealt = AccessTools.Field(typeof(DamageDealer), "<DamageDealt>k__BackingField");
+
+        public static readonly MethodInfo LevelStartBasic = AccessTools.Method(typeof(LevelPlayerWeaponManager), "StartBasic");
+        public static readonly MethodInfo LevelEndBasic = AccessTools.Method(typeof(LevelPlayerWeaponManager), "EndBasic");
+        public static readonly MethodInfo LevelSwitchWeapon = AccessTools.Method(typeof(LevelPlayerWeaponManager), "SwitchWeapon", new[] { typeof(Weapon) });
+        public static readonly MethodInfo LevelStartEx = AccessTools.Method(typeof(LevelPlayerWeaponManager), "StartEx");
+        public static readonly MethodInfo LevelFireEx = AccessTools.Method(typeof(LevelPlayerWeaponManager), "FireEx");
+        public static readonly MethodInfo LevelEndEx = AccessTools.Method(typeof(LevelPlayerWeaponManager), "EndEx");
+        public static readonly MethodInfo LevelStartSuper = AccessTools.Method(typeof(LevelPlayerWeaponManager), "StartSuper");
+        public static readonly MethodInfo LevelEndSuper = AccessTools.Method(typeof(LevelPlayerWeaponManager), "EndSuper");
+
+        public static readonly MethodInfo PlaneStartBasic = AccessTools.Method(typeof(PlanePlayerWeaponManager), "StartBasic");
+        public static readonly MethodInfo PlaneEndBasic = AccessTools.Method(typeof(PlanePlayerWeaponManager), "EndBasic");
+        public static readonly MethodInfo PlaneSwitchWeapon = AccessTools.Method(typeof(PlanePlayerWeaponManager), "SwitchWeapon", new[] { typeof(Weapon) });
+        public static readonly MethodInfo PlaneStartEx = AccessTools.Method(typeof(PlanePlayerWeaponManager), "StartEx");
+        public static readonly MethodInfo PlaneStartSuper = AccessTools.Method(typeof(PlanePlayerWeaponManager), "StartSuper");
+
+        public static readonly MethodInfo LevelStartParry = AccessTools.Method(typeof(LevelPlayerParryController), "StartParry");
+        public static readonly MethodInfo PlaneStartParry = AccessTools.Method(typeof(PlanePlayerParryController), "StartParry");
+
+        public static readonly FieldInfo StatsSuperMeter = AccessTools.Field(typeof(PlayerStatsManager), "<SuperMeter>k__BackingField");
+        public static readonly FieldInfo StatsDeaths = AccessTools.Field(typeof(PlayerStatsManager), "<Deaths>k__BackingField");
+        public static readonly MethodInfo StatsOnDeath = AccessTools.Method(typeof(PlayerStatsManager), "OnStatsDeath");
+        public static readonly MethodInfo StatsOnPreRevive = AccessTools.Method(typeof(PlayerStatsManager), "OnPreRevive");
+        public static readonly MethodInfo StatsOnRevive = AccessTools.Method(typeof(PlayerStatsManager), "OnRevive");
+        public static readonly MethodInfo StatsOnPartnerStealHealth = AccessTools.Method(typeof(PlayerStatsManager), "OnPartnerStealHealth");
+
+        public static readonly FieldInfo LevelDeathEffect = AccessTools.Field(typeof(LevelPlayerController), "deathEffect");
+        public static readonly FieldInfo PlaneDeathEffect = AccessTools.Field(typeof(PlanePlayerController), "deathEffect");
+        public static readonly MethodInfo LevelPlayerOnDeath = AccessTools.Method(typeof(LevelPlayerController), "OnDeath", new[] { typeof(PlayerId) });
+        public static readonly MethodInfo PlanePlayerOnDeath = AccessTools.Method(typeof(PlanePlayerController), "OnDeath", new[] { typeof(PlayerId) });
+        public static readonly MethodInfo PlayerOnPreRevive = AccessTools.Method(typeof(AbstractPlayerController), "OnPreRevive", new[] { typeof(UnityEngine.Vector3) });
+        public static readonly MethodInfo PlayerOnRevive = AccessTools.Method(typeof(AbstractPlayerController), "OnRevive", new[] { typeof(UnityEngine.Vector3) });
+        public static readonly MethodInfo LevelPlayerOnChaliceRevive = AccessTools.Method(typeof(LevelPlayerMotor), "OnChaliceRevive");
+
+        public static readonly FieldInfo PlayerDamageReceiverPlayer = AccessTools.Field(typeof(PlayerDamageReceiver), "player");
+        public static readonly FieldInfo DeathEffectPlayerId = AccessTools.Field(typeof(PlayerDeathEffect), "playerId");
+        public static readonly FieldInfo DeathEffectExiting = AccessTools.Field(typeof(PlayerDeathEffect), "exiting");
+        public static readonly FieldInfo DeathEffectOnReviveEvent = AccessTools.Field(typeof(PlayerDeathEffect), "OnReviveEvent");
+        public static readonly MethodInfo DeathEffectOnParrySwitch = AccessTools.Method(typeof(PlayerDeathEffect), "OnParrySwitch");
+        public static readonly MethodInfo DeathEffectReviveOutOfFrame = AccessTools.Method(typeof(PlayerDeathEffect), "ReviveOutOfFrame");
+        public static readonly MethodInfo DeathEffectOnReviveParryAnimComplete = AccessTools.Method(typeof(PlayerDeathEffect), "OnReviveParryAnimComplete");
+    }
+}

@@ -1,0 +1,385 @@
+using System;
+using System.Collections.Generic;
+using BepInEx.Logging;
+using CoopHead.Core.Net;
+using CoopHead.Plugin.Net;
+using Steamworks;
+using UnityEngine;
+
+namespace CoopHead.Plugin.Session
+{
+    public sealed class CoopSessionManager : MonoBehaviour
+    {
+        private const float PingIntervalSec = 1.0f;
+
+        private readonly Dictionary<PacketType, Action<PacketReader>> _handlers = new Dictionary<PacketType, Action<PacketReader>>();
+
+        private ITransport _transport;
+        private SteamP2PTransport _steamTransport;
+        private float _nextPingTime;
+        private float _nextHandshakeRetryTime;
+        private bool _handshakeComplete;
+        private bool _sentHandshake;
+        private string _lastBannerMessage = string.Empty;
+        private string _pendingConnectLobbyId = string.Empty;
+
+        public static CoopSessionManager Instance { get; private set; }
+        public ManualLogSource Log { get; private set; }
+
+        public ITransport Transport => _transport;
+        public SteamP2PTransport SteamTransport => _steamTransport;
+        public bool IsTransportConnected => _transport != null && _transport.IsConnected;
+        public bool HasOpenSession => IsTransportConnected || (_transport == _steamTransport && _steamTransport.IsLobbyOpenOrPending);
+        public bool IsActive => IsTransportConnected && _handshakeComplete;
+        public bool IsHost => _transport != null && _transport.IsHost;
+        public PlayerId LocalPlayerId => IsHost ? PlayerId.PlayerOne : PlayerId.PlayerTwo;
+        public PlayerId RemotePlayerId => IsHost ? PlayerId.PlayerTwo : PlayerId.PlayerOne;
+        public int PingMs { get; private set; }
+        public string PartnerName { get; private set; } = string.Empty;
+        public string StatusMessage => !string.IsNullOrEmpty(_lastBannerMessage)
+            ? _lastBannerMessage
+            : (_transport != null ? _transport.StatusText : "Offline");
+
+        public event Action OnHandshakeCompleted;
+        public event Action<string> OnSessionEnded;
+
+        public void Initialize(ManualLogSource log)
+        {
+            Instance = this;
+            Log = log;
+            _steamTransport = new SteamP2PTransport(log);
+            _steamTransport.OnJoinInitiated += OnSteamJoinInitiated;
+            _steamTransport.OnPeerReady += OnTransportConnected;
+            _steamTransport.OnDisconnectedWithReason += HandleTransportDisconnect;
+
+            RegisterHandler(PacketType.Handshake, HandleHandshake);
+            RegisterHandler(PacketType.HandshakeAck, HandleHandshakeAck);
+            RegisterHandler(PacketType.Ping, HandlePing);
+            RegisterHandler(PacketType.Pong, HandlePong);
+            RegisterHandler(PacketType.Disconnect, HandleRemoteDisconnect);
+
+            TryAutoLaunchFromArgs();
+        }
+
+        public void RegisterHandler(PacketType type, Action<PacketReader> handler)
+        {
+            _handlers[type] = handler;
+        }
+
+        public void HostSteamLobby()
+        {
+            SwitchToTransport(_steamTransport);
+            _lastBannerMessage = string.Empty;
+            _steamTransport.Host("cuphead");
+        }
+
+        public void JoinSteamLobby(string lobbyCode)
+        {
+            SwitchToTransport(_steamTransport);
+            _lastBannerMessage = string.Empty;
+            _steamTransport.Join(lobbyCode);
+        }
+
+        public void OpenSteamInviteOverlay()
+        {
+            _steamTransport?.OpenInviteOverlay();
+        }
+
+        public void StartLocalUdp(bool isHost, int hostPort = 27055, int guestPort = 27056)
+        {
+            int localPort = isHost ? hostPort : guestPort;
+            int remotePort = isHost ? guestPort : hostPort;
+            LocalUdpTransport udp = new LocalUdpTransport(isHost, localPort, remotePort);
+            SwitchToTransport(udp);
+            _lastBannerMessage = string.Empty;
+            if (isHost)
+            {
+                udp.Host("local");
+            }
+            else
+            {
+                udp.Join("127.0.0.1");
+            }
+            OnTransportConnected();
+        }
+
+        public void Disconnect(string reason = "Disconnected")
+        {
+            if (_transport != null && _transport.IsConnected)
+            {
+                PacketWriter w = new PacketWriter(32);
+                w.WriteString(reason ?? "Disconnected");
+                _transport.Send(PacketType.Disconnect, w.ToArray(), SendMode.Reliable);
+                _transport.Disconnect();
+            }
+
+            bool wasActive = _handshakeComplete || IsTransportConnected;
+            _handshakeComplete = false;
+            _sentHandshake = false;
+            PingMs = 0;
+            PartnerName = string.Empty;
+            _lastBannerMessage = reason ?? string.Empty;
+
+            if (wasActive)
+            {
+                OnSessionEnded?.Invoke(_lastBannerMessage);
+            }
+        }
+
+        public void Send(PacketType type, PacketWriter writer, SendMode mode = SendMode.Reliable)
+        {
+            if (!IsTransportConnected)
+            {
+                return;
+            }
+            _transport.Send(type, writer != null ? writer.ToArray() : null, mode);
+        }
+
+        public void SendBytes(PacketType type, byte[] payload, SendMode mode = SendMode.Reliable)
+        {
+            if (!IsTransportConnected)
+            {
+                return;
+            }
+            _transport.Send(type, payload, mode);
+        }
+
+        private void Update()
+        {
+            // Keep Steam callbacks alive for incoming lobby invites even while idle.
+            if (GameAccess.IsSteamInitialized())
+            {
+                _steamTransport?.EnsureCallbacks();
+                if (!string.IsNullOrEmpty(_pendingConnectLobbyId) && _transport == null)
+                {
+                    string lobby = _pendingConnectLobbyId;
+                    _pendingConnectLobbyId = string.Empty;
+                    JoinSteamLobby(lobby);
+                }
+            }
+
+            if (_transport == null)
+            {
+                return;
+            }
+
+            _transport.Poll(DispatchPacket);
+
+            if (_transport.IsConnected && !_handshakeComplete)
+            {
+                if (!_sentHandshake || Time.realtimeSinceStartup >= _nextHandshakeRetryTime)
+                {
+                    SendHandshake();
+                }
+            }
+
+            if (IsActive && Time.realtimeSinceStartup >= _nextPingTime)
+            {
+                _nextPingTime = Time.realtimeSinceStartup + PingIntervalSec;
+                PacketWriter w = new PacketWriter(8);
+                w.WriteSingle(Time.realtimeSinceStartup);
+                Send(PacketType.Ping, w, SendMode.Unreliable);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            _transport?.Dispose();
+            if (_steamTransport != null && _steamTransport != _transport)
+            {
+                _steamTransport.Dispose();
+            }
+        }
+
+        private void SwitchToTransport(ITransport next)
+        {
+            if (_transport != null && _transport != next)
+            {
+                _transport.Disconnect();
+                if (_transport != _steamTransport)
+                {
+                    _transport.Dispose();
+                }
+            }
+            _transport = next;
+            _handshakeComplete = false;
+            _sentHandshake = false;
+            PingMs = 0;
+            PartnerName = string.Empty;
+        }
+
+        private void OnSteamJoinInitiated()
+        {
+            SwitchToTransport(_steamTransport);
+            _lastBannerMessage = string.Empty;
+            Log?.LogInfo("CoopSessionManager switched to SteamP2PTransport from Steam overlay invite.");
+        }
+
+        private void OnTransportConnected()
+        {
+            if (_transport == null)
+            {
+                SwitchToTransport(_steamTransport);
+                _lastBannerMessage = string.Empty;
+            }
+            _handshakeComplete = false;
+            _sentHandshake = false;
+            SendHandshake();
+        }
+
+        private void SendHandshake()
+        {
+            if (!IsTransportConnected)
+            {
+                return;
+            }
+
+            _sentHandshake = true;
+            _nextHandshakeRetryTime = Time.realtimeSinceStartup + 0.75f;
+            string myName = GameAccess.IsSteamInitialized() ? SteamFriends.GetPersonaName() : (IsHost ? "LocalHost" : "LocalGuest");
+            PacketWriter w = new PacketWriter(64);
+            w.WriteUInt16(CoopProtocol.Version);
+            w.WriteBool(IsHost);
+            w.WriteString(myName);
+            Log?.LogInfo("Sending Handshake (IsHost=" + IsHost + ", Name=" + myName + ")");
+            _transport.Send(PacketType.Handshake, w.ToArray(), SendMode.Reliable);
+        }
+
+        private void DispatchPacket(PacketType type, PacketReader reader)
+        {
+            if (_handlers.TryGetValue(type, out Action<PacketReader> handler))
+            {
+                try
+                {
+                    handler(reader);
+                }
+                catch (Exception ex)
+                {
+                    Log?.LogError("Error handling packet " + type + ": " + ex);
+                }
+            }
+        }
+
+        private void HandleHandshake(PacketReader reader)
+        {
+            ushort remoteVer = reader.ReadUInt16();
+            bool remoteIsHost = reader.ReadBool();
+            string remoteName = reader.ReadString() ?? "Partner";
+
+            if (remoteVer != CoopProtocol.Version)
+            {
+                Disconnect("Version mismatch (remote v" + remoteVer + ", local v" + CoopProtocol.Version + ")");
+                return;
+            }
+
+            if (remoteIsHost == IsHost)
+            {
+                Disconnect("Role conflict: both peers configured as " + (IsHost ? "Host" : "Guest"));
+                return;
+            }
+
+            PartnerName = remoteName;
+            PacketWriter ack = new PacketWriter(64);
+            ack.WriteUInt16(CoopProtocol.Version);
+            ack.WriteString(GameAccess.IsSteamInitialized() ? SteamFriends.GetPersonaName() : (IsHost ? "LocalHost" : "LocalGuest"));
+            Send(PacketType.HandshakeAck, ack, SendMode.Reliable);
+
+            CompleteHandshake();
+        }
+
+        private void HandleHandshakeAck(PacketReader reader)
+        {
+            ushort remoteVer = reader.ReadUInt16();
+            string remoteName = reader.ReadString() ?? "Partner";
+            if (remoteVer != CoopProtocol.Version)
+            {
+                Disconnect("Version mismatch");
+                return;
+            }
+            PartnerName = remoteName;
+            CompleteHandshake();
+        }
+
+        private void CompleteHandshake()
+        {
+            if (_handshakeComplete)
+            {
+                return;
+            }
+            _handshakeComplete = true;
+            _lastBannerMessage = "Connected (" + LocalPlayerId + ") with " + PartnerName;
+            Log?.LogInfo("CoopHead handshake complete: " + _lastBannerMessage);
+            OnHandshakeCompleted?.Invoke();
+        }
+
+        private void HandlePing(PacketReader reader)
+        {
+            float sentAt = reader.ReadSingle();
+            PacketWriter pong = new PacketWriter(8);
+            pong.WriteSingle(sentAt);
+            Send(PacketType.Pong, pong, SendMode.Unreliable);
+        }
+
+        private void HandlePong(PacketReader reader)
+        {
+            float sentAt = reader.ReadSingle();
+            float rttMs = Mathf.Max(0f, (Time.realtimeSinceStartup - sentAt) * 1000f);
+            PingMs = Mathf.RoundToInt(rttMs);
+        }
+
+        private void HandleRemoteDisconnect(PacketReader reader)
+        {
+            string reason = reader.ReadString();
+            HandleTransportDisconnect(string.IsNullOrEmpty(reason) ? "Partner disconnected" : reason);
+        }
+
+        private void HandleTransportDisconnect(string reason)
+        {
+            _transport?.Disconnect();
+            _handshakeComplete = false;
+            _sentHandshake = false;
+            PingMs = 0;
+            PartnerName = string.Empty;
+            _lastBannerMessage = reason;
+            OnSessionEnded?.Invoke(reason);
+        }
+
+        private void TryAutoLaunchFromArgs()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            string role = null;
+            int hostPort = 27055;
+            int guestPort = 27056;
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (arg.StartsWith("--coop-role=", StringComparison.OrdinalIgnoreCase))
+                {
+                    role = arg.Substring("--coop-role=".Length).Trim().ToLowerInvariant();
+                }
+                else if (arg.StartsWith("--coop-host-port=", StringComparison.OrdinalIgnoreCase))
+                {
+                    int.TryParse(arg.Substring("--coop-host-port=".Length), out hostPort);
+                }
+                else if (arg.StartsWith("--coop-guest-port=", StringComparison.OrdinalIgnoreCase))
+                {
+                    int.TryParse(arg.Substring("--coop-guest-port=".Length), out guestPort);
+                }
+                else if (string.Equals(arg, "+connect_lobby", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    _pendingConnectLobbyId = args[i + 1];
+                }
+            }
+
+            if (role == "host")
+            {
+                StartLocalUdp(true, hostPort, guestPort);
+            }
+            else if (role == "guest")
+            {
+                StartLocalUdp(false, hostPort, guestPort);
+            }
+        }
+    }
+}
