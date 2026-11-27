@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <CupheadDir Condition="'$(CupheadDir)' == ''">D:\Games\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
+    <CupheadManagedDir>$(CupheadDir)\Cuphead_Data\Managed</CupheadManagedDir>
+    <BepInExCoreDir>$(CupheadDir)\BepInEx\core</BepInExCoreDir>
+    <BepInExPluginsDir>$(CupheadDir)\BepInEx\plugins\CoopHead</BepInExPluginsDir>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+    <Deterministic>true</Deterministic>
+    <CopyToCupheadPlugins Condition="'$(CopyToCupheadPlugins)' == ''">true</CopyToCupheadPlugins>
+  </PropertyGroup>
+</Project>

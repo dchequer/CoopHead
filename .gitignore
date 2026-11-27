@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+Directory.Build.user.props
+artifacts/
+packages/
+TestResults/
+dist/
+src/CoopHead.Installer/*.zip

@@ -1,0 +1,29 @@
+param(
+    [string]$Configuration = "Release"
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$distDir = Join-Path $repoRoot "dist"
+
+Write-Host "1/3 Building CoopHead.Plugin ($Configuration)..."
+dotnet build (Join-Path $repoRoot "src\CoopHead.Plugin\CoopHead.Plugin.csproj") -c $Configuration -p:CopyToCupheadPlugins=false
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "2/3 Running CoopHead.Tests..."
+dotnet test (Join-Path $repoRoot "tests\CoopHead.Tests\CoopHead.Tests.csproj") -c $Configuration
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "3/3 Publishing single-file CoopHeadInstaller.exe..."
+dotnet publish (Join-Path $repoRoot "src\CoopHead.Installer\CoopHead.Installer.csproj") `
+    -c $Configuration `
+    -r win-x64 `
+    --self-contained true `
+    -p:PublishSingleFile=true `
+    -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:EnableCompressionInSingleFile=true `
+    -o $distDir
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$exe = Join-Path $distDir "CoopHeadInstaller.exe"
+Write-Host "Done! Standalone installer created at: $exe"
