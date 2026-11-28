@@ -10,3 +10,6 @@ TestResults/
 dist/
 src/CoopHead.Installer/*.zip
 .DS_Store
+.build/
+.swiftpm/
+.vscode/

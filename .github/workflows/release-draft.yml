@@ -1,0 +1,522 @@
+name: Draft Release
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      version_bump:
+        description: "How to compute the next vX.Y.Z tag when version is blank"
+        required: false
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - explicit
+      version:
+        description: "Explicit X.Y.Z version (used when version_bump is explicit, or if filled in)"
+        required: false
+        default: ""
+        type: string
+      release_notes:
+        description: "Optional custom release highlights prepended to auto-generated PR/commit notes"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: release-draft
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  prepare:
+    name: Compute Version & Changelog
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prev_tag: ${{ steps.meta.outputs.prev_tag }}
+      commit_short: ${{ steps.meta.outputs.commit_short }}
+      existing_draft_id: ${{ steps.meta.outputs.existing_draft_id }}
+      installer_standalone: ${{ steps.meta.outputs.installer_standalone }}
+      build_plugin: ${{ steps.meta.outputs.build_plugin }}
+      build_windows_job: ${{ steps.meta.outputs.build_windows_job }}
+    steps:
+      - name: Checkout full history & tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute release version, draft state, and changelog
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION_BUMP: ${{ inputs.version_bump || 'patch' }}
+          INPUT_VERSION: ${{ inputs.version || '' }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes || '' }}
+          VARS_ENABLE_PLUGIN: ${{ vars.ENABLE_PLUGIN_RELEASE || '' }}
+          VARS_PLUGIN_RUNNER: ${{ vars.PLUGIN_RUNNER || '' }}
+          CUPHEAD_MANAGED_ZIP_B64: ${{ secrets.CUPHEAD_MANAGED_ZIP_B64 }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import xml.etree.ElementTree as ET
+
+          def run(cmd, check=True):
+              res = subprocess.run(cmd, text=True, capture_output=True)
+              if check and res.returncode != 0:
+                  raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}\n{res.stderr}")
+              return res
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          commit_short = run(["git", "rev-parse", "--short", sha]).stdout.strip()
+
+          # 1. Read <Version> fallback from Directory.Build.props (matches publish-update.ps1).
+          props_tree = ET.parse("Directory.Build.props")
+          props_el = props_tree.find("./PropertyGroup/Version")
+          props_version = (props_el.text or "").strip() if props_el is not None else "0.1.0"
+
+          # 2. Collect published vX.Y.Z tags and existing GitHub Releases (including drafts).
+          published_versions = set()
+          for line in run(["git", "tag", "-l"]).stdout.splitlines():
+              m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", line.strip())
+              if m:
+                  published_versions.add(tuple(int(x) for x in m.groups()))
+
+          draft_ids_by_tag = {}
+          rel_res = run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"], check=False)
+          if rel_res.returncode == 0 and rel_res.stdout.strip():
+              for page in json.loads(rel_res.stdout):
+                  for rel in page:
+                      tag_name = (rel.get("tag_name") or "").strip()
+                      if rel.get("draft"):
+                          if tag_name and tag_name not in draft_ids_by_tag:
+                              draft_ids_by_tag[tag_name] = str(rel["id"])
+                      else:
+                          m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag_name)
+                          if m:
+                              published_versions.add(tuple(int(x) for x in m.groups()))
+
+          highest = max(published_versions) if published_versions else None
+          prev_tag = f"v{highest[0]}.{highest[1]}.{highest[2]}" if highest else ""
+
+          explicit_ver = os.environ["INPUT_VERSION"].strip()
+          bump = os.environ["INPUT_VERSION_BUMP"].strip() or "patch"
+
+          if explicit_ver:
+              if not re.fullmatch(r"\d+\.\d+\.\d+", explicit_ver):
+                  raise SystemExit(f"Explicit version must match X.Y.Z, got: {explicit_ver!r}")
+              version = explicit_ver
+          elif bump == "explicit":
+              raise SystemExit("version_bump='explicit' requires setting the 'version' input (e.g. 0.2.0).")
+          elif highest:
+              maj, min_, pat = highest
+              if bump == "major":
+                  version = f"{maj + 1}.0.0"
+              elif bump == "minor":
+                  version = f"{maj}.{min_ + 1}.0"
+              else:
+                  version = f"{maj}.{min_}.{pat + 1}"
+          else:
+              version = props_version
+
+          ver_tuple = tuple(int(x) for x in version.split("."))
+          tag = f"v{version}"
+          if ver_tuple in published_versions:
+              raise SystemExit(f"Published release/tag {tag} already exists. Provide a higher explicit version.")
+
+          existing_draft_id = draft_ids_by_tag.get(tag, "")
+
+          # 3. Check whether CoopHead.Installer builds standalone (thin) and whether Windows plugin DLLs should build.
+          installer_csproj = pathlib.Path("src/CoopHead.Installer/CoopHead.Installer.csproj").read_text(encoding="utf-8")
+          is_standalone = not bool(re.search(r"CoopHead\.Plugin\.csproj|BuildPluginAndBepInExPayloads", installer_csproj))
+          installer_standalone = "true" if is_standalone else "false"
+
+          enable_var = os.environ["VARS_ENABLE_PLUGIN"].strip().lower()
+          runner_var = os.environ["VARS_PLUGIN_RUNNER"].strip()
+          has_secret = bool(os.environ.get("CUPHEAD_MANAGED_ZIP_B64", "").strip())
+
+          if enable_var == "false":
+              build_plugin = "false"
+          elif enable_var == "true" or runner_var != "" or has_secret:
+              build_plugin = "true"
+          else:
+              build_plugin = "false"
+
+          build_windows_job = "true" if (build_plugin == "true" or installer_standalone == "true") else "false"
+
+          # 4. Assemble release notes: workflow_dispatch input, [release-notes] trailer/block, RELEASE_NOTES.md, + GitHub --generate-notes.
+          custom_sections = []
+          dispatch_notes = os.environ["INPUT_RELEASE_NOTES"].strip()
+          if dispatch_notes:
+              custom_sections.append(dispatch_notes)
+
+          head_msg = run(["git", "log", "-1", "--pretty=%B", sha]).stdout
+          trailer_match = re.search(
+              r"(?im)^\[release-notes\](?:[ \t]*:[ \t]*([^\n]+)|[ \t]*\n([\s\S]*?))(?:\n---|\n\[[a-z0-9_-]+\]|\Z)",
+              head_msg,
+          )
+          if trailer_match:
+              block = (trailer_match.group(1) or trailer_match.group(2) or "").strip()
+              if block:
+                  custom_sections.append(block)
+
+          notes_file_repo = pathlib.Path("RELEASE_NOTES.md")
+          if notes_file_repo.is_file():
+              snippet = notes_file_repo.read_text(encoding="utf-8").strip()
+              if snippet:
+                  custom_sections.append(snippet)
+
+          gen_cmd = [
+              "gh", "api", "--method", "POST", f"repos/{repo}/releases/generate-notes",
+              "-f", f"tag_name={tag}",
+              "-f", f"target_commitish={sha}",
+          ]
+          if prev_tag:
+              gen_cmd.extend(["-f", f"previous_tag_name={prev_tag}"])
+          gen_res = run(gen_cmd, check=False)
+
+          generated_body = ""
+          if gen_res.returncode == 0 and gen_res.stdout.strip():
+              generated_body = (json.loads(gen_res.stdout).get("body") or "").strip()
+          if not generated_body:
+              log_range = f"{prev_tag}..{sha}" if prev_tag else sha
+              log_res = run(["git", "log", log_range, "--no-merges", "--pretty=format:- %s (%h)", "-n", "30"], check=False)
+              commits = log_res.stdout.strip() or f"- CoopHead {version} ({commit_short})"
+              generated_body = f"## Changes\n{commits}"
+
+          parts = []
+          if custom_sections:
+              parts.append("## Highlights\n\n" + "\n\n".join(custom_sections))
+          parts.append(generated_body)
+          if build_plugin != "true":
+              if installer_standalone == "true":
+                  parts.append(
+                      "> **Draft Note (Plugin DLLs Not Built):** "
+                      "`CoopHeadInstaller.exe` was built standalone, while `CoopHead.Plugin.dll`, "
+                      "`CoopHead.Core.dll`, `coophead-manifest.json`, and `CoopHead-" + version + ".zip` "
+                      "were skipped because Cuphead `Managed/` assemblies (`CUPHEAD_MANAGED_ZIP_B64` secret "
+                      "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Upload plugin assets before publishing if updating the plugin."
+                  )
+              else:
+                  parts.append(
+                      "> **Draft Note (Windows Plugin & Installer Not Built):** "
+                      "Cuphead `Managed/` assemblies are not in git, and neither `CUPHEAD_MANAGED_ZIP_B64`, "
+                      "`ENABLE_PLUGIN_RELEASE`, nor `PLUGIN_RUNNER` is configured yet. "
+                      "Upload `CoopHead.Plugin.dll`, `CoopHead.Core.dll`, `coophead-manifest.json`, "
+                      "`CoopHeadInstaller.exe`, and `CoopHead-" + version + ".zip` manually (or configure `CUPHEAD_MANAGED_ZIP_B64`) before publishing."
+                  )
+
+          pathlib.Path("release-notes.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for k, v in [
+                  ("version", version),
+                  ("tag", tag),
+                  ("prev_tag", prev_tag),
+                  ("commit_short", commit_short),
+                  ("existing_draft_id", existing_draft_id),
+                  ("installer_standalone", installer_standalone),
+                  ("build_plugin", build_plugin),
+                  ("build_windows_job", build_windows_job),
+              ]:
+                  out.write(f"{k}={v}\n")
+
+          print(
+              f"Prepared draft release {tag} (prev={prev_tag or 'none'}, "
+              f"installer_standalone={installer_standalone}, build_plugin={build_plugin}, "
+              f"existing_draft_id={existing_draft_id or 'none'})"
+          )
+          PY
+
+      - name: Upload generated release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-metadata
+          path: release-notes.md
+          retention-days: 3
+
+  dotnet-tests:
+    name: .NET Core & Tests (Ubuntu)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate macOS shell scripts
+        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore test project
+        run: dotnet restore tests/CoopHead.Tests/CoopHead.Tests.csproj
+
+      - name: Run xUnit tests
+        run: dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release --no-restore --verbosity normal
+
+  build-macos:
+    name: Build macOS Launcher (Universal DMG + ZIP)
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Swift toolchain
+        id: swift-env
+        run: |
+          {
+            echo "swift_version=$(swift --version | head -n 1 | tr -cs '[:alnum:]._-' '_')"
+            echo "arch=$(uname -m)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: src/CoopHead.Launcher.Mac/.build
+          key: ${{ runner.os }}-${{ steps.swift-env.outputs.arch }}-${{ steps.swift-env.outputs.swift_version }}-swiftpm-${{ hashFiles('src/CoopHead.Launcher.Mac/Package.swift', 'src/CoopHead.Launcher.Mac/Sources/**', 'src/CoopHead.Launcher.Mac/Tests/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ steps.swift-env.outputs.arch }}-${{ steps.swift-env.outputs.swift_version }}-swiftpm-
+
+      - name: Build universal CoopHead.app, DMG, and ZIP
+        env:
+          # Optional Developer ID signing identity stored in repo secrets; defaults to ad-hoc '-'.
+          CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: |
+          ./scripts/macos/build-launcher.sh \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --universal \
+            --dmg \
+            --zip
+
+      - name: Verify macOS release artifacts
+        run: |
+          lipo -archs dist/CoopHead.app/Contents/MacOS/CoopHeadLauncher
+          codesign --verify --deep --strict dist/CoopHead.app
+          ls -lh dist/CoopHead-macOS.dmg dist/CoopHead.app.zip
+
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-assets
+          path: |
+            dist/CoopHead-macOS.dmg
+            dist/CoopHead.app.zip
+          retention-days: 3
+
+  build-windows-plugin:
+    name: Build Windows Installer & Plugin
+    needs: prepare
+    if: needs.prepare.outputs.build_windows_job == 'true'
+    # Defaults to windows-latest using CUPHEAD_MANAGED_ZIP_B64; optional vars.PLUGIN_RUNNER supports a self-hosted runner.
+    runs-on: ${{ vars.PLUGIN_RUNNER || 'windows-latest' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Prepare Cuphead Managed & BepInEx references
+        if: needs.prepare.outputs.build_plugin == 'true'
+        shell: powershell
+        env:
+          CUPHEAD_MANAGED_ZIP_B64: ${{ secrets.CUPHEAD_MANAGED_ZIP_B64 }}
+          VAR_CUPHEAD_DIR: ${{ vars.CUPHEAD_DIR || '' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          if ($env:CUPHEAD_MANAGED_ZIP_B64) {
+              Write-Host "Restoring Cuphead Managed assemblies from CUPHEAD_MANAGED_ZIP_B64 secret..."
+              $depsRoot = Join-Path $env:RUNNER_TEMP "cuphead-deps"
+              $extractDir = Join-Path $env:RUNNER_TEMP "cuphead-extract"
+              $zipPath = Join-Path $env:RUNNER_TEMP "cuphead-managed.zip"
+              if (Test-Path $depsRoot) { Remove-Item $depsRoot -Recurse -Force }
+              if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
+
+              [System.IO.File]::WriteAllBytes($zipPath, [System.Convert]::FromBase64String($env:CUPHEAD_MANAGED_ZIP_B64.Trim()))
+              Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+              Remove-Item $zipPath -Force
+
+              $assemblyCSharp = Get-ChildItem -Path $extractDir -Filter "Assembly-CSharp.dll" -Recurse | Select-Object -First 1
+              if (-not $assemblyCSharp) {
+                  throw "CUPHEAD_MANAGED_ZIP_B64 did not contain Assembly-CSharp.dll."
+              }
+
+              $managedDest = Join-Path $depsRoot "Cuphead_Data\Managed"
+              New-Item -ItemType Directory -Force $managedDest | Out-Null
+              Copy-Item -Path (Join-Path $assemblyCSharp.DirectoryName "*") -Destination $managedDest -Recurse -Force
+
+              $bepInExInArchive = Get-ChildItem -Path $extractDir -Filter "BepInEx.dll" -Recurse | Select-Object -First 1
+              $bepCoreDest = Join-Path $depsRoot "BepInEx\core"
+              if ($bepInExInArchive) {
+                  New-Item -ItemType Directory -Force $bepCoreDest | Out-Null
+                  Copy-Item -Path (Join-Path $bepInExInArchive.DirectoryName "*") -Destination $bepCoreDest -Recurse -Force
+              } else {
+                  Write-Host "Downloading BepInEx 5.4.23.6 win_x64 reference assemblies..."
+                  $bepZip = Join-Path $env:RUNNER_TEMP "BepInEx_win_x64_5.4.23.6.zip"
+                  Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip" -OutFile $bepZip
+                  Expand-Archive -Path $bepZip -DestinationPath $depsRoot -Force
+                  Remove-Item $bepZip -Force
+              }
+
+              [System.IO.File]::AppendAllText($env:GITHUB_ENV, "CupheadDir=$depsRoot`n", $utf8NoBom)
+              Write-Host "Using staged CupheadDir=$depsRoot"
+          } elseif ($env:VAR_CUPHEAD_DIR) {
+              if (-not (Test-Path (Join-Path $env:VAR_CUPHEAD_DIR "Cuphead_Data\Managed\Assembly-CSharp.dll"))) {
+                  throw "vars.CUPHEAD_DIR ('$env:VAR_CUPHEAD_DIR') does not contain Cuphead_Data\Managed\Assembly-CSharp.dll."
+              }
+              [System.IO.File]::AppendAllText($env:GITHUB_ENV, "CupheadDir=$env:VAR_CUPHEAD_DIR`n", $utf8NoBom)
+              Write-Host "Using vars.CUPHEAD_DIR=$env:VAR_CUPHEAD_DIR"
+          } else {
+              Write-Host "No CUPHEAD_MANAGED_ZIP_B64 or vars.CUPHEAD_DIR set; relying on Directory.Build.props Steam auto-detection on runner."
+          }
+
+      - name: Build plugin, manifest & installer (DryRun)
+        if: needs.prepare.outputs.build_plugin == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\scripts\windows\publish-update.ps1 `
+            -Version "${{ needs.prepare.outputs.version }}" `
+            -Configuration Release `
+            -DryRun `
+            -AllowNonMaster `
+            -AllowDirty
+
+      - name: Publish standalone thin CoopHeadInstaller.exe
+        if: needs.prepare.outputs.build_plugin != 'true' && needs.prepare.outputs.installer_standalone == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet publish src\CoopHead.Installer\CoopHead.Installer.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:PublishSingleFile=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:Version="${{ needs.prepare.outputs.version }}" `
+            -o dist
+
+      - name: Run CoopHeadInstaller.exe --self-check
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path "dist\CoopHeadInstaller.exe").Path
+          $stdoutLog = Join-Path $env:RUNNER_TEMP "installer-self-check.out.log"
+          $stderrLog = Join-Path $env:RUNNER_TEMP "installer-self-check.err.log"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--self-check" `
+            -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -Wait -PassThru
+          if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+          if (Test-Path $stderrLog) { Get-Content $stderrLog | Write-Warning }
+          if ($proc.ExitCode -ne 0) {
+            throw "CoopHeadInstaller.exe --self-check exited with code $($proc.ExitCode)."
+          }
+
+      - name: Stage Windows release assets
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = "dist\release-win"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "dist\CoopHeadInstaller.exe" $stage
+          if ("${{ needs.prepare.outputs.build_plugin }}" -eq "true") {
+            Copy-Item "dist\update\CoopHead.Plugin.dll" $stage
+            Copy-Item "dist\update\CoopHead.Core.dll" $stage
+            Copy-Item "dist\update\coophead-manifest.json" $stage
+            Copy-Item "dist\update\CoopHead-${{ needs.prepare.outputs.version }}.zip" $stage
+          }
+          Get-ChildItem $stage
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-assets
+          path: dist/release-win/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish-draft:
+    name: Create or Refresh GitHub Draft Release
+    needs: [prepare, dotnet-tests, build-macos, build-windows-plugin]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-tests.result == 'success' && needs.build-macos.result == 'success' && (needs.build-windows-plugin.result == 'success' || needs.build-windows-plugin.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download generated release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-metadata
+          path: .
+
+      - name: Download macOS release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release-assets
+          path: release-assets
+
+      - name: Download Windows release assets
+        if: needs.build-windows-plugin.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release-assets
+          path: release-assets
+
+      - name: Create Draft Release (leaves releases/latest unchanged until published)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          EXISTING_DRAFT_ID: ${{ needs.prepare.outputs.existing_draft_id }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+
+          if [[ -n "$EXISTING_DRAFT_ID" ]]; then
+            echo "Replacing previous un-published draft release (id=$EXISTING_DRAFT_ID) for $TAG..."
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${EXISTING_DRAFT_ID}"
+          fi
+
+          gh release create "$TAG" \
+            --draft \
+            --title "CoopHead ${VERSION}" \
+            --notes-file release-notes.md \
+            --target "$GITHUB_SHA" \
+            release-assets/*
