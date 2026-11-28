@@ -35,12 +35,34 @@ namespace CoopHead.Installer
                         throw new InvalidOperationException($"Layout clipped: BtnBottom={btnBottom:F1} > WinHeight={win.ActualHeight:F1}");
                     }
 
+                    // Resize/drag hit areas must line up with the visible card, not the shadow margin.
+                    Rect card = win.Card.TransformToAncestor(win).TransformBounds(new Rect(win.Card.RenderSize));
+                    var hitChecks = new (Point P, int Expected, string Name)[]
+                    {
+                        (new Point(card.Left + card.Width / 2, card.Top + card.Height / 2), CoopHead.Installer.MainWindow.HTCLIENT, "center"),
+                        (new Point(card.Left + card.Width / 2, card.Bottom - 1), CoopHead.Installer.MainWindow.HTBOTTOM, "bottom edge"),
+                        (new Point(card.Left + card.Width / 2, card.Bottom + 2), CoopHead.Installer.MainWindow.HTBOTTOM, "just below bottom edge"),
+                        (new Point(card.Left + card.Width / 2, card.Bottom + 8), CoopHead.Installer.MainWindow.HTTRANSPARENT, "shadow below card"),
+                        (new Point(card.Right - 1, card.Bottom - 1), CoopHead.Installer.MainWindow.HTBOTTOMRIGHT, "bottom-right corner"),
+                        (new Point(card.Left + 1, card.Top + card.Height / 2), CoopHead.Installer.MainWindow.HTLEFT, "left edge"),
+                        (new Point(card.Left + card.Width / 2, card.Top + 1), CoopHead.Installer.MainWindow.HTTOP, "top edge"),
+                        (new Point(card.Left - 8, card.Top + card.Height / 2), CoopHead.Installer.MainWindow.HTTRANSPARENT, "shadow left of card"),
+                    };
+                    foreach (var (p, expected, name) in hitChecks)
+                    {
+                        int actual = win.HitTestCard(p, allowResize: true);
+                        if (actual != expected)
+                        {
+                            throw new InvalidOperationException($"Hit-test mismatch at {name} ({p.X:F0},{p.Y:F0}): got {actual}, expected {expected}");
+                        }
+                    }
+
                     ModInstallerPayloads payloads = CoopHead.Installer.MainWindow.LoadEmbeddedPayloads();
                     string detected = SteamLibraryLocator.FindCupheadDirectory();
                     InstallStatus status = ModInstaller.Inspect(detected);
 
                     win.Close();
-                    string summary = $"SELF-CHECK OK | Win={win.ActualWidth:F0}x{win.ActualHeight:F0} | BarBottom={barBottom:F1} TipTop={tipTop:F1} BtnBottom={btnBottom:F1} | Path={detected} | Valid={status.IsValidGameDirectory} | Bep={status.IsBepInExInstalled} | Mod={status.IsCoopHeadInstalled} ({status.InstalledPluginVersion}) | Zip={payloads.BepInExZipBytes.Length} | Plugin={payloads.CoopHeadPluginDllBytes.Length} | Core={payloads.CoopHeadCoreDllBytes.Length}";
+                    string summary = $"SELF-CHECK OK | Win={win.ActualWidth:F0}x{win.ActualHeight:F0} | BarBottom={barBottom:F1} TipTop={tipTop:F1} BtnBottom={btnBottom:F1} | Card={card.Left:F0},{card.Top:F0} {card.Width:F0}x{card.Height:F0} HitTest=OK | Path={detected} | Valid={status.IsValidGameDirectory} | Bep={status.IsBepInExInstalled} | Mod={status.IsCoopHeadInstalled} ({status.InstalledPluginVersion}) | Zip={payloads.BepInExZipBytes.Length} | Plugin={payloads.CoopHeadPluginDllBytes.Length} | Core={payloads.CoopHeadCoreDllBytes.Length}";
                     Console.WriteLine(summary);
                     Shutdown(0);
                 }

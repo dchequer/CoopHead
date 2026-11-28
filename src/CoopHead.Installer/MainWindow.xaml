@@ -1,7 +1,6 @@
 <Window x:Class="CoopHead.Installer.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="CoopHead Installer"
         Width="580"
         MinWidth="540"
@@ -10,23 +9,22 @@
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
-        Background="#01000000"
+        Background="Transparent"
         ResizeMode="CanResize">
 
     <!--
-        The visible card sits 12px inside the real window edge (room for the drop shadow). With
-        AllowsTransparency, fully transparent pixels let the mouse fall through, so the window background is
-        1/255 alpha to keep that margin hit-testable, and the resize band spans the shadow margin plus 5px
-        into the card so it lines up with the border the user actually sees.
+        The visible card ("Card") sits 12px inside the real window edge to leave room for its drop shadow.
+        Resize and drag are hit-tested in code (MainWindow.HitTestCard) against the card's visible border:
+        the resize band straddles that border (a few px outside, a few px inside) instead of being measured
+        from the invisible outer window edge. Outside that band the window is fully transparent, so clicks on
+        the shadow fall through to whatever is behind the launcher.
     -->
-    <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="0"
-                            ResizeBorderThickness="17"
-                            GlassFrameThickness="0"
-                            CornerRadius="14" />
-    </shell:WindowChrome.WindowChrome>
+    <Grid>
+        <!-- 1/255 alpha strip just outside the card: keeps the outer half of the resize band clickable. -->
+        <Border x:Name="ResizeHitBand" Margin="8" CornerRadius="16" Background="#01000000" />
 
-    <Border Margin="12"
+    <Border x:Name="Card"
+            Margin="12"
             MouseLeftButtonDown="Window_MouseLeftButtonDown"
             Background="{StaticResource BgOuter}"
             BorderBrush="{StaticResource BorderCard}"
@@ -85,7 +83,7 @@
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
                     <Button Style="{StaticResource ChromeButton}" Content="—" Click="Minimize_Click" ToolTip="Minimize" Margin="0,0,4,0" />
-                    <Button Style="{StaticResource ChromeButton}" Content="✕" Click="Close_Click" ToolTip="Close" />
+                    <Button Style="{StaticResource CloseChromeButton}" Content="✕" Click="Close_Click" ToolTip="Close" />
                 </StackPanel>
             </Grid>
 
@@ -205,4 +203,5 @@
             </Grid>
         </Grid>
     </Border>
+    </Grid>
 </Window>
