@@ -19,6 +19,8 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 dotnet build CoopHead.sln --configuration Release
 dotnet test tests\CoopHead.Tests\CoopHead.Tests.csproj --configuration Release
 ```
+The Cuphead folder is detected automatically from Steam (registry + `libraryfolders.vdf`, any drive). To override it, set `CupheadDir` (env var or `-p:CupheadDir=...`) or create a git-ignored `Directory.Build.user.props` containing `<Project><PropertyGroup><CupheadDir>E:\...\Cuphead</CupheadDir></PropertyGroup></Project>`.
+
 Building `CoopHead.Plugin` automatically deploys `CoopHead.Plugin.dll` and `CoopHead.Core.dll` into `$(CupheadDir)\BepInEx\plugins\CoopHead\`.
 
 ### Building the Standalone Installer

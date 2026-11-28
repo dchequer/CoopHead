@@ -1,0 +1,8 @@
+<Project>
+  <!-- The net35 builds (game plugin) compile against Cuphead's own assemblies: fail early with a clear message. -->
+  <Target Name="CoopCheckCupheadDir" BeforeTargets="ResolveAssemblyReferences;CoreCompile" Condition="'$(TargetFramework)' == 'net35'">
+    <Error Condition="'$(CupheadDir)' == '' or !Exists('$(CupheadManagedDir)\Assembly-CSharp.dll')"
+           Text="Cuphead was not found automatically. Set CupheadDir (e.g. `$env:CupheadDir = 'E:\Steam\steamapps\common\Cuphead'` in PowerShell, `export CupheadDir=...` in bash) or create Directory.Build.user.props next to Directory.Build.props with &lt;Project&gt;&lt;PropertyGroup&gt;&lt;CupheadDir&gt;...&lt;/CupheadDir&gt;&lt;/PropertyGroup&gt;&lt;/Project&gt;." />
+    <Message Importance="high" Text="CoopHead: using Cuphead at $(CupheadDir)" />
+  </Target>
+</Project>
