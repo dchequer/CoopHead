@@ -1,11 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches-ignore:
-      - master
-    tags-ignore:
-      - "**"
   pull_request:
     branches:
       - master
@@ -134,7 +129,6 @@ jobs:
             -r win-x64 `
             --self-contained false `
             -p:PublishSingleFile=true `
-            -p:EnableCompressionInSingleFile=true `
             -o dist
 
       - name: Run CoopHeadInstaller.exe --self-check
