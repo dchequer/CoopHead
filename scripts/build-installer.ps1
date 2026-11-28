@@ -1,18 +1,28 @@
 param(
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    # Release version stamped on the installer exe and on the plugin bundled inside it (e.g. 0.1.1).
+    # Defaults to <Version> in Directory.Build.props.
+    [string]$Version = "",
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $distDir = Join-Path $repoRoot "dist"
+$versionArgs = @()
+if ($Version) { $versionArgs = @("-p:Version=$Version") }
 
 Write-Host "1/3 Building CoopHead.Plugin ($Configuration)..."
-dotnet build (Join-Path $repoRoot "src\CoopHead.Plugin\CoopHead.Plugin.csproj") -c $Configuration -p:CopyToCupheadPlugins=false
+dotnet build (Join-Path $repoRoot "src\CoopHead.Plugin\CoopHead.Plugin.csproj") -c $Configuration -p:CopyToCupheadPlugins=false @versionArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "2/3 Running CoopHead.Tests..."
-dotnet test (Join-Path $repoRoot "tests\CoopHead.Tests\CoopHead.Tests.csproj") -c $Configuration
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not $SkipTests) {
+    Write-Host "2/3 Running CoopHead.Tests..."
+    dotnet test (Join-Path $repoRoot "tests\CoopHead.Tests\CoopHead.Tests.csproj") -c $Configuration
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+    Write-Host "2/3 Tests skipped."
+}
 
 Write-Host "3/3 Publishing single-file CoopHeadInstaller.exe..."
 dotnet publish (Join-Path $repoRoot "src\CoopHead.Installer\CoopHead.Installer.csproj") `
@@ -22,6 +32,7 @@ dotnet publish (Join-Path $repoRoot "src\CoopHead.Installer\CoopHead.Installer.c
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:EnableCompressionInSingleFile=true `
+    @versionArgs `
     -o $distDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

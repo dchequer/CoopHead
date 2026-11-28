@@ -1,27 +1,33 @@
 <#
 .SYNOPSIS
-    Publishes a new CoopHead plugin build as a GitHub Release so every existing
-    CoopHeadInstaller.exe picks it up automatically (on "Install/Update" and on "Launch Cuphead").
-    No new installer exe has to be built or shared.
+    Publishes a CoopHead release (vX.Y.Z) on GitHub. Every existing CoopHeadInstaller.exe picks up the new
+    plugin automatically (on "Install/Update" and on "Launch Cuphead").
 
 .DESCRIPTION
-    1. Builds CoopHead.Plugin (Release) and runs the tests.
-    2. Writes dist\update\ with the plugin DLLs + coophead-manifest.json (version, tag, SHA-256 per file).
-    3. Creates a GitHub Release (marked "latest") with those files using the GitHub CLI (gh).
+    1. Picks the version: -Version if given, otherwise the latest vX.Y.Z release + 1 patch (0.1.0 -> 0.1.1).
+    2. Builds the plugin and CoopHeadInstaller.exe stamped with that version, and runs the tests.
+    3. Writes dist\update\: plugin DLLs + coophead-manifest.json (what installers download), and
+       CoopHead-X.Y.Z.zip (installer exe + two-window test) for people to download and test.
+    4. Creates the GitHub Release "CoopHead X.Y.Z" (tag vX.Y.Z, marked latest) with those assets via gh.
 
-    Requires: gh (winget install GitHub.cli) authenticated with `gh auth login`.
+    Requires: gh (winget install GitHub.cli) authenticated with `gh auth login`. Run it from an
+    up-to-date master with everything pushed.
 
 .EXAMPLE
-    .\scripts\publish-update.ps1 -Notes "Fix boss HP desync"
+    .\scripts\publish-update.ps1 -Notes "Fix boss HP desync"           # 0.1.0 -> 0.1.1
 .EXAMPLE
-    .\scripts\publish-update.ps1 -DryRun   # build + manifest only, no release
+    .\scripts\publish-update.ps1 -Version 0.2.0 -Notes "New features"   # explicit version
+.EXAMPLE
+    .\scripts\publish-update.ps1 -DryRun                                 # build files only, no release
 #>
 param(
-    [string]$Configuration = "Release",
+    [string]$Version = "",
     [string]$Notes = "",
+    [string]$Configuration = "Release",
     [switch]$DryRun,
     [switch]$SkipTests,
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [switch]$AllowNonMaster
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,38 +36,56 @@ $updateDir = Join-Path $repoRoot "dist\update"
 $pluginBin = Join-Path $repoRoot "src\CoopHead.Plugin\bin\$Configuration\net35"
 $files = @("CoopHead.Plugin.dll", "CoopHead.Core.dll")
 
+function Get-ReleaseVersions {
+    # Tags on GitHub named vX.Y.Z (older plugin-v... tags are ignored).
+    $versions = @()
+    foreach ($line in (git ls-remote --tags origin 2>$null)) {
+        if ($line -match 'refs/tags/v(\d+)\.(\d+)\.(\d+)$') {
+            $versions += [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+        }
+    }
+    return $versions
+}
+
 Push-Location $repoRoot
 try {
     $dirty = git status --porcelain
     if ($dirty -and -not $AllowDirty -and -not $DryRun) {
         throw "Working tree has uncommitted changes. Commit/push first (or pass -AllowDirty) so the release matches a commit."
     }
-    $commit = (git rev-parse --short HEAD).Trim()
     $branch = (git rev-parse --abbrev-ref HEAD).Trim()
+    if ($branch -ne "master" -and -not $AllowNonMaster -and -not $DryRun) {
+        throw "Releases are published from master (current branch: $branch). Merge your PR first, or pass -AllowNonMaster."
+    }
+    $commit = (git rev-parse --short HEAD).Trim()
 
-    Write-Host "1/4 Building CoopHead.Plugin ($Configuration)..."
-    dotnet build (Join-Path $repoRoot "src\CoopHead.Plugin\CoopHead.Plugin.csproj") -c $Configuration -p:CopyToCupheadPlugins=false
+    $existing = @(Get-ReleaseVersions)
+    if ($Version) {
+        if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 0.1.1" }
+    } elseif ($existing.Count -gt 0) {
+        $latest = ($existing | Sort-Object -Descending)[0]
+        $Version = "{0}.{1}.{2}" -f $latest.Major, $latest.Minor, ($latest.Build + 1)
+    } else {
+        [xml]$props = Get-Content (Join-Path $repoRoot "Directory.Build.props")
+        $Version = ($props.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
+    }
+    $tag = "v$Version"
+    if ($existing | Where-Object { $_.ToString() -eq $Version }) {
+        throw "Release $tag already exists. Pass a higher -Version."
+    }
+    Write-Host "Publishing CoopHead $Version (tag $tag, commit $commit)"
+
+    Write-Host "1/3 Building plugin + installer $Version..."
+    $buildArgs = @{ Configuration = $Configuration; Version = $Version }
+    if ($SkipTests) { $buildArgs.SkipTests = $true }
+    & (Join-Path $PSScriptRoot "build-installer.ps1") @buildArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    if (-not $SkipTests) {
-        Write-Host "2/4 Running CoopHead.Tests..."
-        dotnet test (Join-Path $repoRoot "tests\CoopHead.Tests\CoopHead.Tests.csproj") -c $Configuration
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } else {
-        Write-Host "2/4 Tests skipped."
-    }
-
-    Write-Host "3/4 Writing update manifest..."
+    Write-Host "2/3 Writing update manifest and download zip..."
     if (Test-Path $updateDir) { Remove-Item $updateDir -Recurse -Force }
     New-Item -ItemType Directory -Force $updateDir | Out-Null
 
-    [xml]$props = Get-Content (Join-Path $repoRoot "Directory.Build.props")
-    $baseVersion = ($props.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
     $now = (Get-Date).ToUniversalTime()
-    $stamp = $now.ToString("yyyyMMdd.HHmm")
-    $version = "$baseVersion+$stamp.$commit"
-    $tag = "plugin-v$baseVersion-$($now.ToString('yyyyMMdd-HHmmss'))"
-
     $fileEntries = @()
     foreach ($name in $files) {
         $src = Join-Path $pluginBin $name
@@ -76,7 +100,7 @@ try {
     }
 
     $manifest = [ordered]@{
-        version      = $version
+        version      = $Version
         tag          = $tag
         commit       = $commit
         publishedUtc = $now.ToString("o")
@@ -85,14 +109,35 @@ try {
     $manifestPath = Join-Path $updateDir "coophead-manifest.json"
     # UTF-8 without BOM so the installer's JSON parser is happy on Windows PowerShell 5.1 too.
     [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "    version $version  tag $tag"
+
+    # Download package for testers: installer + double-click two-window test.
+    $stage = Join-Path $updateDir "zip"
+    New-Item -ItemType Directory -Force (Join-Path $stage "scripts") | Out-Null
+    Copy-Item (Join-Path $repoRoot "dist\CoopHeadInstaller.exe") $stage
+    Copy-Item (Join-Path $repoRoot "Twin Test.cmd") $stage
+    Copy-Item (Join-Path $repoRoot "scripts\twin-test.ps1") (Join-Path $stage "scripts")
+    $readme = @"
+CoopHead $Version
+
+1. Run CoopHeadInstaller.exe and click "Install CoopHead" (it finds Cuphead automatically).
+   Later updates download by themselves when you click Update or Launch Cuphead.
+2. Play online: in Cuphead's main menu choose MULTIPLAYER to invite a Steam friend.
+3. Test co-op alone on one PC: double-click "Twin Test.cmd".
+   Left window = host (gamepad only), right window = guest (keyboard only).
+"@
+    [System.IO.File]::WriteAllText((Join-Path $stage "README.txt"), $readme, (New-Object System.Text.UTF8Encoding($false)))
+    $zipPath = Join-Path $updateDir "CoopHead-$Version.zip"
+    Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -CompressionLevel Optimal
+    Remove-Item $stage -Recurse -Force
+    Write-Host "    $manifestPath"
+    Write-Host "    $zipPath"
 
     if ($DryRun) {
-        Write-Host "4/4 Dry run: release NOT created. Files are in $updateDir"
+        Write-Host "3/3 Dry run: release NOT created. Files are in $updateDir"
         return
     }
 
-    Write-Host "4/4 Creating GitHub Release $tag..."
+    Write-Host "3/3 Creating GitHub Release CoopHead $Version..."
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
         throw "GitHub CLI (gh) not found. Install it with 'winget install GitHub.cli', run 'gh auth login', then re-run this script."
     }
@@ -101,13 +146,13 @@ try {
     if (-not (git branch -r --contains $fullCommit)) {
         throw "Commit $commit is not pushed to origin yet. Run 'git push' first so the release tag points at a published commit."
     }
-    if (-not $Notes) { $Notes = "CoopHead plugin build $version (commit $commit on $branch)." }
+    if (-not $Notes) { $Notes = "CoopHead $Version (commit $commit)." }
 
-    $assets = @($manifestPath) + ($files | ForEach-Object { Join-Path $updateDir $_ })
-    gh release create $tag @assets --title "CoopHead $version" --notes $Notes --target $fullCommit --latest
+    $assets = @($manifestPath, $zipPath) + ($files | ForEach-Object { Join-Path $updateDir $_ })
+    gh release create $tag @assets --title "CoopHead $Version" --notes $Notes --target $fullCommit --latest
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    Write-Host "Done! Every CoopHeadInstaller.exe will now download $version on Install/Update or Launch."
+    Write-Host "Done! Released CoopHead $Version. Installers download it on Install/Update or Launch."
 }
 finally {
     Pop-Location

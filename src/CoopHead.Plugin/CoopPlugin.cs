@@ -41,6 +41,9 @@ namespace CoopHead.Plugin
 
             root.AddComponent<CoopLobbyOverlay>();
 
+            LocalTestHarness.ParseArgs();
+            root.AddComponent<LocalTestHarness>();
+
             _harmony = new Harmony("com.coophead.mod");
             // Patch class by class: Harmony.PatchAll aborts on the first failing patch, which silently
             // disabled every patch class after it. Now a bad patch only disables its own class.

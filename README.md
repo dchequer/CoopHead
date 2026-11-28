@@ -12,7 +12,7 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 - `src/CoopHead.Core` — Pure `net35`/`net9.0` protocol codecs, `ITransport`, `LocalUdpTransport`, `SnapshotInterpolator`, and save chunking/wallet helpers.
 - `src/CoopHead.Plugin` — BepInEx 5 (`net35`) Harmony plugin (`SteamP2PTransport`, `CoopLobbyOverlay`, input/save/scene/player/level sync).
 - `tests/CoopHead.Tests` — Automated xUnit tests for protocol serialization, reliable UDP under packet loss, interpolation, chunking, and shared wallet rules.
-- `scripts/` — `install-bepinex.ps1` and `launch-local-test.ps1`.
+- `scripts/` — `install-bepinex.ps1`, `twin-test.ps1` (single-PC two-window test), `build-installer.ps1`, `publish-update.ps1`.
 
 ## Building & Testing
 ```powershell
@@ -40,4 +40,8 @@ The installer checks `releases/latest` on startup, and both **Install/Update** a
 
 ## Playing
 - **Steam P2P:** Launch Cuphead with BepInEx installed, press `F9` to toggle the CoopHead overlay, click **Host Steam P2P Lobby** -> **Invite Friend (Steam Overlay)** (or share the Lobby ID).
-- **Single-PC Dev Test:** Run `.\scripts\launch-local-test.ps1` to launch Host and Guest windows connected over `127.0.0.1` UDP (`:27055` <-> `:27056`).
+- **Single-PC Dev Test:** double-click **`Twin Test.cmd`** in the repo root (or run `.\scripts\twin-test.ps1`). It opens two borderless Cuphead windows side by side, connected over `127.0.0.1` UDP (`:27055` <-> `:27056`):
+  - **Left = Host**, controlled only with the **gamepad**. **Right = Guest**, controlled only with the **keyboard** (keep it focused).
+  - Both windows keep running while unfocused (run-in-background + background controller input).
+  - Your Cuphead display/input settings (`HKCU\Software\Studio MDHR\Cuphead`) are backed up and restored when both windows close.
+  - `-SwapRoles` puts the Guest on the left. `-CupheadDir` overrides the auto-detected folder.

@@ -174,17 +174,11 @@ namespace CoopHead.Core.Installer
             return true;
         }
 
-        /// <summary>Short human label for a build, e.g. "0.1.0 · Nov 28, 2026" (drops the +date.commit metadata).</summary>
-        public static string FormatBuildLabel(UpdateManifest manifest)
-        {
-            string baseVersion = TrimBuildMetadata(manifest.Version);
-            if (manifest.PublishedUtc == default)
-            {
-                return baseVersion;
-            }
-            DateTime local = DateTime.SpecifyKind(manifest.PublishedUtc, DateTimeKind.Utc).ToLocalTime();
-            return baseVersion + " · " + local.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture);
-        }
+        /// <summary>
+        /// Label shown in the launcher: just the release version, e.g. "0.1.1". Older builds published as
+        /// "0.1.0+20261128.0202.9592879" are trimmed to "0.1.0". Date and commit live in tooltips only.
+        /// </summary>
+        public static string FormatBuildLabel(UpdateManifest manifest) => TrimBuildMetadata(manifest.Version);
 
         public static string TrimBuildMetadata(string version)
         {

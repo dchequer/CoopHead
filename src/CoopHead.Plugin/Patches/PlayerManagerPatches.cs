@@ -45,6 +45,11 @@ namespace CoopHead.Plugin.Patches
 
         internal static void EnsureLocalKeyboardMouse()
         {
+            // In the two-window local test the controller-only window must never get the keyboard back.
+            if (LocalTestHarness.InputMode == LocalTestHarness.DeviceMode.Gamepad)
+            {
+                return;
+            }
             Rewired.Player p0 = ReInput.players?.GetPlayer(0);
             if (p0 != null && !p0.controllers.hasKeyboard)
             {
