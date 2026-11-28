@@ -189,8 +189,9 @@ namespace CoopHead.Plugin.UI
                     GUILayout.Label("Waiting for the host's save...", _mutedStyle);
                 }
             }
-            else if (!string.IsNullOrEmpty(session.StatusMessage))
+            else if (!session.HasOpenSession && !string.IsNullOrEmpty(session.StatusMessage))
             {
+                // Only surface errors / last disconnect reason; "waiting"/"joining" is already in the pill.
                 GUILayout.Label(session.StatusMessage, _mutedStyle);
             }
 

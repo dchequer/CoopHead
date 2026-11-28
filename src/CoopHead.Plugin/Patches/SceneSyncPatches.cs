@@ -296,9 +296,10 @@ namespace CoopHead.Plugin.Patches
     {
         [HarmonyPatch("getCursorPos", new[] { typeof(int), typeof(int) })]
         [HarmonyPostfix]
-        private static void GetCursorPos_Postfix(int totalChoices)
+        private static void GetCursorPos_Postfix(int choiceCount)
         {
-            MapSyncController.LastSpeechChoiceCount = totalChoices;
+            // Harmony binds by parameter name: the game's signature is getCursorPos(int choiceIndex, int choiceCount).
+            MapSyncController.LastSpeechChoiceCount = choiceCount;
         }
 
         [HarmonyPatch("Update")]

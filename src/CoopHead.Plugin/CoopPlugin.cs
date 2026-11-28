@@ -42,9 +42,25 @@ namespace CoopHead.Plugin
             root.AddComponent<CoopLobbyOverlay>();
 
             _harmony = new Harmony("com.coophead.mod");
-            _harmony.PatchAll(typeof(CoopPlugin).Assembly);
+            // Patch class by class: Harmony.PatchAll aborts on the first failing patch, which silently
+            // disabled every patch class after it. Now a bad patch only disables its own class.
+            int failed = 0;
+            foreach (System.Type type in AccessTools.GetTypesFromAssembly(typeof(CoopPlugin).Assembly))
+            {
+                try
+                {
+                    _harmony.CreateClassProcessor(type).Patch();
+                }
+                catch (System.Exception ex)
+                {
+                    failed++;
+                    Logger.LogError("CoopHead patch class " + type.FullName + " failed: " + ex.Message);
+                }
+            }
 
-            Logger.LogInfo("CoopHead Harmony patches applied.");
+            Logger.LogInfo(failed == 0
+                ? "CoopHead Harmony patches applied."
+                : "CoopHead Harmony patches applied with " + failed + " failing class(es); see errors above.");
         }
 
         private void OnDestroy()
