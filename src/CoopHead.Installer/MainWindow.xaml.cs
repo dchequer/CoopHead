@@ -17,13 +17,17 @@ namespace CoopHead.Installer
 {
     public partial class MainWindow : Window
     {
+        private const string GitHubUrl = "https://github.com/dchequer/CoopHead";
+
         private static readonly HttpClient Http = PluginUpdater.CreateDefaultHttpClient();
         private readonly PluginUpdater _updater = new PluginUpdater(Http);
 
         private bool _isBusy;
+        private string _busyTitle = "WORKING...";
         private bool _isCheckingUpdates;
         private UpdateManifest? _latestRelease;
         private string? _updateCheckError;
+        private bool _primaryInstalls;
 
         public MainWindow()
         {
@@ -73,6 +77,8 @@ namespace CoopHead.Installer
                 return true;
             }
         }
+
+        // ===================== Window chrome: hit-testing, drag, min/close =====================
 
         // Win32 hit-test codes (WM_NCHITTEST results).
         private const int WM_NCHITTEST = 0x0084;
@@ -171,19 +177,19 @@ namespace CoopHead.Installer
             }
         }
 
+        private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+        private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+        // ===================== Version labels =====================
+
         private static string InstallerVersion =>
             Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
 
-        /// <summary>Short, readable build label: "v0.1.3 · Nov 28, 2026" (date omitted when unknown).</summary>
-        private static string FormatRelease(UpdateManifest m) =>
-            "v" + PluginUpdater.FormatBuildLabel(m) +
-            (m.PublishedUtc == default
-                ? string.Empty
-                : " · " + m.PublishedUtc.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.InvariantCulture));
-
         private static string Describe(UpdateManifest m) =>
-            $"Build {m.Version}" + (string.IsNullOrEmpty(m.Commit) ? string.Empty : $"\nCommit {m.Commit}") +
-            (m.PublishedUtc == default ? string.Empty : $"\nPublished {m.PublishedUtc.ToLocalTime():g}");
+            $"CoopHead {PluginUpdater.FormatBuildLabel(m)}" +
+            (string.IsNullOrEmpty(m.Commit) ? string.Empty : $"\nCommit {m.Commit}") +
+            (m.PublishedUtc == default ? string.Empty
+                : $"\nPublished {m.PublishedUtc.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.InvariantCulture)}");
 
         private void RefreshVersionBadge(InstallStatus status)
         {
@@ -191,28 +197,52 @@ namespace CoopHead.Installer
             if (installed != null)
             {
                 VersionBadgeText.Text = "v" + PluginUpdater.FormatBuildLabel(installed);
-                VersionBadge.ToolTip = "Installed CoopHead plugin\n" + Describe(installed) + "\n\nInstaller v" + InstallerVersion;
+                VersionBadge.ToolTip = "Installed plugin\n" + Describe(installed) + "\n\nLauncher v" + InstallerVersion;
             }
             else if (status.IsCoopHeadInstalled)
             {
                 VersionBadgeText.Text = "v" + PluginUpdater.TrimBuildMetadata(status.InstalledPluginVersion);
-                VersionBadge.ToolTip = "Installed CoopHead plugin (bundled build)\nInstaller v" + InstallerVersion;
+                VersionBadge.ToolTip = "Installed plugin (bundled build)\nLauncher v" + InstallerVersion;
             }
             else
             {
                 VersionBadgeText.Text = "v" + InstallerVersion;
-                VersionBadge.ToolTip = "CoopHead installer v" + InstallerVersion + "\nThe plugin is not installed yet.";
+                VersionBadge.ToolTip = "CoopHead launcher v" + InstallerVersion + "\nThe plugin is not installed yet.";
             }
         }
 
-        private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-        private void Close_Click(object sender, RoutedEventArgs e) => Close();
+        // ===================== Game folder =====================
 
         private void AutoDetectCuphead()
         {
             string detected = SteamLibraryLocator.FindCupheadDirectory();
-            GamePathBox.Text = detected;
+            GamePathBox.Text = WithRealCasing(detected);
             RefreshStatus();
+        }
+
+        /// <summary>Steam stores library paths lowercased ("c:\program files (x86)\steam"); show the real folder names.</summary>
+        private static string WithRealCasing(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !Directory.Exists(path))
+                {
+                    return path;
+                }
+                var dir = new DirectoryInfo(Path.GetFullPath(path));
+                var parts = new List<string>();
+                while (dir.Parent != null)
+                {
+                    DirectoryInfo? real = Array.Find(dir.Parent.GetDirectories(dir.Name), d => true);
+                    parts.Insert(0, real?.Name ?? dir.Name);
+                    dir = dir.Parent;
+                }
+                return Path.Combine(dir.Name.ToUpperInvariant(), Path.Combine(parts.ToArray()));
+            }
+            catch
+            {
+                return path;
+            }
         }
 
         private void GamePathBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
@@ -246,6 +276,54 @@ namespace CoopHead.Installer
             }
         }
 
+        // ===================== Status banner =====================
+
+        private enum BannerKind { Good, Warn, Bad, Busy }
+
+        private static class Icons
+        {
+            public const string Check = "M 13,24 L 20,31 L 33,17";
+            public const string Download = "M 23,12 L 23,29 M 16,23 L 23,30 L 30,23 M 14,35 L 32,35";
+            public const string Alert = "M 23,12 L 23,27 M 23,34 L 23,34.2";
+            public const string Cross = "M 16,16 L 30,30 M 30,16 L 16,30";
+            public const string Dots = "M 13,23 L 13.2,23 M 23,23 L 23.2,23 M 33,23 L 33.2,23";
+        }
+
+        private void SetBanner(BannerKind kind, string icon, string title, string subtitle, string? tooltip = null)
+        {
+            (string c0, string c1, string border, string ring, string circle) = kind switch
+            {
+                BannerKind.Good => ("#234431", "#1B3024", "#3E7A55", "#1F3A2A", "#3BA864"),
+                BannerKind.Warn => ("#45351A", "#2C2213", "#8A6A22", "#3A2C14", "#D9A428"),
+                BannerKind.Bad => ("#4A2220", "#2D1715", "#8A3A33", "#3A1A18", "#D9534A"),
+                _ => ("#2F2721", "#241E18", "#4A3E33", "#2A221B", "#6E5F4C"),
+            };
+            StatusBannerStop0.Color = (Color)ColorConverter.ConvertFromString(c0);
+            StatusBannerStop1.Color = (Color)ColorConverter.ConvertFromString(c1);
+            StatusBanner.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(border));
+            StatusIconRing.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(ring));
+            StatusIconCircle.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(circle));
+            StatusIconPath.Data = Geometry.Parse(icon);
+            StatusIconPath.StrokeThickness = icon == Icons.Dots ? 5.5 : 4.2;
+            StatusTitle.Text = title;
+            StatusSubtitle.Text = subtitle;
+            StatusBanner.ToolTip = tooltip;
+        }
+
+        private void SetComponent(System.Windows.Shapes.Path icon, System.Windows.Controls.TextBlock text, string message, string brushKey, string iconData)
+        {
+            var brush = (Brush)FindResource(brushKey);
+            text.Text = message;
+            text.Foreground = brush;
+            icon.Stroke = brush;
+            icon.Data = Geometry.Parse(iconData);
+        }
+
+        private const string SmallCheck = "M 2,9 L 7,14 L 16,4";
+        private const string SmallDot = "M 7,9 L 11,9";
+        private const string SmallArrow = "M 9,2 L 9,14 M 4,9 L 9,14 L 14,9";
+        private const string SmallCross = "M 4,4 L 14,14 M 14,4 L 4,14";
+
         private void RefreshStatus()
         {
             if (!IsLoaded)
@@ -255,109 +333,119 @@ namespace CoopHead.Installer
 
             string dir = GamePathBox.Text.Trim();
             InstallStatus status = ModInstaller.Inspect(dir);
-
-            if (!status.IsValidGameDirectory)
-            {
-                PathDot.Fill = (Brush)FindResource("StatusBad");
-                PathValidationText.Text = string.IsNullOrEmpty(dir)
-                    ? "Cuphead not auto-detected. Click Browse... to select Cuphead.exe."
-                    : "Cuphead.exe / Assembly-CSharp.dll not found in this folder.";
-                PathValidationText.Foreground = (Brush)FindResource("StatusBad");
-
-                BepStatusText.Text = "—";
-                BepStatusText.Foreground = (Brush)FindResource("TextMuted");
-                ModStatusText.Text = "—";
-                ModStatusText.Foreground = (Brush)FindResource("TextMuted");
-            }
-            else if (status.IsGameRunning)
-            {
-                PathDot.Fill = (Brush)FindResource("StatusWarn");
-                PathValidationText.Text = "Cuphead is currently running — close the game before modifying files.";
-                PathValidationText.Foreground = (Brush)FindResource("StatusWarn");
-            }
-            else
-            {
-                PathDot.Fill = (Brush)FindResource("StatusGood");
-                PathValidationText.Text = "Valid Cuphead installation detected.";
-                PathValidationText.Foreground = (Brush)FindResource("StatusGood");
-            }
-
-            if (status.IsValidGameDirectory)
-            {
-                BepStatusText.Text = status.IsBepInExInstalled ? "Installed" : "Will Install";
-                BepStatusText.Foreground = (Brush)FindResource(status.IsBepInExInstalled ? "StatusGood" : "StatusWarn");
-
-                ModStatusText.Text = status.IsCoopHeadInstalled
-                    ? $"Installed (v{PluginUpdater.TrimBuildMetadata(status.InstalledPluginVersion)})"
-                    : "Not Installed";
-                ModStatusText.Foreground = (Brush)FindResource(status.IsCoopHeadInstalled ? "StatusGood" : "TextMuted");
-                ModStatusText.ToolTip = status.InstalledManifest != null ? Describe(status.InstalledManifest) : null;
-            }
+            bool updateAvailable = status.IsValidGameDirectory && IsUpdateAvailable(status);
+            string? latestLabel = _latestRelease != null ? "v" + PluginUpdater.FormatBuildLabel(_latestRelease) : null;
+            string? releaseTip = _latestRelease != null ? "Latest release\n" + Describe(_latestRelease) : _updateCheckError;
 
             RefreshVersionBadge(status);
 
-            bool updateAvailable = status.IsValidGameDirectory && IsUpdateAvailable(status);
-            RefreshUpdateStatus(status, updateAvailable);
-
-            if (!status.IsCoopHeadInstalled)
+            // ---- Folder problem line ----
+            if (!status.IsValidGameDirectory)
             {
-                InstallButton.Content = "Install CoopHead";
+                PathValidationText.Text = string.IsNullOrEmpty(dir)
+                    ? "Cuphead wasn't found automatically. Click Change and select Cuphead.exe."
+                    : "Cuphead.exe / Assembly-CSharp.dll not found in this folder.";
+                PathValidationText.Foreground = (Brush)FindResource("StatusBad");
+                PathValidationText.Visibility = Visibility.Visible;
+            }
+            else if (status.IsGameRunning)
+            {
+                PathValidationText.Text = "Cuphead is running. Close the game to install, repair or uninstall.";
+                PathValidationText.Foreground = (Brush)FindResource("StatusWarn");
+                PathValidationText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                PathValidationText.Visibility = Visibility.Collapsed;
+            }
+
+            // ---- Component cards ----
+            if (!status.IsValidGameDirectory)
+            {
+                SetComponent(BepIcon, BepStatusText, "—", "TextFaint", SmallDot);
+                SetComponent(ModIcon, ModStatusText, "—", "TextFaint", SmallDot);
+                ModStatusText.ToolTip = null;
+            }
+            else
+            {
+                if (status.IsBepInExInstalled)
+                    SetComponent(BepIcon, BepStatusText, "Installed", "StatusGood", SmallCheck);
+                else
+                    SetComponent(BepIcon, BepStatusText, "Will be installed", "StatusWarn", SmallArrow);
+
+                string installed = "v" + (status.InstalledManifest != null
+                    ? PluginUpdater.FormatBuildLabel(status.InstalledManifest)
+                    : PluginUpdater.TrimBuildMetadata(status.InstalledPluginVersion));
+                if (!status.IsCoopHeadInstalled)
+                    SetComponent(ModIcon, ModStatusText, latestLabel != null ? $"Not installed · {latestLabel} available" : "Not installed", "StatusWarn", SmallArrow);
+                else if (updateAvailable)
+                    SetComponent(ModIcon, ModStatusText, $"{installed} · update to {latestLabel}", "StatusWarn", SmallArrow);
+                else if (_latestRelease != null)
+                    SetComponent(ModIcon, ModStatusText, $"{installed} · latest", "StatusGood", SmallCheck);
+                else
+                    SetComponent(ModIcon, ModStatusText, installed, "StatusGood", SmallCheck);
+                ModStatusText.ToolTip = status.InstalledManifest != null ? "Installed plugin\n" + Describe(status.InstalledManifest) : null;
+            }
+
+            // ---- Banner + primary action ----
+            _primaryInstalls = status.IsValidGameDirectory && !status.IsCoopHeadInstalled;
+            if (_isBusy)
+            {
+                // Title/subtitle are driven by SetProgress while an operation runs.
+            }
+            else if (!status.IsValidGameDirectory)
+            {
+                SetBanner(BannerKind.Bad, Icons.Cross, "CUPHEAD NOT FOUND", "Click Change and select Cuphead.exe in your Steam folder.");
+            }
+            else if (status.IsGameRunning)
+            {
+                SetBanner(BannerKind.Warn, Icons.Alert, "CUPHEAD IS RUNNING",
+                    status.IsCoopHeadInstalled ? "Have fun! Close the game before repairing or uninstalling." : "Close the game to install CoopHead.");
+            }
+            else if (!status.IsCoopHeadInstalled)
+            {
+                SetBanner(BannerKind.Warn, Icons.Download, "READY TO INSTALL",
+                    latestLabel != null
+                        ? $"Installs {(status.IsBepInExInstalled ? string.Empty : "BepInEx and ")}CoopHead {latestLabel}."
+                        : $"Installs {(status.IsBepInExInstalled ? string.Empty : "BepInEx and ")}the bundled CoopHead build (offline).",
+                    releaseTip);
+            }
+            else if (_isCheckingUpdates)
+            {
+                SetBanner(BannerKind.Busy, Icons.Dots, "CHECKING FOR UPDATES", "Looking for the latest CoopHead release...");
             }
             else if (updateAvailable)
             {
-                InstallButton.Content = "Update CoopHead";
-            }
-            else
-            {
-                InstallButton.Content = _latestRelease != null ? "Reinstall" : "Update / Reinstall";
-            }
-            InstallButton.IsEnabled = !_isBusy && status.IsValidGameDirectory && !status.IsGameRunning;
-            UninstallButton.IsEnabled = !_isBusy && status.IsValidGameDirectory && !status.IsGameRunning && (status.IsCoopHeadInstalled || status.IsBepInExInstalled);
-            LaunchButton.IsEnabled = !_isBusy && status.IsValidGameDirectory;
-        }
-
-        private void RefreshUpdateStatus(InstallStatus status, bool updateAvailable)
-        {
-            string brush;
-            string text;
-            object? tooltip = null;
-            if (_isCheckingUpdates)
-            {
-                brush = "TextMuted";
-                text = "Checking for updates...";
+                SetBanner(BannerKind.Warn, Icons.Download, "UPDATE AVAILABLE",
+                    $"CoopHead {latestLabel} installs automatically when you launch.", releaseTip);
             }
             else if (_latestRelease == null)
             {
-                brush = "StatusWarn";
-                text = "Couldn't check for updates. The bundled build will be used.";
-                tooltip = _updateCheckError;
+                SetBanner(BannerKind.Good, Icons.Check, "READY TO PLAY",
+                    "Couldn't check for updates, so the installed version will be used.", releaseTip);
             }
             else
             {
-                string latest = FormatRelease(_latestRelease);
-                tooltip = "Latest published build\n" + Describe(_latestRelease);
-                if (!status.IsValidGameDirectory || !status.IsCoopHeadInstalled)
-                {
-                    brush = "TextMuted";
-                    text = $"Latest build: {latest}. Downloaded on install.";
-                }
-                else if (updateAvailable)
-                {
-                    brush = "StatusWarn";
-                    text = $"Update available: {latest}. Applied on Update or Launch.";
-                }
-                else
-                {
-                    brush = "StatusGood";
-                    text = $"Up to date: {latest}.";
-                }
+                SetBanner(BannerKind.Good, Icons.Check, "READY TO PLAY", "Everything is installed and up to date.", releaseTip);
             }
 
-            UpdateDot.Fill = (Brush)FindResource(brush);
-            UpdateStatusText.Foreground = (Brush)FindResource(brush);
-            UpdateStatusText.Text = text;
-            UpdateStatusText.ToolTip = tooltip;
+            PrimaryButtonText.Text = _primaryInstalls ? "INSTALL COOPHEAD" : "LAUNCH CUPHEAD";
+            PrimaryIcon.Data = Geometry.Parse(_primaryInstalls ? "M7,0 L7,13 M1,8 L7,14 L13,8 M0,17 L14,17" : "M0,0 L14,8 L0,16 Z");
+            PrimaryIcon.Fill = _primaryInstalls ? null : (Brush)FindResource("TextPrimary");
+            PrimaryIcon.Stroke = _primaryInstalls ? (Brush)FindResource("TextPrimary") : null;
+            PrimaryIcon.StrokeThickness = 2.4;
+
+            bool canModify = !_isBusy && status.IsValidGameDirectory && !status.IsGameRunning;
+            PrimaryButton.IsEnabled = !_isBusy && status.IsValidGameDirectory && (!_primaryInstalls || !status.IsGameRunning);
+            RepairButton.IsEnabled = canModify && status.IsCoopHeadInstalled;
+            UninstallButton.IsEnabled = canModify && (status.IsCoopHeadInstalled || status.IsBepInExInstalled);
+            CheckUpdatesLink.IsEnabled = !_isBusy && !_isCheckingUpdates;
+            UpdateStatusText.Text = _latestRelease != null
+                ? $"Latest release: {Describe(_latestRelease).Replace("\n", " · ")}. Launcher v{InstallerVersion}."
+                : $"Update check failed: {_updateCheckError ?? "offline"}. Launcher v{InstallerVersion}.";
         }
+
+        // ===================== Actions =====================
 
         /// <summary>
         /// Installs the newest published plugin build. Falls back to the build bundled inside this exe only
@@ -368,7 +456,7 @@ namespace CoopHead.Installer
             Action<int, string> progress = (pct, msg) => Dispatcher.Invoke(() => SetProgress(pct, msg));
             ModInstallerPayloads bundled = LoadEmbeddedPayloads();
 
-            SetProgress(5, "Checking GitHub for the latest CoopHead build...");
+            SetProgress(5, "Checking GitHub for the latest CoopHead release...");
             UpdateManifest? manifest = await CheckForUpdatesAsync();
 
             if (manifest == null)
@@ -393,25 +481,35 @@ namespace CoopHead.Installer
             await Task.Run(() => ModInstaller.Install(dir, bundled.BepInExZipBytes, files, manifest, forceBep, progress));
         }
 
+        private void Primary_Click(object sender, RoutedEventArgs e)
+        {
+            if (_primaryInstalls)
+            {
+                Install_Click(sender, e);
+            }
+            else
+            {
+                Launch_Click(sender, e);
+            }
+        }
+
         private async void Install_Click(object sender, RoutedEventArgs e)
         {
             string dir = GamePathBox.Text.Trim();
             bool forceBep = ForceBepCheck.IsChecked == true;
 
-            SetBusy(true, 5, "Preparing CoopHead payloads...");
+            SetBusy(true, ModInstaller.Inspect(dir).IsCoopHeadInstalled ? "REPAIRING..." : "INSTALLING...", 5, "Preparing CoopHead...");
             try
             {
                 await InstallLatestAsync(dir, forceBep);
             }
             catch (Exception ex)
             {
-                SetProgress(0, "Install failed: " + ex.Message);
-                MessageBox.Show(this, ex.Message, "CoopHead Installer", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, ex.Message, "CoopHead", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
                 SetBusy(false);
-                RefreshStatus();
             }
         }
 
@@ -420,7 +518,7 @@ namespace CoopHead.Installer
             string dir = GamePathBox.Text.Trim();
             bool removeBep = RemoveBepCheck.IsChecked == true;
 
-            SetBusy(true, 10, "Uninstalling CoopHead...");
+            SetBusy(true, "UNINSTALLING...", 10, "Removing CoopHead...");
             try
             {
                 await Task.Run(() => ModInstaller.Uninstall(
@@ -430,13 +528,11 @@ namespace CoopHead.Installer
             }
             catch (Exception ex)
             {
-                SetProgress(0, "Uninstall failed: " + ex.Message);
-                MessageBox.Show(this, ex.Message, "CoopHead Installer", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, ex.Message, "CoopHead", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
                 SetBusy(false);
-                RefreshStatus();
             }
         }
 
@@ -446,25 +542,22 @@ namespace CoopHead.Installer
             InstallStatus status = ModInstaller.Inspect(dir);
             if (status.IsCoopHeadInstalled && !status.IsGameRunning)
             {
-                SetBusy(true, 5, "Checking for CoopHead updates before launch...");
+                SetBusy(true, "GETTING READY...", 5, "Checking for CoopHead updates...");
                 try
                 {
                     UpdateManifest? latest = await CheckForUpdatesAsync();
                     if (latest != null && !PluginUpdater.IsInstalledUpToDate(dir, latest))
                     {
+                        _busyTitle = "UPDATING...";
                         await InstallLatestAsync(dir, forceBep: false);
                     }
-                    else
-                    {
-                        SetProgress(100, latest != null ? "CoopHead is up to date. Launching..." : "Update check skipped (offline). Launching...");
-                    }
+                    SetProgress(100, "Launching Cuphead...");
                 }
                 catch (Exception ex)
                 {
-                    SetProgress(0, "Update failed: " + ex.Message);
                     MessageBoxResult choice = MessageBox.Show(this,
                         "Could not update CoopHead:\n" + ex.Message + "\n\nLaunch Cuphead with the currently installed version anyway?",
-                        "CoopHead Installer", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                        "CoopHead", MessageBoxButton.YesNo, MessageBoxImage.Warning);
                     if (choice != MessageBoxResult.Yes)
                     {
                         return;
@@ -473,7 +566,6 @@ namespace CoopHead.Installer
                 finally
                 {
                     SetBusy(false);
-                    RefreshStatus();
                 }
             }
 
@@ -486,19 +578,48 @@ namespace CoopHead.Installer
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Could not launch Steam URI: " + ex.Message, "CoopHead Installer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, "Could not launch Steam: " + ex.Message, "CoopHead", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
-        private void SetBusy(bool busy, int progress = -1, string? status = null)
+        private void AdvancedToggle_Click(object sender, RoutedEventArgs e)
+        {
+            bool show = AdvancedPanel.Visibility != Visibility.Visible;
+            AdvancedPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            AdvancedToggleText.Text = show ? "Advanced options ▾" : "Advanced options ▸";
+        }
+
+        private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync();
+
+        private void GitHub_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(GitHubUrl) { UseShellExecute = true });
+            }
+            catch
+            {
+                // No browser registered; nothing useful to do.
+            }
+        }
+
+        // ===================== Busy / progress =====================
+
+        private void SetBusy(bool busy, string? title = null, int progress = -1, string? status = null)
         {
             _isBusy = busy;
             GamePathBox.IsEnabled = !busy;
             ForceBepCheck.IsEnabled = !busy;
             RemoveBepCheck.IsEnabled = !busy;
-            if (progress >= 0 && status != null)
+            ProgressPanel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            if (busy)
             {
-                SetProgress(progress, status);
+                _busyTitle = title ?? "WORKING...";
+                InstallProgressBar.Value = 0;
+                if (progress >= 0 && status != null)
+                {
+                    SetProgress(progress, status);
+                }
             }
             RefreshStatus();
         }
@@ -506,10 +627,14 @@ namespace CoopHead.Installer
         private void SetProgress(int percent, string message)
         {
             InstallProgressBar.Value = percent;
-            ProgressStatusText.Text = message;
-            ProgressStatusText.ToolTip = message; // long errors are trimmed with "..." in the single line
             ProgressPercentText.Text = percent > 0 ? percent + "%" : string.Empty;
+            if (_isBusy)
+            {
+                SetBanner(BannerKind.Busy, Icons.Dots, _busyTitle, message);
+            }
         }
+
+        // ===================== Embedded payloads =====================
 
         internal static ModInstallerPayloads LoadEmbeddedPayloads()
         {
