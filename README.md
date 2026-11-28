@@ -42,7 +42,7 @@ Install the .NET 9 SDK and the macOS Steam edition of Cuphead first. From the re
 
 The macOS game folder contains `Cuphead.app`; `CupheadDir` points to its **parent folder**, not to the app bundle. For a nonstandard Steam library, use `export CupheadDir='/path/to/steamapps/common/Cuphead'` before running the commands. The twin test starts one gamepad instance and one keyboard instance; arrange their windows manually. `./scripts/macos/dev.sh twin --swap-roles` swaps host and guest. You can also double-click `scripts/macos/Twin Test.command` in Finder. The macOS launcher leaves your game display preferences alone.
 
-The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. The WPF installer is built on Windows. On macOS, `scripts/macos/attach-release.sh --version X.Y.Z` can attach the macOS launcher and locally built plugin files to an existing GitHub release; it requires Cuphead and BepInEx 5. Use `--launcher-only` to attach just the macOS DMG and ZIP.
+The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. The WPF installer is built on Windows. On macOS, `scripts/macos/attach-release.sh --version X.Y.Z` attaches locally built plugin files to an existing GitHub release and keeps its macOS launcher assets unchanged. It builds the launcher only if an asset is missing; pass `--with-launcher` to replace existing assets or `--launcher-only` to attach just the macOS DMG and ZIP. Building plugin files requires Cuphead and BepInEx 5.
 
 ### Building the Installer (Windows)
 ```powershell

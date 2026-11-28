@@ -7,22 +7,26 @@ usage() {
 Usage: scripts/macos/attach-release.sh --version X.Y.Z [options]
 
 Options:
-  --launcher-only      Attach the macOS DMG and ZIP without building plugin files
-  --skip-launcher      Keep the macOS assets already attached to the release
+  --with-launcher      Rebuild and replace macOS assets even if already attached
+  --launcher-only      Rebuild macOS assets without building plugin files
+  --skip-launcher      Require and keep existing macOS assets
   --skip-tests         Skip .NET and Swift tests
   --dry-run            Build and stage assets without uploading or editing the release
   --allow-dirty        Permit uncommitted changes
   --allow-non-master   Permit running outside master
   -h, --help           Show this help text
 
-Requires GitHub CLI (gh), the .NET 9 SDK, and a macOS Swift toolchain. Building
-the plugin also requires Cuphead and BepInEx 5; see scripts/macos/dev.sh.
+By default, existing macOS assets are kept byte-for-byte. Missing macOS assets
+are built and attached. Requires GitHub CLI (gh), the .NET 9 SDK for plugin
+files, and a macOS Swift toolchain when building the launcher. Building the
+plugin also requires Cuphead and BepInEx 5; see scripts/macos/dev.sh.
 The release must point at the checked-out commit. A complete plugin attachment
 also needs CoopHeadInstaller.exe already on the release.
 EOF
 }
 
 version=""
+with_launcher=false
 launcher_only=false
 skip_launcher=false
 skip_tests=false
@@ -38,6 +42,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --version=*) version="${1#--version=}"; shift ;;
+        --with-launcher) with_launcher=true; shift ;;
         --launcher-only) launcher_only=true; shift ;;
         --skip-launcher) skip_launcher=true; shift ;;
         --skip-tests) skip_tests=true; shift ;;
@@ -57,8 +62,8 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo '--version must look like 0.1.4.' >&2
     exit 2
 fi
-if [[ "$launcher_only" == true && "$skip_launcher" == true ]]; then
-    echo '--launcher-only and --skip-launcher cannot be combined.' >&2
+if [[ "$skip_launcher" == true && ( "$launcher_only" == true || "$with_launcher" == true ) ]]; then
+    echo '--skip-launcher cannot be combined with --launcher-only or --with-launcher.' >&2
     exit 2
 fi
 for tool in git gh; do
@@ -113,15 +118,24 @@ if [[ "$skip_launcher" == true ]]; then
     done
 fi
 
+build_launcher=false
+if [[ "$with_launcher" == true || "$launcher_only" == true ]]; then
+    build_launcher=true
+elif [[ "$skip_launcher" == false ]] && { ! has_asset CoopHead-macOS.dmg || ! has_asset CoopHead.app.zip; }; then
+    build_launcher=true
+fi
+
 mkdir -p "$stage_dir"
 assets=()
-if [[ "$skip_launcher" == false ]]; then
+if [[ "$build_launcher" == true ]]; then
     echo "Building macOS launcher for $tag..."
     launcher_args=(--version "$version" --universal --dmg --zip)
     if [[ "$skip_tests" == true ]]; then launcher_args+=(--skip-tests); fi
     "$repo_root/scripts/macos/build-launcher.sh" "${launcher_args[@]}"
     cp "$repo_root/dist/CoopHead-macOS.dmg" "$repo_root/dist/CoopHead.app.zip" "$stage_dir/"
     assets+=("$stage_dir/CoopHead-macOS.dmg" "$stage_dir/CoopHead.app.zip")
+else
+    echo "Keeping existing macOS launcher assets on $tag."
 fi
 
 if [[ "$launcher_only" == false ]]; then

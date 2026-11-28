@@ -73,7 +73,7 @@ On macOS, install BepInEx 5 in the Cuphead folder first, then run:
 ./scripts/macos/attach-release.sh --version X.Y.Z
 ```
 
-Both commands build the plugin at the draft's commit, upload `coophead-manifest.json` and the DLLs, and remove the Draft Note. The macOS command also builds and attaches `CoopHead-macOS.dmg` and `CoopHead.app.zip`. It requires `CoopHeadInstaller.exe` on the release and uses it to make `CoopHead-X.Y.Z.zip` if that ZIP is missing. If the installer is missing, attach it from Windows first. Use `--launcher-only` to update macOS assets without changing the plugin or Draft Note, or `--skip-launcher` when the draft already has macOS assets. Then publish the draft on GitHub. **Never publish without plugin files**: launchers read `coophead-manifest.json` from the latest release and report "Update check failed" without it.
+Both commands build the plugin at the draft's commit, upload `coophead-manifest.json` and the DLLs, and remove the Draft Note. The macOS command keeps existing `CoopHead-macOS.dmg` and `CoopHead.app.zip` unchanged, building them only when missing. Pass `--with-launcher` to replace them or `--launcher-only` to update only the macOS assets without changing the plugin or Draft Note. It requires `CoopHeadInstaller.exe` on the release and uses it to make `CoopHead-X.Y.Z.zip` if that ZIP is missing. If the installer is missing, attach it from Windows first. Then publish the draft on GitHub. **Never publish without plugin files**: launchers read `coophead-manifest.json` from the latest release and report "Update check failed" without it.
 
 ### Fully local
 
