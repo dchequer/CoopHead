@@ -251,7 +251,8 @@ namespace CoopHead.Installer
             int total = Math.Max(1, manifest.Files.Count);
             Dictionary<string, byte[]> files = await _updater.DownloadFilesAsync(
                 manifest,
-                (i, msg) => SetProgress(10 + (50 * i / total), msg));
+                // DownloadFilesAsync resumes on thread-pool threads (ConfigureAwait(false)), so marshal to the UI.
+                (i, msg) => Dispatcher.Invoke(() => SetProgress(10 + (50 * i / total), msg)));
 
             await Task.Run(() => ModInstaller.Install(dir, bundled.BepInExZipBytes, files, manifest, forceBep, progress));
         }
