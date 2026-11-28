@@ -53,6 +53,23 @@ gh pr create --base master
 
 ## Releasing
 
+### With the Draft Release workflow (default)
+
+Every merge to `master` (or Actions → Draft Release → Run workflow) creates or refreshes the draft `vX.Y.Z`:
+
+- **Launchers are only rebuilt when their code changed** since the last published release (`src/CoopHead.Installer/`, `src/CoopHead.Core/Installer/`, `src/CoopHead.Launcher.Mac/`, their build scripts, `Directory.Build.props`, `global.json`). Otherwise the previous release's `CoopHeadInstaller.exe` / macOS files are attached again unchanged, so `releases/latest/download/...` links keep working. Tick **rebuild_launchers** to force new ones.
+- **The plugin DLLs can't be built on GitHub**, because the runners don't have Cuphead and its DLLs can't go in the repo, not even encrypted. The draft carries a "Draft Note" until they are added.
+
+Before publishing the draft, on a Windows PC with Cuphead and an up-to-date `master`:
+
+```powershell
+.\scripts\windows\publish-update.ps1 -AttachToRelease -Version X.Y.Z
+```
+
+It builds the plugin at the draft's commit, uploads `coophead-manifest.json`, the DLLs and `CoopHead-X.Y.Z.zip`, and removes the Draft Note. Then publish the draft on GitHub. **Never publish without this step**: launchers read `coophead-manifest.json` from the latest release and report "Update check failed" without it.
+
+### Fully local
+
 1. Merge the PRs that should ship into `master`.
 2. From an up-to-date `master`, run `.\scripts\windows\publish-update.ps1 -Notes "..."` (Windows only).
    - The version bumps by itself from the latest `vX.Y.Z` release: `0.1.0` → `0.1.1` → `0.1.2`. Use `-Version 0.2.0` for bigger jumps.
