@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using CoopHead.Core.Net;
@@ -30,6 +31,7 @@ namespace CoopHead.Plugin.Save
             _session.RegisterHandler(PacketType.LoadoutChanged, OnRemoteLoadoutChanged);
             _session.RegisterHandler(PacketType.ShopPurchase, OnRemoteShopPurchase);
             _session.RegisterHandler(PacketType.CoinCollected, OnRemoteCoinCollected);
+            _session.RegisterHandler(PacketType.ShopSelection, OnRemoteShopSelection);
 
             _session.OnHandshakeCompleted += HandleHandshakeCompleted;
             _session.OnSessionEnded += HandleSessionEnded;
@@ -106,7 +108,6 @@ namespace CoopHead.Plugin.Save
             }
 
             bool inGameFlag = forceInGame || PlayerData.inGame;
-            EnsureSharedInventories(active);
             GameAccess.PlayerDataDialoguerState?.SetValue(active, Dialoguer.GetGlobalVariablesState());
             string json = JsonUtility.ToJson(active);
 
@@ -166,6 +167,19 @@ namespace CoopHead.Plugin.Save
             _session.Send(PacketType.ShopPurchase, w, SendMode.Reliable);
         }
 
+        public void SendShopSelection(PlayerId player, ShopSelectionAction action, int index)
+        {
+            if (_session == null || !_session.IsActive)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(12);
+            w.WriteByte((byte)player);
+            w.WriteByte((byte)action);
+            w.WriteInt32(index);
+            _session.Send(PacketType.ShopSelection, w, SendMode.Reliable);
+        }
+
         public void SendCoinCollected(string coinId, bool collected, PlayerId collector)
         {
             if (_session == null || !_session.IsActive || string.IsNullOrEmpty(coinId))
@@ -214,7 +228,6 @@ namespace CoopHead.Plugin.Save
                 parsed = (PlayerData)GameAccess.PlayerDataMigrate.Invoke(null, new object[] { parsed }) ?? parsed;
             }
 
-            EnsureSharedInventories(parsed);
             GuestMirrorData = parsed;
             GameAccess.PlayerDataLoadDialogue?.Invoke(GuestMirrorData, null);
             WriteGuestMirrorToDisk();
@@ -283,6 +296,10 @@ namespace CoopHead.Plugin.Save
             }
         }
 
+        /// <summary>
+        /// The partner bought something with their own money. Apply it to the partner's inventory in our copy
+        /// of the save and replay the purchase animation on the matching item of the partner's shop counter.
+        /// </summary>
         private void OnRemoteShopPurchase(PacketReader reader)
         {
             if (PlayerData.Data == null)
@@ -292,13 +309,68 @@ namespace CoopHead.Plugin.Save
             PlayerId buyer = (PlayerId)reader.ReadByte();
             ShopItemKind kind = (ShopItemKind)reader.ReadByte();
             int itemId = reader.ReadInt32();
-            int cost = reader.ReadInt32();
+            reader.ReadInt32(); // cost (PlayerData.Buy derives it from the item)
 
             IsApplyingRemoteSaveMutation = true;
             try
             {
-                ApplySharedUnlockAndCost(PlayerData.Data, kind, itemId, cost);
-                RefreshShopVisualsAfterRemotePurchase(buyer);
+                ShopScenePlayer shopPlayer = GetShopPlayer(buyer);
+                ShopSceneItem item = FindShopItem(shopPlayer, kind, itemId, out int itemIndex);
+                bool itemReady = item != null && item.state == ShopSceneItem.State.Ready;
+
+                if (!BuyForPlayer(PlayerData.Data, buyer, kind, itemId))
+                {
+                    _session.Log?.LogWarning($"Remote purchase {kind} {itemId} for {buyer} did not apply (already owned or not enough coins).");
+                }
+
+                if (shopPlayer != null && item != null)
+                {
+                    GameAccess.ShopPlayerIndex?.SetValue(shopPlayer, itemIndex);
+                    if (itemReady && GameAccess.ShopItemPurchaseRoutine?.Invoke(item, null) is IEnumerator routine)
+                    {
+                        item.StartCoroutine(routine);
+                    }
+                    // Plays the purchase sound / coin animation and lets the shop add the next item.
+                    GameAccess.ShopPlayerPurchase?.Invoke(shopPlayer, null);
+                }
+            }
+            finally
+            {
+                IsApplyingRemoteSaveMutation = false;
+            }
+        }
+
+        /// <summary>The partner moved their shop cursor or failed to afford an item.</summary>
+        private void OnRemoteShopSelection(PacketReader reader)
+        {
+            PlayerId player = (PlayerId)reader.ReadByte();
+            ShopSelectionAction action = (ShopSelectionAction)reader.ReadByte();
+            int index = reader.ReadInt32();
+
+            ShopScenePlayer shopPlayer = GetShopPlayer(player);
+            if (shopPlayer == null || player == _session.LocalPlayerId)
+            {
+                return;
+            }
+
+            IsApplyingRemoteSaveMutation = true;
+            try
+            {
+                if (action == ShopSelectionAction.Select)
+                {
+                    object current = GameAccess.ShopPlayerIndex?.GetValue(shopPlayer);
+                    if (current is int currentIndex && currentIndex != index)
+                    {
+                        AudioManager.Play("shop_selection_change");
+                    }
+                    GameAccess.ShopPlayerIndex?.SetValue(shopPlayer, index);
+                    GameAccess.ShopPlayerUpdateSelection?.Invoke(shopPlayer, null);
+                }
+                else if (action == ShopSelectionAction.CantPurchase)
+                {
+                    GameAccess.ShopPlayerIndex?.SetValue(shopPlayer, index);
+                    GameAccess.ShopPlayerCantPurchase?.Invoke(shopPlayer, null);
+                }
             }
             finally
             {
@@ -331,104 +403,49 @@ namespace CoopHead.Plugin.Save
             }
         }
 
-        public static void ApplySharedUnlockAndCost(PlayerData data, ShopItemKind kind, int itemId, int cost)
-        {
-            if (data == null)
-            {
-                return;
-            }
-
-            switch (kind)
-            {
-                case ShopItemKind.Weapon:
-                    Weapon w = (Weapon)itemId;
-                    if (!data.IsUnlocked(PlayerId.PlayerOne, w)) data.Gift(PlayerId.PlayerOne, w);
-                    if (!data.IsUnlocked(PlayerId.PlayerTwo, w)) data.Gift(PlayerId.PlayerTwo, w);
-                    break;
-                case ShopItemKind.Super:
-                    Super s = (Super)itemId;
-                    if (!data.IsUnlocked(PlayerId.PlayerOne, s)) data.Gift(PlayerId.PlayerOne, s);
-                    if (!data.IsUnlocked(PlayerId.PlayerTwo, s)) data.Gift(PlayerId.PlayerTwo, s);
-                    break;
-                case ShopItemKind.Charm:
-                    Charm c = (Charm)itemId;
-                    if (!data.IsUnlocked(PlayerId.PlayerOne, c)) data.Gift(PlayerId.PlayerOne, c);
-                    if (!data.IsUnlocked(PlayerId.PlayerTwo, c)) data.Gift(PlayerId.PlayerTwo, c);
-                    break;
-            }
-
-            PlayerData.PlayerInventories invs = GameAccess.PlayerDataInventories?.GetValue(data) as PlayerData.PlayerInventories;
-            if (invs != null)
-            {
-                PlayerData.PlayerInventory p1 = invs.GetPlayer(PlayerId.PlayerOne);
-                PlayerData.PlayerInventory p2 = invs.GetPlayer(PlayerId.PlayerTwo);
-                int sharedMoney = Mathf.Min(p1.money, p2.money);
-                sharedMoney = Mathf.Max(0, sharedMoney - cost);
-                p1.money = sharedMoney;
-                p2.money = sharedMoney;
-            }
-        }
-
-        public static void EnsureSharedInventories(PlayerData data)
-        {
-            if (data == null)
-            {
-                return;
-            }
-
-            PlayerData.PlayerInventories invs = GameAccess.PlayerDataInventories?.GetValue(data) as PlayerData.PlayerInventories;
-            if (invs == null)
-            {
-                return;
-            }
-
-            PlayerData.PlayerInventory p1 = invs.GetPlayer(PlayerId.PlayerOne);
-            PlayerData.PlayerInventory p2 = invs.GetPlayer(PlayerId.PlayerTwo);
-
-            MergeList<Weapon>(GameAccess.InvWeapons?.GetValue(p1) as List<Weapon>, GameAccess.InvWeapons?.GetValue(p2) as List<Weapon>);
-            MergeList<Super>(GameAccess.InvSupers?.GetValue(p1) as List<Super>, GameAccess.InvSupers?.GetValue(p2) as List<Super>);
-            MergeList<Charm>(GameAccess.InvCharms?.GetValue(p1) as List<Charm>, GameAccess.InvCharms?.GetValue(p2) as List<Charm>);
-
-            int syncedMoney = Mathf.Max(p1.money, p2.money);
-            p1.money = syncedMoney;
-            p2.money = syncedMoney;
-        }
-
-        private static void MergeList<T>(List<T> a, List<T> b)
-        {
-            if (a == null || b == null)
-            {
-                return;
-            }
-            for (int i = 0; i < a.Count; i++)
-            {
-                if (!b.Contains(a[i])) b.Add(a[i]);
-            }
-            for (int i = 0; i < b.Count; i++)
-            {
-                if (!a.Contains(b[i])) a.Add(b[i]);
-            }
-        }
-
-        private static void RefreshShopVisualsAfterRemotePurchase(PlayerId buyer)
+        private static ShopScenePlayer GetShopPlayer(PlayerId player)
         {
             if (ShopScene.Current == null)
             {
-                return;
+                return null;
             }
-            ShopScenePlayer p1 = GameAccess.ShopPlayerOne?.GetValue(ShopScene.Current) as ShopScenePlayer;
-            ShopScenePlayer p2 = GameAccess.ShopPlayerTwo?.GetValue(ShopScene.Current) as ShopScenePlayer;
-            ShopScenePlayer shopPlayer = buyer == PlayerId.PlayerOne ? p1 : p2;
-            if (shopPlayer != null)
+            return (player == PlayerId.PlayerOne
+                ? GameAccess.ShopPlayerOne?.GetValue(ShopScene.Current)
+                : GameAccess.ShopPlayerTwo?.GetValue(ShopScene.Current)) as ShopScenePlayer;
+        }
+
+        private static ShopSceneItem FindShopItem(ShopScenePlayer shopPlayer, ShopItemKind kind, int itemId, out int index)
+        {
+            index = -1;
+            if (shopPlayer == null || !(GameAccess.ShopPlayerItems?.GetValue(shopPlayer) is List<ShopSceneItem> items))
             {
-                ShopSceneItem currentItem = GameAccess.ShopCurrentItem?.GetValue(shopPlayer, null) as ShopSceneItem;
-                if (currentItem != null && currentItem.state == ShopSceneItem.State.Ready)
+                return null;
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                ShopSceneItem item = items[i];
+                bool match = kind == ShopItemKind.Weapon ? item.itemType == ItemType.Weapon && (int)item.weapon == itemId
+                    : kind == ShopItemKind.Super ? item.itemType == ItemType.Super && (int)item.super == itemId
+                    : item.itemType == ItemType.Charm && (int)item.charm == itemId;
+                if (match)
                 {
-                    GameAccess.ShopPlayerPurchase?.Invoke(shopPlayer, null);
+                    index = i;
+                    return item;
                 }
             }
-            if (p1 != null) GameAccess.ShopPlayerUpdateSelection?.Invoke(p1, null);
-            if (p2 != null) GameAccess.ShopPlayerUpdateSelection?.Invoke(p2, null);
+            return null;
+        }
+
+        /// <summary>Vanilla per-player purchase: charges and unlocks only <paramref name="buyer"/>.</summary>
+        private static bool BuyForPlayer(PlayerData data, PlayerId buyer, ShopItemKind kind, int itemId)
+        {
+            switch (kind)
+            {
+                case ShopItemKind.Weapon: return data.Buy(buyer, (Weapon)itemId);
+                case ShopItemKind.Super: return data.Buy(buyer, (Super)itemId);
+                case ShopItemKind.Charm: return data.Buy(buyer, (Charm)itemId);
+                default: return false;
+            }
         }
     }
 }

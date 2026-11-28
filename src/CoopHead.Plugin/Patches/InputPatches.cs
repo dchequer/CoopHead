@@ -236,4 +236,24 @@ namespace CoopHead.Plugin.Patches
             GameAccess.ShopPlayerInput?.SetValue(__instance, PlayerManager.GetPlayerInput(id));
         }
     }
+
+    /// <summary>
+    /// Button glyphs (the "A" above an overworld interactable, shop/equip prompts...) are looked up with
+    /// CupheadInput.InputDisplayForButton(button, rewiredPlayerId), where rewiredPlayerId == (int)PlayerId.
+    /// In co-op each machine's only real device lives on Rewired player 0 (see GetPlayerInput_Prefix) and
+    /// Rewired player 1 is deliberately emptied, so PlayerTwo's glyph rendered as an empty frame on the Guest.
+    /// Resolve every glyph against the local hardware player instead.
+    /// </summary>
+    [HarmonyPatch(typeof(CupheadInput), nameof(CupheadInput.InputDisplayForButton))]
+    internal static class ButtonGlyphPatches
+    {
+        [HarmonyPrefix]
+        private static void Prefix(ref int rewiredPlayerId)
+        {
+            if (rewiredPlayerId != 0 && PlayerManagerPatches.IsCoopGameplayAllowed())
+            {
+                rewiredPlayerId = 0;
+            }
+        }
+    }
 }

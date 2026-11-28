@@ -77,6 +77,10 @@ namespace CoopHead.Plugin
         public static readonly MethodInfo ShopPlayerPurchase = AccessTools.Method(typeof(ShopScenePlayer), "Purchase");
         public static readonly MethodInfo ShopPlayerExit = AccessTools.Method(typeof(ShopScenePlayer), "Exit");
         public static readonly MethodInfo ShopPlayerUpdateSelection = AccessTools.Method(typeof(ShopScenePlayer), "UpdateSelection");
+        public static readonly MethodInfo ShopPlayerCantPurchase = AccessTools.Method(typeof(ShopScenePlayer), "CantPurchase");
+        public static readonly FieldInfo ShopPlayerIndex = AccessTools.Field(typeof(ShopScenePlayer), "index");
+        public static readonly FieldInfo ShopPlayerItems = AccessTools.Field(typeof(ShopScenePlayer), "items");
+        public static readonly MethodInfo ShopItemPurchaseRoutine = AccessTools.Method(typeof(ShopSceneItem), "purchase_cr");
 
         public static readonly FieldInfo EquipPlayerOne = AccessTools.Field(typeof(AbstractEquipUI), "playerOne");
         public static readonly FieldInfo EquipPlayerTwo = AccessTools.Field(typeof(AbstractEquipUI), "playerTwo");

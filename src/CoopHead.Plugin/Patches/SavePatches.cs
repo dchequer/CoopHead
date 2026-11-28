@@ -72,115 +72,41 @@ namespace CoopHead.Plugin.Patches
             }
         }
 
+        // Per-player wallets (vanilla co-op rules): the buyer's own PlayerData.Buy already charged the buyer
+        // and unlocked the item for the buyer only. Just tell the partner so its copy of the save matches.
         [HarmonyPatch("Buy", new[] { typeof(PlayerId), typeof(Weapon) })]
         [HarmonyPostfix]
-        private static void BuyWeapon_Postfix(PlayerData __instance, PlayerId player, Weapon value, bool __result)
+        private static void BuyWeapon_Postfix(PlayerId player, Weapon value, bool __result)
         {
-            if (!__result || SaveSyncManager.IsApplyingRemoteSaveMutation)
-            {
-                return;
-            }
-            CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive)
-            {
-                return;
-            }
-
-            PlayerId partner = player == PlayerId.PlayerOne ? PlayerId.PlayerTwo : PlayerId.PlayerOne;
-            int cost = WeaponProperties.GetValue(value);
-            SaveSyncManager.IsApplyingRemoteSaveMutation = true;
-            try
-            {
-                if (!__instance.IsUnlocked(partner, value))
-                {
-                    __instance.Gift(partner, value);
-                }
-                if (GameAccess.PlayerDataInventories?.GetValue(__instance) is PlayerData.PlayerInventories invs)
-                {
-                    PlayerData.PlayerInventory partnerInv = invs.GetPlayer(partner);
-                    partnerInv.money = Mathf.Max(0, partnerInv.money - cost);
-                }
-            }
-            finally
-            {
-                SaveSyncManager.IsApplyingRemoteSaveMutation = false;
-            }
-
-            SaveSyncManager.Instance?.SendShopPurchase(player, ShopItemKind.Weapon, (int)value, cost);
+            SendLocalPurchase(__result, player, ShopItemKind.Weapon, (int)value, WeaponProperties.GetValue(value));
         }
 
         [HarmonyPatch("Buy", new[] { typeof(PlayerId), typeof(Super) })]
         [HarmonyPostfix]
-        private static void BuySuper_Postfix(PlayerData __instance, PlayerId player, Super value, bool __result)
+        private static void BuySuper_Postfix(PlayerId player, Super value, bool __result)
         {
-            if (!__result || SaveSyncManager.IsApplyingRemoteSaveMutation)
-            {
-                return;
-            }
-            CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive)
-            {
-                return;
-            }
-
-            PlayerId partner = player == PlayerId.PlayerOne ? PlayerId.PlayerTwo : PlayerId.PlayerOne;
-            int cost = WeaponProperties.GetValue(value);
-            SaveSyncManager.IsApplyingRemoteSaveMutation = true;
-            try
-            {
-                if (!__instance.IsUnlocked(partner, value))
-                {
-                    __instance.Gift(partner, value);
-                }
-                if (GameAccess.PlayerDataInventories?.GetValue(__instance) is PlayerData.PlayerInventories invs)
-                {
-                    PlayerData.PlayerInventory partnerInv = invs.GetPlayer(partner);
-                    partnerInv.money = Mathf.Max(0, partnerInv.money - cost);
-                }
-            }
-            finally
-            {
-                SaveSyncManager.IsApplyingRemoteSaveMutation = false;
-            }
-
-            SaveSyncManager.Instance?.SendShopPurchase(player, ShopItemKind.Super, (int)value, cost);
+            SendLocalPurchase(__result, player, ShopItemKind.Super, (int)value, WeaponProperties.GetValue(value));
         }
 
         [HarmonyPatch("Buy", new[] { typeof(PlayerId), typeof(Charm) })]
         [HarmonyPostfix]
-        private static void BuyCharm_Postfix(PlayerData __instance, PlayerId player, Charm value, bool __result)
+        private static void BuyCharm_Postfix(PlayerId player, Charm value, bool __result)
         {
-            if (!__result || SaveSyncManager.IsApplyingRemoteSaveMutation)
+            SendLocalPurchase(__result, player, ShopItemKind.Charm, (int)value, WeaponProperties.GetValue(value));
+        }
+
+        private static void SendLocalPurchase(bool bought, PlayerId player, ShopItemKind kind, int itemId, int cost)
+        {
+            if (!bought || SaveSyncManager.IsApplyingRemoteSaveMutation)
             {
                 return;
             }
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive)
+            if (session == null || !session.IsActive || player != session.LocalPlayerId)
             {
                 return;
             }
-
-            PlayerId partner = player == PlayerId.PlayerOne ? PlayerId.PlayerTwo : PlayerId.PlayerOne;
-            int cost = WeaponProperties.GetValue(value);
-            SaveSyncManager.IsApplyingRemoteSaveMutation = true;
-            try
-            {
-                if (!__instance.IsUnlocked(partner, value))
-                {
-                    __instance.Gift(partner, value);
-                }
-                if (GameAccess.PlayerDataInventories?.GetValue(__instance) is PlayerData.PlayerInventories invs)
-                {
-                    PlayerData.PlayerInventory partnerInv = invs.GetPlayer(partner);
-                    partnerInv.money = Mathf.Max(0, partnerInv.money - cost);
-                }
-            }
-            finally
-            {
-                SaveSyncManager.IsApplyingRemoteSaveMutation = false;
-            }
-
-            SaveSyncManager.Instance?.SendShopPurchase(player, ShopItemKind.Charm, (int)value, cost);
+            SaveSyncManager.Instance?.SendShopPurchase(player, kind, itemId, cost);
         }
 
         [HarmonyPatch("SetLevelCoinCollected")]

@@ -83,29 +83,20 @@ namespace CoopHead.Core.Save
     }
 
     /// <summary>
-    /// Enforces CoopHead's shared-unlock + shared-purse invariant cleanly in tests and plugin code.
+    /// Per-player shop wallets, matching vanilla Cuphead co-op: only the buyer pays and only the buyer
+    /// unlocks the item. Mirrors PlayerData.PlayerInventory.Buy so both peers apply a purchase identically.
     /// </summary>
-    public static class SharedWalletRules
+    public static class ShopWalletRules
     {
-        public static void ApplySharedPurchase(
-            IList<int> buyerUnlocks,
-            IList<int> partnerUnlocks,
-            int itemId,
-            ref int buyerMoney,
-            ref int partnerMoney,
-            int cost)
+        public static bool TryPurchase(IList<int> buyerUnlocks, ref int buyerMoney, int itemId, int cost)
         {
-            if (!buyerUnlocks.Contains(itemId))
+            if (buyerUnlocks.Contains(itemId) || buyerMoney < cost)
             {
-                buyerUnlocks.Add(itemId);
+                return false;
             }
-            if (!partnerUnlocks.Contains(itemId))
-            {
-                partnerUnlocks.Add(itemId);
-            }
-
-            buyerMoney = Math.Max(0, buyerMoney - cost);
-            partnerMoney = Math.Max(0, partnerMoney - cost);
+            buyerMoney -= cost;
+            buyerUnlocks.Add(itemId);
+            return true;
         }
     }
 }

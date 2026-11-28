@@ -2,7 +2,8 @@ namespace CoopHead.Core.Net
 {
     public static class CoopProtocol
     {
-        public const ushort Version = 1;
+        // v2: per-player shop wallets + ShopSelection packet.
+        public const ushort Version = 2;
         public const int MaxSaveChunkBytes = 16384;
     }
 
@@ -25,6 +26,7 @@ namespace CoopHead.Core.Net
         LoadoutChanged = 12,
         ShopPurchase = 13,
         CoinCollected = 14,
+        ShopSelection = 15,
 
         SceneTransitionRequest = 20,
         SceneTransitionExecute = 21,
@@ -78,6 +80,12 @@ namespace CoopHead.Core.Net
         Weapon = 0,
         Super = 1,
         Charm = 2
+    }
+
+    public enum ShopSelectionAction : byte
+    {
+        Select = 0,
+        CantPurchase = 1
     }
 
     public enum SceneTransitionKind : byte
