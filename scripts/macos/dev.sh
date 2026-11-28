@@ -10,8 +10,10 @@ Usage: scripts/macos/dev.sh test [dotnet test arguments]
        scripts/macos/dev.sh build [dotnet build arguments]
        scripts/macos/dev.sh install-bepinex
        scripts/macos/dev.sh twin [--swap-roles]
+       scripts/macos/dev.sh launcher [--dmg] [--skip-tests]
+       scripts/macos/dev.sh launcher-test
 
-Platform: macOS ('test' and 'build' also work on Linux; 'install-bepinex' and 'twin' require macOS).
+Platform: macOS ('test' and 'build' also work on Linux; 'install-bepinex', 'twin', and 'launcher*' require macOS).
 Set CupheadDir to the Cuphead Steam game folder to override automatic detection.
 The test command needs only the .NET 9 SDK. Build needs Cuphead and BepInEx 5.
 EOF
@@ -153,6 +155,16 @@ case "${1:-}" in
     twin)
         shift
         run_twin "$@"
+        ;;
+    launcher)
+        shift
+        "$repo_root/scripts/macos/build-launcher.sh" "$@"
+        ;;
+    launcher-test)
+        shift
+        SDKROOT="${SDKROOT:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk}" \
+            CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/coophead-clang-cache}" \
+            swift run --package-path "$repo_root/src/CoopHead.Launcher.Mac" CoopHeadLauncherTests "$@"
         ;;
     *)
         usage >&2

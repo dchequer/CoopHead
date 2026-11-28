@@ -11,8 +11,10 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 ## Repository Layout
 - `src/CoopHead.Core` — Pure `net35`/`net9.0` protocol codecs, `ITransport`, `LocalUdpTransport`, `SnapshotInterpolator`, and save chunking/wallet helpers.
 - `src/CoopHead.Plugin` — BepInEx 5 (`net35`) Harmony plugin (`SteamP2PTransport`, `CoopLobbyOverlay`, input/save/scene/player/level sync).
+- `src/CoopHead.Installer` — Windows WPF standalone installer/launcher (`net9.0-windows`).
+- `src/CoopHead.Launcher.Mac` — Native macOS SwiftUI launcher/installer (`CoopHead.app`) with adaptive Dark/Light themes, on-demand BepInEx Universal install, auto-update, and Twin Test launch.
 - `tests/CoopHead.Tests` — Automated xUnit tests for protocol serialization, reliable UDP under packet loss, interpolation, chunking, and shared wallet rules.
-- `scripts/` — platform subdirectories: `scripts/windows/` (PowerShell scripts + `Twin Test.cmd` for Windows installation, two-window testing, and releases) and `scripts/macos/` (`dev.sh` + `Twin Test.command` for macOS development and local testing).
+- `scripts/` — platform subdirectories: `scripts/windows/` (PowerShell scripts + `Twin Test.cmd` for Windows installation, two-window testing, and releases) and `scripts/macos/` (`dev.sh`, `build-launcher.sh`, and `Twin Test.command` for macOS development, launcher packaging, and local testing).
 
 ## Building & Testing
 ```sh
@@ -31,6 +33,8 @@ Install the .NET 9 SDK and the macOS Steam edition of Cuphead first. From the re
 
 ```sh
 ./scripts/macos/dev.sh test             # xUnit tests; Cuphead is not needed
+./scripts/macos/dev.sh launcher-test    # Swift unit tests for the macOS launcher
+./scripts/macos/dev.sh launcher         # builds dist/CoopHead.app (pass --dmg for DMG)
 ./scripts/macos/dev.sh install-bepinex  # BepInEx 5.4.23.6 macOS universal, verified by SHA-256
 ./scripts/macos/dev.sh build            # plugin build and deployment into Cuphead
 ./scripts/macos/dev.sh twin             # starts two local UDP game instances through BepInEx

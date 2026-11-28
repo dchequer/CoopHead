@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches-ignore:
+      - master
+    tags-ignore:
+      - "**"
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  # Deduplicate push + pull_request runs for the same branch while never cancelling master.
+  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet-tests:
+    name: .NET Core & Tests (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate macOS shell scripts
+        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore test project
+        run: dotnet restore tests/CoopHead.Tests/CoopHead.Tests.csproj
+
+      - name: Run xUnit tests
+        run: dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release --no-restore --verbosity normal
+
+  macos-launcher:
+    name: macOS Launcher Tests & Bundle
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Swift toolchain
+        id: swift-env
+        run: |
+          {
+            echo "swift_version=$(swift --version | head -n 1 | tr -cs '[:alnum:]._-' '_')"
+            echo "arch=$(uname -m)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: src/CoopHead.Launcher.Mac/.build
+          key: ${{ runner.os }}-${{ steps.swift-env.outputs.arch }}-${{ steps.swift-env.outputs.swift_version }}-swiftpm-${{ hashFiles('src/CoopHead.Launcher.Mac/Package.swift', 'src/CoopHead.Launcher.Mac/Sources/**', 'src/CoopHead.Launcher.Mac/Tests/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ steps.swift-env.outputs.arch }}-${{ steps.swift-env.outputs.swift_version }}-swiftpm-
+
+      - name: Run Swift tests & build universal CoopHead.app
+        run: ./scripts/macos/build-launcher.sh --universal --zip
+
+      - name: Verify bundle signature & universal architectures
+        run: |
+          lipo -archs dist/CoopHead.app/Contents/MacOS/CoopHeadLauncher
+          codesign --verify --deep --strict dist/CoopHead.app
+          plutil -lint dist/CoopHead.app/Contents/Info.plist
+
+      - name: Upload CoopHead.app.zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-launcher-ci
+          path: dist/CoopHead.app.zip
+          retention-days: 7
+
+  windows-installer:
+    name: Windows Thin Installer & Self-Check
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if CoopHead.Installer builds standalone without Cuphead
+        id: detect
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $csproj = Get-Content "src\CoopHead.Installer\CoopHead.Installer.csproj" -Raw
+          $isStandalone = ($csproj -notmatch 'CoopHead\.Plugin\.csproj|BuildPluginAndBepInExPayloads')
+          $flag = $isStandalone.ToString().ToLowerInvariant()
+          "standalone=$flag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+          if (-not $isStandalone) {
+            Write-Host "CoopHead.Installer.csproj still references CoopHead.Plugin; skipping standalone installer check until launcher/shrink-windows-installer lands."
+          }
+
+      - name: Setup .NET SDK
+        if: steps.detect.outputs.standalone == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        if: steps.detect.outputs.standalone == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Publish standalone CoopHeadInstaller.exe
+        if: steps.detect.outputs.standalone == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet --list-runtimes
+          dotnet publish src\CoopHead.Installer\CoopHead.Installer.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:PublishSingleFile=true `
+            -p:EnableCompressionInSingleFile=true `
+            -o dist
+
+      - name: Run CoopHeadInstaller.exe --self-check
+        if: steps.detect.outputs.standalone == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path "dist\CoopHeadInstaller.exe").Path
+          $stdoutLog = Join-Path $env:RUNNER_TEMP "installer-self-check.out.log"
+          $stderrLog = Join-Path $env:RUNNER_TEMP "installer-self-check.err.log"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--self-check" `
+            -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -Wait -PassThru
+          if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+          if (Test-Path $stderrLog) { Get-Content $stderrLog | Write-Warning }
+          if ($proc.ExitCode -ne 0) {
+            throw "CoopHeadInstaller.exe --self-check exited with code $($proc.ExitCode)."
+          }
+
+      - name: Upload CoopHeadInstaller.exe artifact
+        if: steps.detect.outputs.standalone == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-ci
+          path: dist/CoopHeadInstaller.exe
+          retention-days: 7
