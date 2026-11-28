@@ -140,6 +140,11 @@
                         </Border>
                     </Grid>
 
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="{StaticResource TextMuted}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="UpdateStatusText" Text="Checking GitHub for the latest CoopHead build..." FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" />
+                    </StackPanel>
+
                     <StackPanel Margin="0,11,0,0">
                         <CheckBox x:Name="ForceBepCheck" Content="Reinstall BepInEx loader (preserves existing config)" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,0,0,6" />
                         <CheckBox x:Name="RemoveBepCheck" Content="Also remove BepInEx when uninstalling" Foreground="{StaticResource TextMuted}" FontSize="12" />
