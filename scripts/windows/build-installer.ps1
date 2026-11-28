@@ -49,7 +49,6 @@ dotnet publish (Join-Path $repoRoot "src\CoopHead.Installer\CoopHead.Installer.c
     -r win-x64 `
     --self-contained false `
     -p:PublishSingleFile=true `
-    -p:EnableCompressionInSingleFile=true `
     @versionArgs `
     -o $distDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
