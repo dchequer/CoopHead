@@ -121,6 +121,23 @@ namespace CoopHead.Tests
         }
 
         [Fact]
+        public void FormatBuildLabel_DropsMetadataAndShowsDate()
+        {
+            var m = new UpdateManifest
+            {
+                Version = "0.1.0+20261128.0057.994da8e",
+                PublishedUtc = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc)
+            };
+            string label = PluginUpdater.FormatBuildLabel(m);
+            Assert.StartsWith("0.1.0 · Nov 2", label);
+            Assert.EndsWith(", 2026", label);
+            Assert.DoesNotContain("994da8e", label);
+
+            Assert.Equal("0.2.0", PluginUpdater.FormatBuildLabel(new UpdateManifest { Version = "0.2.0" }));
+            Assert.Equal("1.0.0", PluginUpdater.TrimBuildMetadata("1.0.0"));
+        }
+
+        [Fact]
         public async Task InstallFromRelease_RecordsManifestDetectsUpToDateAndRemovesStaleFiles()
         {
             string gameDir = Path.Combine(Path.GetTempPath(), "CoopHeadUpdaterTest_" + Guid.NewGuid().ToString("N"));

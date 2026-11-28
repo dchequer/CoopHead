@@ -72,11 +72,45 @@ namespace CoopHead.Installer
             }
         }
 
-        private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        /// <summary>
+        /// Drag the window from any empty spot of the card. Buttons, text boxes and checkboxes mark the
+        /// click as handled, so it never reaches here for interactive controls.
+        /// </summary>
+        private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.ButtonState == MouseButtonState.Pressed)
+            if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
             {
                 DragMove();
+            }
+        }
+
+        private static string InstallerVersion =>
+            Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
+
+        private static string Describe(UpdateManifest m) =>
+            $"Build {m.Version}" + (string.IsNullOrEmpty(m.Commit) ? string.Empty : $"\nCommit {m.Commit}") +
+            (m.PublishedUtc == default ? string.Empty : $"\nPublished {m.PublishedUtc.ToLocalTime():g}");
+
+        private void RefreshVersionBadge(InstallStatus status)
+        {
+            UpdateManifest? installed = status.IsCoopHeadInstalled ? status.InstalledManifest : null;
+            if (installed != null)
+            {
+                string date = installed.PublishedUtc == default
+                    ? string.Empty
+                    : " · " + installed.PublishedUtc.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture);
+                VersionBadgeText.Text = "v" + PluginUpdater.TrimBuildMetadata(installed.Version) + date;
+                VersionBadge.ToolTip = "Installed CoopHead plugin\n" + Describe(installed) + "\n\nInstaller v" + InstallerVersion;
+            }
+            else if (status.IsCoopHeadInstalled)
+            {
+                VersionBadgeText.Text = "v" + PluginUpdater.TrimBuildMetadata(status.InstalledPluginVersion);
+                VersionBadge.ToolTip = "Installed CoopHead plugin (bundled build)\nInstaller v" + InstallerVersion;
+            }
+            else
+            {
+                VersionBadgeText.Text = "v" + InstallerVersion;
+                VersionBadge.ToolTip = "CoopHead installer v" + InstallerVersion + "\nThe plugin is not installed yet.";
             }
         }
 
@@ -163,10 +197,13 @@ namespace CoopHead.Installer
                 BepStatusText.Foreground = (Brush)FindResource(status.IsBepInExInstalled ? "StatusGood" : "StatusWarn");
 
                 ModStatusText.Text = status.IsCoopHeadInstalled
-                    ? $"Installed (v{status.InstalledPluginVersion})"
+                    ? $"Installed (v{PluginUpdater.TrimBuildMetadata(status.InstalledPluginVersion)})"
                     : "Not Installed";
                 ModStatusText.Foreground = (Brush)FindResource(status.IsCoopHeadInstalled ? "StatusGood" : "TextMuted");
+                ModStatusText.ToolTip = status.InstalledManifest != null ? Describe(status.InstalledManifest) : null;
             }
+
+            RefreshVersionBadge(status);
 
             bool updateAvailable = status.IsValidGameDirectory && IsUpdateAvailable(status);
             RefreshUpdateStatus(status, updateAvailable);
@@ -192,35 +229,43 @@ namespace CoopHead.Installer
         {
             string brush;
             string text;
+            object? tooltip = null;
             if (_isCheckingUpdates)
             {
                 brush = "TextMuted";
-                text = "Checking GitHub for the latest CoopHead build...";
+                text = "Checking for updates...";
             }
             else if (_latestRelease == null)
             {
                 brush = "StatusWarn";
-                text = "Could not check for updates (" + (_updateCheckError ?? "offline") + "). The bundled build will be used.";
-            }
-            else if (!status.IsValidGameDirectory || !status.IsCoopHeadInstalled)
-            {
-                brush = "TextMuted";
-                text = $"Latest build {_latestRelease.Version} will be downloaded on install.";
-            }
-            else if (updateAvailable)
-            {
-                brush = "StatusWarn";
-                text = $"Update available: {_latestRelease.Version} (installed: {status.InstalledPluginVersion}). It is also applied automatically on Launch.";
+                text = "Couldn't check for updates. The bundled build will be used.";
+                tooltip = _updateCheckError;
             }
             else
             {
-                brush = "StatusGood";
-                text = $"Up to date with the latest build {_latestRelease.Version}.";
+                string latest = PluginUpdater.FormatBuildLabel(_latestRelease);
+                tooltip = "Latest published build\n" + Describe(_latestRelease);
+                if (!status.IsValidGameDirectory || !status.IsCoopHeadInstalled)
+                {
+                    brush = "TextMuted";
+                    text = $"Latest build: {latest}. Downloaded on install.";
+                }
+                else if (updateAvailable)
+                {
+                    brush = "StatusWarn";
+                    text = $"Update available: {latest}. Applied on Update or Launch.";
+                }
+                else
+                {
+                    brush = "StatusGood";
+                    text = $"Up to date ({latest}).";
+                }
             }
 
             UpdateDot.Fill = (Brush)FindResource(brush);
             UpdateStatusText.Foreground = (Brush)FindResource(brush);
             UpdateStatusText.Text = text;
+            UpdateStatusText.ToolTip = tooltip;
         }
 
         /// <summary>
@@ -371,6 +416,7 @@ namespace CoopHead.Installer
         {
             InstallProgressBar.Value = percent;
             ProgressStatusText.Text = message;
+            ProgressStatusText.ToolTip = message; // long errors are trimmed with "..." in the single line
             ProgressPercentText.Text = percent > 0 ? percent + "%" : string.Empty;
         }
 

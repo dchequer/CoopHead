@@ -10,17 +10,24 @@
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
-        Background="Transparent"
+        Background="#01000000"
         ResizeMode="CanResize">
 
+    <!--
+        The visible card sits 12px inside the real window edge (room for the drop shadow). With
+        AllowsTransparency, fully transparent pixels let the mouse fall through, so the window background is
+        1/255 alpha to keep that margin hit-testable, and the resize band spans the shadow margin plus 5px
+        into the card so it lines up with the border the user actually sees.
+    -->
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="0"
-                            ResizeBorderThickness="7"
+                            ResizeBorderThickness="17"
                             GlassFrameThickness="0"
                             CornerRadius="14" />
     </shell:WindowChrome.WindowChrome>
 
     <Border Margin="12"
+            MouseLeftButtonDown="Window_MouseLeftButtonDown"
             Background="{StaticResource BgOuter}"
             BorderBrush="{StaticResource BorderCard}"
             BorderThickness="1.2"
@@ -41,7 +48,7 @@
             </Grid.RowDefinitions>
 
             <!-- Custom Title Bar -->
-            <Grid Grid.Row="0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" Background="Transparent">
+            <Grid Grid.Row="0" Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -69,8 +76,8 @@
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="CoopHead" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
-                        <Border Background="#2D2536" CornerRadius="5" Padding="7,2" Margin="10,2,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v0.1.0" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource VintageGold}" />
+                        <Border x:Name="VersionBadge" Background="#2D2536" CornerRadius="5" Padding="7,2" Margin="10,2,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="VersionBadgeText" Text="v0.1.0" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource VintageGold}" />
                         </Border>
                     </StackPanel>
                     <TextBlock Text="Steam P2P Online Co-op Mod for Cuphead" FontSize="12.5" Foreground="{StaticResource TextMuted}" Margin="0,2,0,0" />
@@ -106,10 +113,14 @@
                         <Button Grid.Column="1" Style="{StaticResource OutlineButton}" Content="Browse..." Click="Browse_Click" />
                     </Grid>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
-                        <Ellipse x:Name="PathDot" Width="8" Height="8" Fill="{StaticResource StatusGood}" Margin="0,0,7,0" VerticalAlignment="Center" />
-                        <TextBlock x:Name="PathValidationText" Text="Checking Cuphead folder..." FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" />
-                    </StackPanel>
+                    <Grid Margin="0,9,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="PathDot" Width="8" Height="8" Fill="{StaticResource StatusGood}" Margin="0,5,7,0" VerticalAlignment="Top" />
+                        <TextBlock x:Name="PathValidationText" Grid.Column="1" Text="Checking Cuphead folder..." FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" />
+                    </Grid>
                 </StackPanel>
             </Border>
 
@@ -140,10 +151,14 @@
                         </Border>
                     </Grid>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                        <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="{StaticResource TextMuted}" Margin="0,0,7,0" VerticalAlignment="Center" />
-                        <TextBlock x:Name="UpdateStatusText" Text="Checking GitHub for the latest CoopHead build..." FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" />
-                    </StackPanel>
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="{StaticResource TextMuted}" Margin="0,5,7,0" VerticalAlignment="Top" />
+                        <TextBlock x:Name="UpdateStatusText" Grid.Column="1" Text="Checking for updates..." FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" />
+                    </Grid>
 
                     <StackPanel Margin="0,11,0,0">
                         <CheckBox x:Name="ForceBepCheck" Content="Reinstall BepInEx loader (preserves existing config)" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,0,0,6" />
@@ -155,8 +170,12 @@
             <!-- Progress Section -->
             <StackPanel Grid.Row="3" Margin="0,14,0,0">
                 <Grid Margin="0,0,0,6">
-                    <TextBlock x:Name="ProgressStatusText" Text="Ready to install CoopHead." FontSize="12.5" Foreground="{StaticResource TextPrimary}" />
-                    <TextBlock x:Name="ProgressPercentText" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Right" />
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ProgressStatusText" Text="Ready." FontSize="12.5" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ProgressPercentText" Grid.Column="1" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" Margin="10,0,0,0" />
                 </Grid>
                 <ProgressBar x:Name="InstallProgressBar" Height="8" Minimum="0" Maximum="100" Value="0"
                              Background="#26212E" Foreground="{StaticResource VintageGold}" BorderThickness="0" />

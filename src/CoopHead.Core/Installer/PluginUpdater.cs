@@ -174,6 +174,28 @@ namespace CoopHead.Core.Installer
             return true;
         }
 
+        /// <summary>Short human label for a build, e.g. "0.1.0 · Nov 28, 2026" (drops the +date.commit metadata).</summary>
+        public static string FormatBuildLabel(UpdateManifest manifest)
+        {
+            string baseVersion = TrimBuildMetadata(manifest.Version);
+            if (manifest.PublishedUtc == default)
+            {
+                return baseVersion;
+            }
+            DateTime local = DateTime.SpecifyKind(manifest.PublishedUtc, DateTimeKind.Utc).ToLocalTime();
+            return baseVersion + " · " + local.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        public static string TrimBuildMetadata(string version)
+        {
+            if (string.IsNullOrEmpty(version))
+            {
+                return string.Empty;
+            }
+            int plus = version.IndexOf('+');
+            return plus >= 0 ? version.Substring(0, plus) : version;
+        }
+
         public static string ComputeSha256(byte[] bytes)
         {
             using SHA256 sha = SHA256.Create();
