@@ -504,6 +504,8 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           EXISTING_DRAFT_ID: ${{ needs.prepare.outputs.existing_draft_id }}
+          # This job has no checkout, so gh cannot infer the repository from .git.
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           ls -lh release-assets
