@@ -8,6 +8,7 @@
     2. Builds the plugin and CoopHeadInstaller.exe stamped with that version, and runs the tests.
     3. Writes dist\update\: plugin DLLs + coophead-manifest.json (what installers download), and
        CoopHead-X.Y.Z.zip (installer exe + two-window test) for people to download and test.
+       CoopHeadInstaller.exe is also attached as its own asset.
     4. Creates the GitHub Release "CoopHead X.Y.Z" (tag vX.Y.Z, marked latest) with those assets via gh.
 
     Requires: gh (winget install GitHub.cli) authenticated with `gh auth login`. Run it from an
@@ -148,7 +149,9 @@ CoopHead $Version
     }
     if (-not $Notes) { $Notes = "CoopHead $Version (commit $commit)." }
 
-    $assets = @($manifestPath, $zipPath) + ($files | ForEach-Object { Join-Path $updateDir $_ })
+    # The installer exe is also attached on its own, for people who just want to install.
+    $installerExe = Join-Path $repoRoot "dist\CoopHeadInstaller.exe"
+    $assets = @($manifestPath, $zipPath, $installerExe) + ($files | ForEach-Object { Join-Path $updateDir $_ })
     gh release create $tag @assets --title "CoopHead $Version" --notes $Notes --target $fullCommit --latest
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
