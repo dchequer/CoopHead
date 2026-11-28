@@ -22,6 +22,11 @@
     .\scripts\windows\publish-update.ps1 -Version 0.2.0 -Notes "New features"   # explicit version
 .EXAMPLE
     .\scripts\windows\publish-update.ps1 -DryRun                                 # build files only, no release
+.EXAMPLE
+    .\scripts\windows\publish-update.ps1 -AttachToRelease -Version 0.1.4
+    # The CI release v0.1.4 has no plugin files (runners have no Cuphead): build them here at the
+    # release's commit, upload manifest + DLLs + zip to it, and drop the "Draft Note" from its notes.
+    # Works for drafts and for releases that were already published.
 #>
 param(
     [string]$Version = "",
@@ -30,7 +35,10 @@ param(
     [switch]$DryRun,
     [switch]$SkipTests,
     [switch]$AllowDirty,
-    [switch]$AllowNonMaster
+    [switch]$AllowNonMaster,
+    # Add the plugin files to a release that already exists (e.g. one the Draft Release workflow made
+    # without plugin DLLs, because GitHub runners don't have Cuphead) and remove its "Draft Note".
+    [switch]$AttachToRelease
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,8 +84,23 @@ try {
         $Version = ($props.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
     }
     $tag = "v$Version"
-    if ($existing | Where-Object { $_.ToString() -eq $Version }) {
-        throw "Release $tag already exists. Pass a higher -Version."
+    $releaseExists = [bool]($existing | Where-Object { $_.ToString() -eq $Version })
+    if ($AttachToRelease) {
+        if (-not $PSBoundParameters.ContainsKey('Version')) { throw "-AttachToRelease needs -Version (the release to complete)." }
+        # Draft releases have no tag yet, so ask the API instead of git.
+        gh release view $tag --json tagName 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Release $tag not found on GitHub." }
+        $targetCommit = (gh release view $tag --json targetCommitish -q .targetCommitish).Trim()
+        if ($releaseExists) {
+            git fetch origin --tags --quiet
+            $targetCommit = (git rev-list -n 1 $tag).Trim()
+        }
+        $head = (git rev-parse HEAD).Trim()
+        if ($targetCommit -match '^[0-9a-f]{7,40}$' -and -not $head.StartsWith($targetCommit) -and -not $targetCommit.StartsWith($head)) {
+            throw "Release $tag was built from $targetCommit but HEAD is $head. Run 'git checkout $targetCommit' first so the plugin matches the release."
+        }
+    } elseif ($releaseExists -and -not $DryRun) {
+        throw "Release $tag already exists. Pass a higher -Version, or -AttachToRelease to add plugin files to it."
     }
     Write-Host "Publishing CoopHead $Version (tag $tag, commit $commit)"
 
@@ -140,6 +163,33 @@ CoopHead $Version
 
     if ($DryRun) {
         Write-Host "3/3 Dry run: release NOT created. Files are in $updateDir"
+        return
+    }
+
+    if ($AttachToRelease) {
+        Write-Host "3/3 Uploading plugin files to existing release $tag..."
+        # The CI-built CoopHeadInstaller.exe stays; only what the runner could not build is added.
+        $assets = @($manifestPath, $zipPath) + ($files | ForEach-Object { Join-Path $updateDir $_ })
+        gh release upload $tag @assets --clobber
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        # Remove the workflow's "> **Draft Note ...**" paragraph now that the plugin files are there.
+        $body = (gh release view $tag --json body -q .body) -join "`n"
+        $kept = @()
+        $inNote = $false
+        foreach ($line in ($body -split "`r?`n")) {
+            if ($line -match '^>\s*\*\*Draft Note') { $inNote = $true; continue }
+            if ($inNote -and $line -match '^>') { continue }
+            $inNote = $false
+            $kept += $line
+        }
+        $newBody = (($kept -join "`n") -replace "(`n){3,}", "`n`n").TrimEnd() + "`n"
+        $notesFile = Join-Path $updateDir "release-notes.md"
+        [System.IO.File]::WriteAllText($notesFile, $newBody, (New-Object System.Text.UTF8Encoding($false)))
+        gh release edit $tag --notes-file $notesFile
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Write-Host "Done! $tag now has the plugin files and no Draft Note."
         return
     }
 
