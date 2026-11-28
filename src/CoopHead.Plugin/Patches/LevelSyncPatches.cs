@@ -367,6 +367,7 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void OnParry_Postfix(AbstractLevelEntity __instance, AbstractPlayerController player)
         {
+            // Suppress duplicate local hit-stop if ParryEffectSyncPatches is handling the parry hit.
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive && !LevelSyncController.IsApplyingAuthoritativeOutcome && player != null && player.id == session.LocalPlayerId)
             {

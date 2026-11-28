@@ -18,9 +18,12 @@ namespace CoopHead.Plugin.Sync
         private Vector2 _remoteGhostTargetPos;
         private bool _hasRemoteGhostPos;
         private float _nextGhostSendTime;
+        private float _suppressRemoteAnimUntil;
+        private int _activeRemoteParryHitPauses;
 
         public static PlayerSyncController Instance { get; private set; }
         public static bool IsApplyingRemoteAction { get; internal set; }
+        public bool IsInRemoteParryHitPause => _activeRemoteParryHitPauses > 0;
 
         public void Initialize(CoopSessionManager session)
         {
@@ -31,15 +34,19 @@ namespace CoopHead.Plugin.Sync
             _session.RegisterHandler(PacketType.PlayerHealthEvent, OnRemoteHealthEvent);
             _session.RegisterHandler(PacketType.PlayerRevived, OnRemotePlayerRevived);
             _session.RegisterHandler(PacketType.GhostPosition, OnRemoteGhostPosition);
+            _session.RegisterHandler(PacketType.ParryHit, OnRemoteParryHit);
             _session.OnSessionEnded += OnSessionEnded;
         }
 
         public void ResetSceneState()
         {
+            StopAllCoroutines();
+            ReleaseAnyRemoteParryPause();
             _activeDeathEffects.Clear();
             _hasRemoteGhostPos = false;
             _hasLastLocalPos = false;
             _lastAppliedAnimHash = 0;
+            _suppressRemoteAnimUntil = 0f;
         }
 
         public void RegisterDeathEffect(PlayerDeathEffect effect, PlayerId id)
@@ -76,10 +83,42 @@ namespace CoopHead.Plugin.Sync
 
         private void OnSessionEnded(string reason)
         {
+            StopAllCoroutines();
+            ReleaseAnyRemoteParryPause();
             _interpolator.Clear();
             _activeDeathEffects.Clear();
             _hasLastLocalPos = false;
             _hasRemoteGhostPos = false;
+            _suppressRemoteAnimUntil = 0f;
+        }
+
+        private void ReleaseAnyRemoteParryPause()
+        {
+            if (_activeRemoteParryHitPauses > 0)
+            {
+                _activeRemoteParryHitPauses = 0;
+                if (PauseManager.state == PauseManager.State.Paused && !IsAnyPauseMenuOpen())
+                {
+                    PauseManager.Unpause();
+                }
+            }
+        }
+
+        private static bool IsAnyPauseMenuOpen()
+        {
+            if (AbstractEquipUI.Current != null && AbstractEquipUI.Current.state == AbstractPauseGUI.State.Paused)
+            {
+                return true;
+            }
+            AbstractPauseGUI[] guis = FindObjectsOfType<AbstractPauseGUI>();
+            for (int i = 0; i < guis.Length; i++)
+            {
+                if (guis[i] != null && guis[i].state == AbstractPauseGUI.State.Paused)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void FixedUpdate()
@@ -212,10 +251,22 @@ namespace CoopHead.Plugin.Sync
 
             sbyte moveX = 0;
             sbyte moveY = 0;
-            if (localMapPlayer.animationController != null && GameAccess.MapAnimAxis?.GetValue(localMapPlayer.animationController) is Trilean2 axis)
+            bool isWalking = false;
+            if (localMapPlayer.animationController != null)
             {
-                moveX = (sbyte)axis.x;
-                moveY = (sbyte)axis.y;
+                if (GameAccess.MapAnimAxis?.GetValue(localMapPlayer.animationController) is Trilean2 axis)
+                {
+                    moveX = (sbyte)axis.x;
+                    moveY = (sbyte)axis.y;
+                }
+                if (GameAccess.MapAnimState?.GetValue(localMapPlayer.animationController) is MapPlayerAnimationController.State animState)
+                {
+                    isWalking = animState == MapPlayerAnimationController.State.Walk;
+                }
+                else
+                {
+                    isWalking = vel.sqrMagnitude > 0.01f;
+                }
             }
             if (moveX == 0 && Mathf.Abs(vel.x) > 0.05f) moveX = vel.x > 0f ? (sbyte)1 : (sbyte)-1;
             if (moveY == 0 && Mathf.Abs(vel.y) > 0.05f) moveY = vel.y > 0f ? (sbyte)1 : (sbyte)-1;
@@ -229,7 +280,8 @@ namespace CoopHead.Plugin.Sync
                 VelX = vel.x,
                 VelY = vel.y,
                 MoveX = moveX,
-                MoveY = moveY
+                MoveY = moveY,
+                Grounded = isWalking
             };
 
             Animator anim = localMapPlayer.animationController != null ? localMapPlayer.animationController.animator : localMapPlayer.animator;
@@ -335,7 +387,8 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            bool moving = snap.MoveX != 0 || snap.MoveY != 0 || (snap.VelX * snap.VelX + snap.VelY * snap.VelY) > 0.01f;
+            // Grounded carries the authoritative Walk vs Idle flag for Map snapshots while MoveX/MoveY preserve last facing axis.
+            bool moving = snap.Grounded;
             int ax = snap.MoveX;
             int ay = snap.MoveY;
             if (moving && ax == 0 && ay == 0)
@@ -481,6 +534,10 @@ namespace CoopHead.Plugin.Sync
         private void SyncAnimator(Animator anim, int stateHash, float normalizedTime)
         {
             if (anim == null || anim.runtimeAnimatorController == null || stateHash == 0)
+            {
+                return;
+            }
+            if (_activeRemoteParryHitPauses > 0 || Time.realtimeSinceStartup < _suppressRemoteAnimUntil)
             {
                 return;
             }
@@ -671,6 +728,7 @@ namespace CoopHead.Plugin.Sync
                 case PlayerActionKind.StartParry:
                     if (lc.parryController != null)
                     {
+                        Instance?.HoldRemoteAnimForParry(0.24f);
                         GameAccess.LevelStartParry?.Invoke(lc.parryController, null);
                     }
                     break;
@@ -699,11 +757,286 @@ namespace CoopHead.Plugin.Sync
                 case PlayerActionKind.StartParry:
                     if (pc.parryController != null)
                     {
+                        Instance?.HoldRemoteAnimForParry(0.24f);
                         GameAccess.PlaneStartParry?.Invoke(pc.parryController, null);
                     }
                     break;
             }
         }
+
+        private void HoldRemoteAnimForParry(float duration)
+        {
+            _suppressRemoteAnimUntil = Mathf.Max(_suppressRemoteAnimUntil, Time.realtimeSinceStartup + duration);
+            _lastAppliedAnimHash = 0;
+        }
+
+        public void SendParryHit(AbstractPlayerController actor, bool hitEnemy, Vector2 sparkPos, byte targetKind, string targetName, Vector2 targetPos)
+        {
+            if (_session == null || !_session.IsActive || IsApplyingRemoteAction || actor == null || actor.id != _session.LocalPlayerId)
+            {
+                return;
+            }
+
+            PacketWriter w = new PacketWriter(64);
+            w.WriteByte((byte)actor.id);
+            w.WriteBool(hitEnemy);
+            w.WriteSingle(sparkPos.x);
+            w.WriteSingle(sparkPos.y);
+            w.WriteByte(targetKind);
+            w.WriteString(targetName ?? string.Empty);
+            w.WriteSingle(targetPos.x);
+            w.WriteSingle(targetPos.y);
+            _session.Send(PacketType.ParryHit, w, SendMode.Reliable);
+        }
+
+        private void OnRemoteParryHit(PacketReader reader)
+        {
+            PlayerId actorId = (PlayerId)reader.ReadByte();
+            bool hitEnemy = reader.ReadBool();
+            Vector2 sparkPos = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+            byte targetKind = reader.ReadByte();
+            string targetName = reader.ReadString() ?? string.Empty;
+            Vector2 targetPos = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+
+            AbstractPlayerController remote = PlayerManager.GetPlayer(actorId);
+            if (remote == null || remote.IsDead)
+            {
+                return;
+            }
+
+            ParrySwitch postPauseSwitch = null;
+            IsApplyingRemoteAction = true;
+            LevelSyncController.IsApplyingAuthoritativeOutcome = true;
+            try
+            {
+                if (targetKind == 1)
+                {
+                    AbstractProjectile proj = FindClosestParryableProjectile(targetName, targetPos);
+                    if (proj != null && proj.CanParry)
+                    {
+                        proj.OnParry(remote);
+                    }
+                }
+                else if (targetKind == 2)
+                {
+                    ParrySwitch sw = FindClosestParrySwitch(targetName, targetPos);
+                    if (sw != null && sw.IsParryable)
+                    {
+                        sw.OnParryPrePause(remote);
+                        postPauseSwitch = sw;
+                    }
+                }
+                else if (targetKind == 3)
+                {
+                    AbstractLevelEntity ent = FindClosestParryableEntity(targetPos);
+                    if (ent != null && ent.canParry)
+                    {
+                        ent.OnParry(remote);
+                    }
+                }
+            }
+            finally
+            {
+                LevelSyncController.IsApplyingAuthoritativeOutcome = false;
+                IsApplyingRemoteAction = false;
+            }
+
+            StartCoroutine(RemoteParryHitRoutine(remote, hitEnemy, sparkPos, postPauseSwitch));
+        }
+
+        private System.Collections.IEnumerator RemoteParryHitRoutine(AbstractPlayerController remote, bool hitEnemy, Vector2 sparkPos, ParrySwitch postPauseSwitch)
+        {
+            if (remote == null)
+            {
+                yield break;
+            }
+
+            float pauseDuration = hitEnemy ? 0.13875f : 0.185f;
+            HoldRemoteAnimForParry(pauseDuration + 0.12f);
+
+            AbstractParryEffect effect = FindOrCreateParryEffect(remote);
+            bool didPause = false;
+            _activeRemoteParryHitPauses++;
+
+            IsApplyingRemoteAction = true;
+            try
+            {
+                if (effect != null)
+                {
+                    GameAccess.ParryEffectDidHitSomething?.SetValue(effect, true);
+                    if (effect.animator != null)
+                    {
+                        effect.animator.enabled = true;
+                    }
+                    if (GameAccess.ParryEffectSprites?.GetValue(effect) is GameObject sprites && sprites != null)
+                    {
+                        sprites.SetActive(true);
+                    }
+                    if (GameAccess.ParryEffectSpark?.GetValue(effect) is Effect sparkPrefab && sparkPrefab != null)
+                    {
+                        sparkPrefab.Create(new Vector3(sparkPos.x, sparkPos.y, 0f));
+                    }
+                }
+
+                if (PauseManager.state == PauseManager.State.Unpaused && !IsAnyPauseMenuOpen())
+                {
+                    bool suppressChestEndingPause = Level.Current != null && Level.IsChessBoss && Level.Current.Ending;
+                    if (!suppressChestEndingPause)
+                    {
+                        PauseManager.Pause();
+                        didPause = true;
+                    }
+                }
+
+                AudioManager.Play("player_parry");
+                if (effect != null)
+                {
+                    GameAccess.ParryEffectOnPaused?.Invoke(effect, null);
+                }
+            }
+            finally
+            {
+                IsApplyingRemoteAction = false;
+            }
+
+            float elapsed = 0f;
+            try
+            {
+                while (elapsed < pauseDuration)
+                {
+                    yield return new WaitForFixedUpdate();
+                    elapsed += Time.fixedDeltaTime;
+                    if (_session == null || !_session.IsActive || remote == null || remote.IsDead)
+                    {
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _activeRemoteParryHitPauses = Mathf.Max(0, _activeRemoteParryHitPauses - 1);
+                IsApplyingRemoteAction = true;
+                try
+                {
+                    if (effect != null)
+                    {
+                        GameAccess.ParryEffectOnSuccess?.Invoke(effect, null);
+                    }
+
+                    if (didPause && PauseManager.state == PauseManager.State.Paused && !IsAnyPauseMenuOpen())
+                    {
+                        PauseManager.Unpause();
+                    }
+
+                    if (effect != null)
+                    {
+                        GameAccess.ParryEffectOnUnpaused?.Invoke(effect, null);
+                        GameAccess.ParryEffectOnEnd?.Invoke(effect, null);
+                        effect.transform.SetParent(null);
+                        Collider2D col = effect.GetComponent<Collider2D>();
+                        if (col != null)
+                        {
+                            col.enabled = false;
+                        }
+                    }
+
+                    if (postPauseSwitch != null && !hitEnemy && remote != null)
+                    {
+                        postPauseSwitch.OnParryPostPause(remote);
+                    }
+                }
+                finally
+                {
+                    IsApplyingRemoteAction = false;
+                    HoldRemoteAnimForParry(0.08f);
+                }
+            }
+        }
+
+        private static AbstractParryEffect FindOrCreateParryEffect(AbstractPlayerController player)
+        {
+            if (player == null)
+            {
+                return null;
+            }
+
+            AbstractParryEffect existing = player.GetComponentInChildren<AbstractParryEffect>(true);
+            if (existing != null)
+            {
+                Collider2D existingCol = existing.GetComponent<Collider2D>();
+                if (existingCol != null)
+                {
+                    existingCol.enabled = false;
+                }
+                return existing;
+            }
+
+            AbstractParryEffect prefab = null;
+            if (player is LevelPlayerController lc && lc.parryController != null)
+            {
+                prefab = GameAccess.LevelParryCtrlEffect?.GetValue(lc.parryController) as AbstractParryEffect;
+            }
+            else if (player is PlanePlayerController pc && pc.parryController != null)
+            {
+                AbstractParryEffect instance = GameAccess.PlaneParryCtrlEffectInstance?.GetValue(pc.parryController) as AbstractParryEffect;
+                if (instance != null)
+                {
+                    return instance;
+                }
+                prefab = GameAccess.PlaneParryCtrlEffect?.GetValue(pc.parryController) as AbstractParryEffect;
+            }
+
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            AbstractParryEffect created = prefab.Create(player);
+            if (created != null)
+            {
+                Collider2D col = created.GetComponent<Collider2D>();
+                if (col != null)
+                {
+                    col.enabled = false;
+                }
+            }
+            return created;
+        }
+
+        private static T FindClosestComponent<T>(string nameHint, Vector2 pos, float maxSqrDist, System.Func<T, bool> predicate) where T : Component
+        {
+            T[] all = FindObjectsOfType<T>();
+            T best = null;
+            float bestScore = maxSqrDist;
+            for (int i = 0; i < all.Length; i++)
+            {
+                T cand = all[i];
+                if (cand == null || !predicate(cand))
+                {
+                    continue;
+                }
+                float d = ((Vector2)cand.transform.position - pos).sqrMagnitude;
+                if (!string.IsNullOrEmpty(nameHint) && cand.name == nameHint)
+                {
+                    d *= 0.25f;
+                }
+                if (d < bestScore)
+                {
+                    bestScore = d;
+                    best = cand;
+                }
+            }
+            return best;
+        }
+
+        private static AbstractProjectile FindClosestParryableProjectile(string nameHint, Vector2 pos)
+            => FindClosestComponent<AbstractProjectile>(nameHint, pos, 90000f, p => p.CanParry);
+
+        private static ParrySwitch FindClosestParrySwitch(string nameHint, Vector2 pos)
+            => FindClosestComponent<ParrySwitch>(nameHint, pos, 40000f, s => s.enabled && s.IsParryable && !(s is PlayerDeathParrySwitch));
+
+        private static AbstractLevelEntity FindClosestParryableEntity(Vector2 pos)
+            => FindClosestComponent<AbstractLevelEntity>(null, pos, 40000f, e => e.canParry);
 
         private void OnRemoteHealthEvent(PacketReader reader)
         {
@@ -863,7 +1196,7 @@ namespace CoopHead.Plugin.Sync
             _activeDeathEffects.Remove(player.id);
         }
 
-        private static MapPlayerController FindMapPlayer(PlayerId id)
+        internal static MapPlayerController FindMapPlayer(PlayerId id)
         {
             if (Map.Current == null || Map.Current.players == null)
             {

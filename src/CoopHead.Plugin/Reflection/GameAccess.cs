@@ -45,9 +45,14 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo PlayerManagerSlots = AccessTools.Field(typeof(PlayerManager), "playerSlots");
         public static readonly Type PlayerSlotType = typeof(PlayerManager).GetNestedType("PlayerSlot", BindingFlags.Public | BindingFlags.NonPublic);
         public static readonly FieldInfo SlotJoinState = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "joinState") : null;
+        public static readonly FieldInfo SlotCanJoin = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "canJoin") : null;
+        public static readonly FieldInfo SlotControllerState = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "controllerState") : null;
         public static readonly FieldInfo SlotDisconnectPlm = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "controllerDisconnectFromPlm") : null;
         public static readonly Type JoinStateType = PlayerSlotType != null ? PlayerSlotType.GetNestedType("JoinState", BindingFlags.Public | BindingFlags.NonPublic) : null;
         public static readonly object JoinStateJoined = JoinStateType != null ? Enum.Parse(JoinStateType, "Joined") : null;
+        public static readonly Type ControllerStateType = PlayerSlotType != null ? PlayerSlotType.GetNestedType("ControllerState", BindingFlags.Public | BindingFlags.NonPublic) : null;
+        public static readonly object ControllerStateNoController = ControllerStateType != null ? Enum.Parse(ControllerStateType, "NoController") : null;
+        public static readonly MethodInfo InterruptingPromptDismiss = AccessTools.Method(typeof(InterruptingPrompt), "Dismiss");
 
         // Input
         public static readonly FieldInfo PlayerInputActionsBacking = AccessTools.Field(typeof(PlayerInput), "<actions>k__BackingField");
@@ -77,11 +82,34 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo EquipPlayerTwo = AccessTools.Field(typeof(AbstractEquipUI), "playerTwo");
         public static readonly FieldInfo EquipCardPlayerId = AccessTools.Field(typeof(MapEquipUICard), "playerID");
         public static readonly FieldInfo EquipCardPlayerInput = AccessTools.Field(typeof(MapEquipUICard), "playerInput");
+        public static readonly FieldInfo EquipCardFront = AccessTools.Field(typeof(MapEquipUICard), "front");
         public static readonly MethodInfo EquipCardClose = AccessTools.Method(typeof(MapEquipUICard), "Close");
         public static readonly MethodInfo EquipCardRotateToFront = AccessTools.Method(typeof(MapEquipUICard), "RotateToFront");
+        public static readonly MethodInfo EquipCardFrontRefresh = AccessTools.Method(typeof(MapEquipUICardFront), "Refresh");
         public static readonly PropertyInfo EquipSidePlayerId = AccessTools.Property(typeof(AbstractMapEquipUICardSide), "playerID");
 
+        // Map Interactive Entities, Start UI, & Dialogues
+        public static readonly FieldInfo MapInteractiveDialogues = AccessTools.Field(typeof(AbstractMapInteractiveEntity), "dialogues");
+        public static readonly FieldInfo MapInteractiveHasPopupOpened = AccessTools.Field(typeof(AbstractMapInteractiveEntity), "HasPopupOpened");
+        public static readonly PropertyInfo MapInteractiveStateProp = AccessTools.Property(typeof(AbstractMapInteractiveEntity), "state");
+        public static readonly object MapInteractiveStateInactive = MapInteractiveStateProp != null
+            ? Enum.Parse(MapInteractiveStateProp.PropertyType, "Inactive")
+            : null;
+        public static readonly MethodInfo MapInteractiveActivate = AccessTools.Method(typeof(AbstractMapInteractiveEntity), "Activate", new[] { typeof(MapPlayerController) });
+        public static readonly MethodInfo MapDialogueStartSpeechBubble = AccessTools.Method(typeof(MapDialogueInteraction), "StartSpeechBubble");
+        public static readonly FieldInfo StartUIPlayer = AccessTools.Field(typeof(AbstractMapSceneStartUI), "player");
+        public static readonly PropertyInfo StartUIAbleProp = AccessTools.Property(typeof(AbstractMapSceneStartUI), "Able");
+        public static readonly FieldInfo DiffStartUIIndex = AccessTools.Field(typeof(MapDifficultySelectStartUI), "index");
+        public static readonly FieldInfo DiffStartUIOptions = AccessTools.Field(typeof(MapDifficultySelectStartUI), "options");
+        public static readonly MethodInfo DiffStartUINext = AccessTools.Method(typeof(MapDifficultySelectStartUI), "Next", new[] { typeof(int) });
+        public static readonly FieldInfo SpeechBubbleCurrentChoice = AccessTools.Field(typeof(SpeechBubble), "currentChoiceIndex");
+        public static readonly FieldInfo SpeechBubbleCursorRoot = AccessTools.Field(typeof(SpeechBubble), "cursorRoot");
+        public static readonly MethodInfo SpeechBubbleGetCursorPos = AccessTools.Method(typeof(SpeechBubble), "getCursorPos", new[] { typeof(int), typeof(int) });
+        public static readonly FieldInfo DialoguerCurrentDialogue = AccessTools.Field(typeof(DialoguerCore.DialoguerDialogueManager), "dialogue");
+
         // Scene & Pause
+        public static readonly FieldInfo MapUIEquipUI = AccessTools.Field(typeof(MapUI), "equipUI");
+        public static readonly FieldInfo MapUIPauseUI = AccessTools.Field(typeof(MapUI), "pauseUI");
         public static readonly MethodInfo SceneLoaderOut = AccessTools.Method(typeof(SceneLoader), "Out");
         public static readonly MethodInfo PauseGuiPause = AccessTools.Method(typeof(AbstractPauseGUI), "Pause");
         public static readonly MethodInfo PauseGuiUnpause = AccessTools.Method(typeof(AbstractPauseGUI), "Unpause");
@@ -145,6 +173,21 @@ namespace CoopHead.Plugin
 
         public static readonly MethodInfo LevelStartParry = AccessTools.Method(typeof(LevelPlayerParryController), "StartParry");
         public static readonly MethodInfo PlaneStartParry = AccessTools.Method(typeof(PlanePlayerParryController), "StartParry");
+        public static readonly FieldInfo LevelParryCtrlEffect = AccessTools.Field(typeof(LevelPlayerParryController), "effect");
+        public static readonly FieldInfo PlaneParryCtrlEffect = AccessTools.Field(typeof(PlanePlayerParryController), "effect");
+        public static readonly FieldInfo PlaneParryCtrlEffectInstance = AccessTools.Field(typeof(PlanePlayerParryController), "effectInstance");
+        public static readonly FieldInfo ParryEffectPlayer = AccessTools.Field(typeof(AbstractParryEffect), "player");
+        public static readonly FieldInfo ParryEffectSprites = AccessTools.Field(typeof(AbstractParryEffect), "sprites");
+        public static readonly FieldInfo ParryEffectSpark = AccessTools.Field(typeof(AbstractParryEffect), "spark");
+        public static readonly FieldInfo ParryEffectParryAttack = AccessTools.Field(typeof(AbstractParryEffect), "parryAttack");
+        public static readonly FieldInfo ParryEffectProjectiles = AccessTools.Field(typeof(AbstractParryEffect), "projectiles");
+        public static readonly FieldInfo ParryEffectSwitches = AccessTools.Field(typeof(AbstractParryEffect), "switches");
+        public static readonly FieldInfo ParryEffectEntities = AccessTools.Field(typeof(AbstractParryEffect), "entities");
+        public static readonly FieldInfo ParryEffectDidHitSomething = AccessTools.Field(typeof(AbstractParryEffect), "didHitSomething");
+        public static readonly MethodInfo ParryEffectOnPaused = AccessTools.Method(typeof(AbstractParryEffect), "OnPaused");
+        public static readonly MethodInfo ParryEffectOnSuccess = AccessTools.Method(typeof(AbstractParryEffect), "OnSuccess");
+        public static readonly MethodInfo ParryEffectOnUnpaused = AccessTools.Method(typeof(AbstractParryEffect), "OnUnpaused");
+        public static readonly MethodInfo ParryEffectOnEnd = AccessTools.Method(typeof(AbstractParryEffect), "OnEnd");
 
         public static readonly FieldInfo StatsSuperMeter = AccessTools.Field(typeof(PlayerStatsManager), "<SuperMeter>k__BackingField");
         public static readonly FieldInfo StatsDeaths = AccessTools.Field(typeof(PlayerStatsManager), "<Deaths>k__BackingField");

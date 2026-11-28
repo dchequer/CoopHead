@@ -245,6 +245,77 @@ namespace CoopHead.Plugin.Patches
         }
     }
 
+    [HarmonyPatch(typeof(AbstractParryEffect))]
+    internal static class ParryEffectSyncPatches
+    {
+        [HarmonyPatch("OnCollision")]
+        [HarmonyPrefix]
+        private static bool OnCollision_Prefix(AbstractParryEffect __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            {
+                return true;
+            }
+
+            AbstractPlayerController player = GameAccess.ParryEffectPlayer?.GetValue(__instance) as AbstractPlayerController;
+            if (player != null && player.id == session.RemotePlayerId)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        [HarmonyPatch("OnPaused")]
+        [HarmonyPostfix]
+        private static void OnPaused_Postfix(AbstractParryEffect __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            {
+                return;
+            }
+
+            AbstractPlayerController player = GameAccess.ParryEffectPlayer?.GetValue(__instance) as AbstractPlayerController;
+            if (player == null || player.id != session.LocalPlayerId)
+            {
+                return;
+            }
+
+            Vector2 sparkPos = __instance.transform.position;
+            byte targetKind = 0;
+            string targetName = string.Empty;
+            Vector2 targetPos = sparkPos;
+
+            if (GameAccess.ParryEffectProjectiles?.GetValue(__instance) is System.Collections.Generic.List<AbstractProjectile> projs && projs.Count > 0 && projs[0] != null)
+            {
+                targetKind = 1;
+                targetName = projs[0].name;
+                targetPos = projs[0].transform.position;
+            }
+            else if (GameAccess.ParryEffectSwitches?.GetValue(__instance) is System.Collections.Generic.List<ParrySwitch> switches && switches.Count > 0 && switches[0] != null)
+            {
+                if (!(switches[0] is PlayerDeathParrySwitch))
+                {
+                    targetKind = 2;
+                    targetName = switches[0].name;
+                    targetPos = switches[0].transform.position;
+                }
+            }
+            else if (GameAccess.ParryEffectEntities?.GetValue(__instance) is System.Collections.Generic.List<AbstractLevelEntity> entities && entities.Count > 0 && entities[0] != null)
+            {
+                targetKind = 3;
+                targetName = entities[0].name;
+                targetPos = entities[0].transform.position;
+            }
+
+            bool hitEnemy = (player is LevelPlayerController lc && lc.parryController != null && lc.parryController.HasHitEnemy)
+                || (player is PlanePlayerController pc && pc.parryController != null && pc.parryController.HasHitEnemy);
+
+            PlayerSyncController.Instance?.SendParryHit(player, hitEnemy, sparkPos, targetKind, targetName, targetPos);
+        }
+    }
+
     [HarmonyPatch(typeof(PlayerDamageReceiver))]
     internal static class PlayerDamageSyncPatches
     {
