@@ -30,12 +30,17 @@ namespace CoopHead.Core.Net
         SceneTransitionExecute = 21,
         SceneLoadedReady = 22,
         PauseStateChanged = 23,
+        EquipStateChanged = 24,
+        MapInteractiveActivated = 25,
+        MapStartUIAction = 26,
+        DialogueAction = 27,
 
         PlayerSnapshot = 30,
         PlayerActionEvent = 31,
         PlayerHealthEvent = 32,
         PlayerRevived = 33,
         GhostPosition = 34,
+        ParryHit = 35,
 
         DealDamageToTarget = 40,
         AuthoritativeReceiverHit = 41,

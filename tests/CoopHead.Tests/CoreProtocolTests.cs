@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using CoopHead.Core.Net;
 using CoopHead.Core.Save;
 using Xunit;
@@ -160,6 +162,81 @@ namespace CoopHead.Tests
             Assert.Contains(200, p2Unlocks);
             Assert.Equal(1, p1Money);
             Assert.Equal(1, p2Money);
+        }
+
+        [Fact]
+        public void PacketTypes_HaveUniqueWireValues_IncludingMapEquipAndParryPackets()
+        {
+            PacketType[] values = (PacketType[])Enum.GetValues(typeof(PacketType));
+            var wireBytes = new HashSet<byte>();
+            foreach (PacketType pt in values)
+            {
+                Assert.True(wireBytes.Add((byte)pt), "Duplicate wire byte for " + pt);
+            }
+
+            Assert.Equal(24, (byte)PacketType.EquipStateChanged);
+            Assert.Equal(25, (byte)PacketType.MapInteractiveActivated);
+            Assert.Equal(26, (byte)PacketType.MapStartUIAction);
+            Assert.Equal(27, (byte)PacketType.DialogueAction);
+            Assert.Equal(35, (byte)PacketType.ParryHit);
+        }
+
+        [Fact]
+        public void MapAndParryPayloads_RoundTripCleanly()
+        {
+            var writer = new PacketWriter(128);
+            writer.WriteByte((byte)PacketType.MapInteractiveActivated);
+            writer.WriteByte(1);
+            writer.WriteString("MapLevelLoader");
+            writer.WriteString("elder_kettle_trigger");
+            writer.WriteSingle(-14.25f);
+            writer.WriteSingle(8.75f);
+            writer.WriteByte(2);
+
+            writer.WriteByte((byte)PacketType.MapStartUIAction);
+            writer.WriteByte(1);
+            writer.WriteInt32(-1);
+            writer.WriteByte(0);
+
+            writer.WriteByte((byte)PacketType.DialogueAction);
+            writer.WriteByte(3);
+            writer.WriteInt32(2);
+
+            writer.WriteByte((byte)PacketType.ParryHit);
+            writer.WriteByte(0);
+            writer.WriteByte(0x03);
+            writer.WriteSingle(0.185f);
+            writer.WriteString("PinkSlimeOrb");
+            writer.WriteSingle(120.5f);
+            writer.WriteSingle(-42.0f);
+
+            byte[] raw = writer.ToArray();
+            var reader = new PacketReader(raw, 0, raw.Length);
+
+            Assert.Equal((byte)PacketType.MapInteractiveActivated, reader.ReadByte());
+            Assert.Equal(1, reader.ReadByte());
+            Assert.Equal("MapLevelLoader", reader.ReadString());
+            Assert.Equal("elder_kettle_trigger", reader.ReadString());
+            Assert.Equal(-14.25f, reader.ReadSingle());
+            Assert.Equal(8.75f, reader.ReadSingle());
+            Assert.Equal(2, reader.ReadByte());
+
+            Assert.Equal((byte)PacketType.MapStartUIAction, reader.ReadByte());
+            Assert.Equal(1, reader.ReadByte());
+            Assert.Equal(-1, reader.ReadInt32());
+            Assert.Equal(0, reader.ReadByte());
+
+            Assert.Equal((byte)PacketType.DialogueAction, reader.ReadByte());
+            Assert.Equal(3, reader.ReadByte());
+            Assert.Equal(2, reader.ReadInt32());
+
+            Assert.Equal((byte)PacketType.ParryHit, reader.ReadByte());
+            Assert.Equal(0, reader.ReadByte());
+            Assert.Equal(0x03, reader.ReadByte());
+            Assert.Equal(0.185f, reader.ReadSingle());
+            Assert.Equal("PinkSlimeOrb", reader.ReadString());
+            Assert.Equal(120.5f, reader.ReadSingle());
+            Assert.Equal(-42.0f, reader.ReadSingle());
         }
     }
 }
