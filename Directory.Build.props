@@ -1,6 +1,38 @@
 <Project>
+  <!--
+    Cuphead folder resolution (first match wins):
+      1. CupheadDir passed on the command line or as an environment variable.
+      2. Directory.Build.user.props next to this file (git-ignored, per-machine override):
+           <Project><PropertyGroup><CupheadDir>E:\Somewhere\Cuphead</CupheadDir></PropertyGroup></Project>
+      3. Steam library that owns Cuphead (app 268910), read from Steam's libraryfolders.vdf.
+      4. Default Steam install folder, then a few common library locations.
+  -->
+  <Import Project="Directory.Build.user.props" Condition="'$(CupheadDir)' == '' and Exists('$(MSBuildThisFileDirectory)Directory.Build.user.props')" />
+
+  <PropertyGroup Condition="'$(CupheadDir)' == ''">
+    <_CoopSteamPath>$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Valve\Steam', 'SteamPath', null, RegistryView.Default))</_CoopSteamPath>
+    <_CoopSteamPath Condition="'$(_CoopSteamPath)' == ''">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam', 'InstallPath', null, RegistryView.Registry32, RegistryView.Registry64))</_CoopSteamPath>
+    <_CoopSteamPath Condition="'$(_CoopSteamPath)' == ''">C:\Program Files (x86)\Steam</_CoopSteamPath>
+    <_CoopSteamPath>$(_CoopSteamPath.Replace('/', '\'))</_CoopSteamPath>
+    <_CoopLibraryVdf>$(_CoopSteamPath)\steamapps\libraryfolders.vdf</_CoopLibraryVdf>
+  </PropertyGroup>
+
+  <!-- Find the "path" of the library block whose "apps" list contains Cuphead's app id 268910. -->
+  <PropertyGroup Condition="'$(CupheadDir)' == '' and Exists('$(_CoopLibraryVdf)')">
+    <_CoopVdfText>$([System.IO.File]::ReadAllText('$(_CoopLibraryVdf)'))</_CoopVdfText>
+    <_CoopVdfLibrary>$([System.Text.RegularExpressions.Regex]::Replace('$(_CoopVdfText)', '^[\s\S]*?"path"\s+"([^"]+)"(?:(?!"path")[\s\S])*?"268910"[\s\S]*$', '$1'))</_CoopVdfLibrary>
+    <_CoopVdfLibrary>$(_CoopVdfLibrary.Replace('\\', '\'))</_CoopVdfLibrary>
+    <CupheadDir Condition="!$(_CoopVdfLibrary.Contains('&#10;')) and Exists('$(_CoopVdfLibrary)\steamapps\common\Cuphead\Cuphead.exe')">$(_CoopVdfLibrary)\steamapps\common\Cuphead</CupheadDir>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CupheadDir)' == ''">
+    <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('$(_CoopSteamPath)\steamapps\common\Cuphead\Cuphead.exe')">$(_CoopSteamPath)\steamapps\common\Cuphead</CupheadDir>
+    <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('D:\Games\SteamLibrary\steamapps\common\Cuphead\Cuphead.exe')">D:\Games\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
+    <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('D:\SteamLibrary\steamapps\common\Cuphead\Cuphead.exe')">D:\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
+    <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('E:\SteamLibrary\steamapps\common\Cuphead\Cuphead.exe')">E:\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
+  </PropertyGroup>
+
   <PropertyGroup>
-    <CupheadDir Condition="'$(CupheadDir)' == ''">D:\Games\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
     <CupheadManagedDir>$(CupheadDir)\Cuphead_Data\Managed</CupheadManagedDir>
     <BepInExCoreDir>$(CupheadDir)\BepInEx\core</BepInExCoreDir>
     <BepInExPluginsDir>$(CupheadDir)\BepInEx\plugins\CoopHead</BepInExPluginsDir>
