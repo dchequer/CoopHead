@@ -14,6 +14,10 @@ namespace CoopHead.Plugin.Sync
         private float _barrierStartRealtime;
         private bool _partnerSceneReady;
         private bool _remotelyOpenedPause;
+        private bool _returnGuestToTitle;
+        private System.Action _pendingExecute;
+        private bool _remoteConfirmAny;
+        private bool _remoteConfirmAction;
 
         public static SceneSyncManager Instance { get; private set; }
         public static bool IsApplyingRemoteSceneCommand { get; internal set; }
@@ -30,6 +34,7 @@ namespace CoopHead.Plugin.Sync
             _session.RegisterHandler(PacketType.SceneLoadedReady, OnSceneLoadedReady);
             _session.RegisterHandler(PacketType.PauseStateChanged, OnPauseStateChanged);
             _session.RegisterHandler(PacketType.EquipStateChanged, OnEquipStateChanged);
+            _session.RegisterHandler(PacketType.SharedConfirm, OnSharedConfirm);
             _session.OnSessionEnded += OnSessionEnded;
         }
 
@@ -69,10 +74,63 @@ namespace CoopHead.Plugin.Sync
             }
 
             Patches.PlayerManagerPatches.RestoreSinglePlayerInput();
+
+            _pendingExecute = null;
+            ClearSharedConfirms();
+
+            // The guest plays inside the host's world: once the host is gone there is nothing left to sync
+            // with, and the guest used to be left in a frozen level/map. Send them back to the title screen.
+            if (_session.EndedSessionWasGuest && PlayerData.inGame)
+            {
+                _session.Log?.LogInfo("Host left (" + reason + "); returning guest to the title screen.");
+                _returnGuestToTitle = true;
+            }
+        }
+
+        private void ReturnGuestToTitle()
+        {
+            _returnGuestToTitle = false;
+            try
+            {
+                if (GameAccess.DialoguerCurrentDialogue?.GetValue(null) != null)
+                {
+                    Dialoguer.EndDialogue();
+                }
+            }
+            catch (System.Exception ex)
+            {
+                _session.Log?.LogWarning("Ending dialogue before title failed: " + ex.Message);
+            }
+
+            GameAccess.MapInteractiveHasPopupOpened?.SetValue(null, false);
+            MapSyncController.Instance?.ResetDialogueTracking();
+            if (PauseManager.state == PauseManager.State.Paused)
+            {
+                PauseManager.Unpause();
+            }
+            PlayerData.inGame = false;
+            PlayerManager.ResetPlayers();
+            Patches.PlayerManagerPatches.RestoreSinglePlayerInput();
+            SceneLoader.LoadScene(Scenes.scene_title, SceneLoader.Transition.Fade, SceneLoader.Transition.Iris, SceneLoader.Icon.None);
         }
 
         private void Update()
         {
+            if (_returnGuestToTitle && !SceneLoader.CurrentlyLoading)
+            {
+                ReturnGuestToTitle();
+                return;
+            }
+
+            // A host transition that arrived while this guest was still finishing the previous load would be
+            // silently dropped by SceneLoader (it ignores LoadScene while loading). Replay it once loading ends.
+            if (_pendingExecute != null && !SceneLoader.CurrentlyLoading && _session != null && _session.IsActive)
+            {
+                System.Action run = _pendingExecute;
+                _pendingExecute = null;
+                run();
+            }
+
             if (_waitingForPartnerReady)
             {
                 bool timedOut = Time.realtimeSinceStartup - _barrierStartRealtime >= BarrierTimeoutSec;
@@ -300,7 +358,77 @@ namespace CoopHead.Plugin.Sync
             int seed = reader.ReadInt32();
 
             SceneLoader.Context ctx = isGauntlet ? new GauntletContext(gauntletComplete) : null;
-            ExecuteTransitionLocally(kind, sceneName, enumValue, transStart, transEnd, icon, ctx, (Level.Mode)levelMode, seed);
+            System.Action run = () => ExecuteTransitionLocally(kind, sceneName, enumValue, transStart, transEnd, icon, ctx, (Level.Mode)levelMode, seed);
+            if (SceneLoader.CurrentlyLoading)
+            {
+                _session.Log?.LogInfo("Host transition " + kind + " " + sceneName + " queued until the current load finishes.");
+                _pendingExecute = run;
+                if (_waitingForPartnerReady)
+                {
+                    // We are parked at the iris barrier; the host has already moved on, so open it now.
+                    ReleaseSceneOut();
+                }
+                return;
+            }
+            run();
+        }
+
+        /// <summary>Win screen: a press by either player counts for both (see AnyPlayerInputPatches).</summary>
+        public static bool IsSharedConfirmScene()
+        {
+            return string.Equals(SceneLoader.SceneName, "scene_win", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void SendSharedConfirm(SharedConfirmKind kind)
+        {
+            if (_session == null || !_session.IsActive)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(4);
+            w.WriteByte((byte)kind);
+            w.WriteString(SceneLoader.SceneName ?? string.Empty);
+            _session.Send(PacketType.SharedConfirm, w, SendMode.Reliable);
+        }
+
+        public bool ConsumeRemoteConfirm(SharedConfirmKind kind)
+        {
+            if (kind == SharedConfirmKind.Action && _remoteConfirmAction)
+            {
+                _remoteConfirmAction = false;
+                _remoteConfirmAny = false;
+                return true;
+            }
+            if (kind == SharedConfirmKind.AnyButton && _remoteConfirmAny)
+            {
+                _remoteConfirmAny = false;
+                return true;
+            }
+            return false;
+        }
+
+        private void ClearSharedConfirms()
+        {
+            _remoteConfirmAny = false;
+            _remoteConfirmAction = false;
+        }
+
+        private void OnSharedConfirm(PacketReader reader)
+        {
+            SharedConfirmKind kind = (SharedConfirmKind)reader.ReadByte();
+            string scene = reader.ReadString() ?? string.Empty;
+            if (!SceneLoader.CurrentlyLoading && !string.Equals(scene, SceneLoader.SceneName, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (kind == SharedConfirmKind.Action)
+            {
+                _remoteConfirmAction = true;
+            }
+            else
+            {
+                _remoteConfirmAny = true;
+            }
         }
 
         private void ExecuteTransitionLocally(
@@ -319,6 +447,8 @@ namespace CoopHead.Plugin.Sync
             _partnerSceneReady = false;
             _waitingForPartnerReady = false;
             _remotelyOpenedPause = false;
+            _pendingExecute = null;
+            ClearSharedConfirms();
 
             if (PauseManager.state == PauseManager.State.Paused)
             {

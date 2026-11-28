@@ -34,6 +34,20 @@ namespace CoopHead.Plugin.UI
             _instance = this;
         }
 
+        private void Start()
+        {
+            if (CoopSessionManager.Instance != null)
+            {
+                CoopSessionManager.Instance.OnSessionEnded += reason =>
+                {
+                    if (CoopSessionManager.Instance.EndedSessionWasGuest)
+                    {
+                        Flash("Session ended: " + (string.IsNullOrEmpty(reason) ? "host left" : reason), 8f);
+                    }
+                };
+            }
+        }
+
         /// <summary>Title menu "MULTIPLAYER": host a Steam lobby if needed, then open the friend invite dialog.</summary>
         public static void RequestHostAndInvite()
         {
@@ -60,10 +74,10 @@ namespace CoopHead.Plugin.UI
             _inviteWhenLobbyReady = true;
         }
 
-        private void Flash(string message)
+        private void Flash(string message, float seconds = 4f)
         {
             _flashMessage = message;
-            _flashUntil = Time.unscaledTime + 4f;
+            _flashUntil = Time.unscaledTime + seconds;
         }
 
         private void Update()
@@ -71,6 +85,14 @@ namespace CoopHead.Plugin.UI
             if (Input.GetKeyDown(KeyCode.F9))
             {
                 _panelOpen = !_panelOpen;
+            }
+
+            // The game is played with a controller/keyboard, so keep the mouse pointer out of the way while
+            // the window has focus. F9 brings it back to use the panel; it also shows when the window loses focus.
+            bool wantCursor = _panelOpen || !Application.isFocused;
+            if (Cursor.visible != wantCursor)
+            {
+                Cursor.visible = wantCursor;
             }
 
             CoopSessionManager session = CoopSessionManager.Instance;

@@ -291,6 +291,24 @@ namespace CoopHead.Plugin.Patches
         }
     }
 
+    [HarmonyPatch(typeof(DialoguerCore.DialoguerDialogueManager))]
+    internal static class DialogueStartSyncPatches
+    {
+        [HarmonyPatch("startDialogue")]
+        [HarmonyPrefix]
+        private static void StartDialogue_Prefix()
+        {
+            MapSyncController.Instance?.ResetDialogueLine();
+        }
+
+        [HarmonyPatch("startDialogueWithCallback")]
+        [HarmonyPrefix]
+        private static void StartDialogueWithCallback_Prefix()
+        {
+            MapSyncController.Instance?.ResetDialogueLine();
+        }
+    }
+
     [HarmonyPatch(typeof(SpeechBubble))]
     internal static class SpeechBubbleSyncPatches
     {

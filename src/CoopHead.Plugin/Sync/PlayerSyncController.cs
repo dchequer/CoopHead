@@ -422,6 +422,42 @@ namespace CoopHead.Plugin.Sync
             GameAccess.MapAnimSetDirRotation?.Invoke(animCtrl, null);
         }
 
+        // Firing and weapon changes arrive twice: as reliable action events (immediately) and inside the
+        // interpolated snapshots (~80 ms behind). Applying both made the partner's gun start/stop every few
+        // frames, restarting its looped firing sound (the "stuck" audio on both machines). Snapshots now only
+        // repair a mismatch that outlives the events, e.g. after a lost packet.
+        private const float SnapshotRepairDelay = 0.3f;
+        private static float _lastRemoteWeaponEventTime = -10f;
+        private static float _firingMismatchSince = -1f;
+        private static float _weaponMismatchSince = -1f;
+
+        private static void NoteRemoteWeaponEvent()
+        {
+            _lastRemoteWeaponEventTime = Time.realtimeSinceStartup;
+            _firingMismatchSince = -1f;
+            _weaponMismatchSince = -1f;
+        }
+
+        private static bool ShouldRepair(bool mismatch, ref float since)
+        {
+            if (!mismatch)
+            {
+                since = -1f;
+                return false;
+            }
+            float now = Time.realtimeSinceStartup;
+            if (since < 0f)
+            {
+                since = now;
+            }
+            if (now - since < SnapshotRepairDelay || now - _lastRemoteWeaponEventTime < SnapshotRepairDelay)
+            {
+                return false;
+            }
+            since = -1f;
+            return true;
+        }
+
         private static void ReconcileLevelWeaponAndAim(LevelPlayerController lc, PlayerSnapshotData snap)
         {
             if (lc.weaponManager == null)
@@ -432,7 +468,8 @@ namespace CoopHead.Plugin.Sync
             IsApplyingRemoteAction = true;
             try
             {
-                if (snap.WeaponId != 0 && GameAccess.LevelWeaponCurrent?.GetValue(lc.weaponManager) is Weapon current && (int)current != snap.WeaponId)
+                bool weaponMismatch = snap.WeaponId != 0 && GameAccess.LevelWeaponCurrent?.GetValue(lc.weaponManager) is Weapon current && (int)current != snap.WeaponId;
+                if (ShouldRepair(weaponMismatch, ref _weaponMismatchSince))
                 {
                     GameAccess.LevelSwitchWeapon?.Invoke(lc.weaponManager, new object[] { (Weapon)snap.WeaponId });
                 }
@@ -446,13 +483,16 @@ namespace CoopHead.Plugin.Sync
                     basicFiring = f;
                 }
 
-                if (snap.IsShooting && !basicFiring)
+                if (ShouldRepair(snap.IsShooting != basicFiring, ref _firingMismatchSince))
                 {
-                    GameAccess.LevelStartBasic?.Invoke(lc.weaponManager, null);
-                }
-                else if (!snap.IsShooting && basicFiring)
-                {
-                    GameAccess.LevelEndBasic?.Invoke(lc.weaponManager, null);
+                    if (snap.IsShooting)
+                    {
+                        GameAccess.LevelStartBasic?.Invoke(lc.weaponManager, null);
+                    }
+                    else
+                    {
+                        GameAccess.LevelEndBasic?.Invoke(lc.weaponManager, null);
+                    }
                 }
             }
             finally
@@ -471,18 +511,22 @@ namespace CoopHead.Plugin.Sync
             IsApplyingRemoteAction = true;
             try
             {
-                if (snap.WeaponId != 0 && GameAccess.PlaneWeaponCurrent?.GetValue(pc.weaponManager) is Weapon current && (int)current != snap.WeaponId)
+                bool weaponMismatch = snap.WeaponId != 0 && GameAccess.PlaneWeaponCurrent?.GetValue(pc.weaponManager) is Weapon current && (int)current != snap.WeaponId;
+                if (ShouldRepair(weaponMismatch, ref _weaponMismatchSince))
                 {
                     GameAccess.PlaneSwitchWeapon?.Invoke(pc.weaponManager, new object[] { (Weapon)snap.WeaponId });
                 }
 
-                if (snap.IsShooting && !pc.weaponManager.IsShooting)
+                if (ShouldRepair(snap.IsShooting != pc.weaponManager.IsShooting, ref _firingMismatchSince))
                 {
-                    GameAccess.PlaneStartBasic?.Invoke(pc.weaponManager, null);
-                }
-                else if (!snap.IsShooting && pc.weaponManager.IsShooting)
-                {
-                    GameAccess.PlaneEndBasic?.Invoke(pc.weaponManager, null);
+                    if (snap.IsShooting)
+                    {
+                        GameAccess.PlaneStartBasic?.Invoke(pc.weaponManager, null);
+                    }
+                    else
+                    {
+                        GameAccess.PlaneEndBasic?.Invoke(pc.weaponManager, null);
+                    }
                 }
             }
             finally
@@ -679,6 +723,10 @@ namespace CoopHead.Plugin.Sync
                 }
 
                 PlayerActionKind kind = (PlayerActionKind)rawKind;
+                if (kind == PlayerActionKind.StartBasic || kind == PlayerActionKind.EndBasic || kind == PlayerActionKind.SwitchWeapon)
+                {
+                    NoteRemoteWeaponEvent();
+                }
                 if (remote is LevelPlayerController lc)
                 {
                     ApplyLevelAction(lc, kind, intArg);
@@ -826,14 +874,8 @@ namespace CoopHead.Plugin.Sync
                         postPauseSwitch = sw;
                     }
                 }
-                else if (targetKind == 3)
-                {
-                    AbstractLevelEntity ent = FindClosestParryableEntity(targetPos);
-                    if (ent != null && ent.canParry)
-                    {
-                        ent.OnParry(remote);
-                    }
-                }
+                // targetKind 3 (level entities) is applied by LevelSyncController's ObjectParried packet;
+                // applying it here as well parried the same entity twice.
             }
             finally
             {
@@ -855,7 +897,6 @@ namespace CoopHead.Plugin.Sync
             HoldRemoteAnimForParry(pauseDuration + 0.12f);
 
             AbstractParryEffect effect = FindOrCreateParryEffect(remote);
-            bool didPause = false;
             _activeRemoteParryHitPauses++;
 
             IsApplyingRemoteAction = true;
@@ -878,16 +919,9 @@ namespace CoopHead.Plugin.Sync
                     }
                 }
 
-                if (PauseManager.state == PauseManager.State.Unpaused && !IsAnyPauseMenuOpen())
-                {
-                    bool suppressChestEndingPause = Level.Current != null && Level.IsChessBoss && Level.Current.Ending;
-                    if (!suppressChestEndingPause)
-                    {
-                        PauseManager.Pause();
-                        didPause = true;
-                    }
-                }
-
+                // No PauseManager.Pause() here: the partner's parry reaches us a ping later, so freezing the
+                // whole game for its hit-stop landed at random moments and felt like lag on this machine.
+                // The partner gets the spark, sound and its own animation hold instead.
                 AudioManager.Play("player_parry");
                 if (effect != null)
                 {
@@ -921,11 +955,6 @@ namespace CoopHead.Plugin.Sync
                     if (effect != null)
                     {
                         GameAccess.ParryEffectOnSuccess?.Invoke(effect, null);
-                    }
-
-                    if (didPause && PauseManager.state == PauseManager.State.Paused && !IsAnyPauseMenuOpen())
-                    {
-                        PauseManager.Unpause();
                     }
 
                     if (effect != null)
@@ -1035,9 +1064,6 @@ namespace CoopHead.Plugin.Sync
         private static ParrySwitch FindClosestParrySwitch(string nameHint, Vector2 pos)
             => FindClosestComponent<ParrySwitch>(nameHint, pos, 40000f, s => s.enabled && s.IsParryable && !(s is PlayerDeathParrySwitch));
 
-        private static AbstractLevelEntity FindClosestParryableEntity(Vector2 pos)
-            => FindClosestComponent<AbstractLevelEntity>(null, pos, 40000f, e => e.canParry);
-
         private void OnRemoteHealthEvent(PacketReader reader)
         {
             PlayerId id = (PlayerId)reader.ReadByte();
@@ -1062,7 +1088,13 @@ namespace CoopHead.Plugin.Sync
                 bool wasDead = remote.IsDead;
 
                 remote.stats.SetHealth(hp);
+                bool superChanged = Mathf.Abs(remote.stats.SuperMeter - super) > 0.001f;
                 GameAccess.StatsSuperMeter?.SetValue(remote.stats, super);
+                if (superChanged)
+                {
+                    // Setting the backing field alone left the partner's HUD cards stale.
+                    GameAccess.StatsOnSuperChanged?.Invoke(remote.stats, new object[] { false });
+                }
                 remote.stats.SetChaliceShield(chaliceShield);
                 GameAccess.StatsDeaths?.SetValue(remote.stats, deaths);
 

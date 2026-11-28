@@ -195,6 +195,8 @@ namespace CoopHead.Plugin
 
         public static readonly FieldInfo StatsSuperMeter = AccessTools.Field(typeof(PlayerStatsManager), "<SuperMeter>k__BackingField");
         public static readonly FieldInfo StatsDeaths = AccessTools.Field(typeof(PlayerStatsManager), "<Deaths>k__BackingField");
+        // Raises OnSuperChangedEvent, which is what the HUD super cards listen to.
+        public static readonly MethodInfo StatsOnSuperChanged = AccessTools.Method(typeof(PlayerStatsManager), "OnSuperChanged", new[] { typeof(bool) });
         public static readonly MethodInfo StatsOnDeath = AccessTools.Method(typeof(PlayerStatsManager), "OnStatsDeath");
         public static readonly MethodInfo StatsOnPreRevive = AccessTools.Method(typeof(PlayerStatsManager), "OnPreRevive");
         public static readonly MethodInfo StatsOnRevive = AccessTools.Method(typeof(PlayerStatsManager), "OnRevive");

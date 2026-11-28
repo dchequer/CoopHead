@@ -1,4 +1,6 @@
+using CoopHead.Core.Net;
 using CoopHead.Plugin.Session;
+using CoopHead.Plugin.Sync;
 using HarmonyLib;
 using Rewired;
 
@@ -145,8 +147,27 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = p.GetButtonDown((int)CupheadButton.Accept);
+            __result = SharePress(p.GetButtonDown((int)CupheadButton.Accept), SharedConfirmKind.Action);
             return false;
+        }
+
+        /// <summary>
+        /// On the win screen a confirm from either player advances both screens: local presses are sent to
+        /// the partner and the partner's presses are replayed here as if pressed locally.
+        /// </summary>
+        private static bool SharePress(bool localPressed, SharedConfirmKind kind)
+        {
+            SceneSyncManager sync = SceneSyncManager.Instance;
+            if (sync == null || !SceneSyncManager.IsSharedConfirmScene())
+            {
+                return localPressed;
+            }
+            if (localPressed)
+            {
+                sync.SendSharedConfirm(kind);
+                return true;
+            }
+            return sync.ConsumeRemoteConfirm(kind);
         }
 
         [HarmonyPatch("GetAnyButtonDown")]
@@ -159,7 +180,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = p.GetAnyButtonDown();
+            __result = SharePress(p.GetAnyButtonDown(), SharedConfirmKind.AnyButton);
             return false;
         }
 

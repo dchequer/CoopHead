@@ -317,10 +317,20 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="RepairButton" Grid.Column="0" Style="{StaticResource GhostButton}" Click="Install_Click"
+                        <Button x:Name="UpdateButton" Grid.Column="0" Style="{StaticResource GhostButton}" Margin="0,0,10,0" Click="Update_Click"
+                                ToolTip="Download and install the latest CoopHead plugin without launching the game">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M7,0 L7,11 M2,6.5 L7,11.5 L12,6.5 M0,14.5 L14,14.5" Stroke="{StaticResource TextPrimary}"
+                                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <TextBlock x:Name="UpdateButtonText" Text="UPDATE" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="RepairButton" Grid.Column="1" Style="{StaticResource GhostButton}" Click="Install_Click"
                                 ToolTip="Re-download the latest CoopHead plugin and reinstall it">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="M12.5,4.5 A6,6 0 1 0 13.5,10 M12.5,0.5 L12.5,4.5 L8.5,4.5" Stroke="{StaticResource TextPrimary}"
@@ -329,9 +339,9 @@
                                 <TextBlock Text="REPAIR" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="UninstallButton" Grid.Column="1" Style="{StaticResource DangerGhostButton}" Margin="10,0,0,0"
+                        <Button x:Name="UninstallButton" Grid.Column="2" Style="{StaticResource DangerGhostButton}" Margin="10,0,0,0"
                                 Click="Uninstall_Click" Content="UNINSTALL" ToolTip="Remove the CoopHead plugin from Cuphead" />
-                        <Button x:Name="AdvancedToggle" Grid.Column="3" Style="{StaticResource LinkButton}" Click="AdvancedToggle_Click"
+                        <Button x:Name="AdvancedToggle" Grid.Column="4" Style="{StaticResource LinkButton}" Click="AdvancedToggle_Click"
                                 FontSize="14" VerticalAlignment="Center">
                             <TextBlock x:Name="AdvancedToggleText" Text="Advanced options ▸" />
                         </Button>
