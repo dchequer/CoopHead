@@ -19,6 +19,6 @@ Online co-op mod for Cuphead (BepInEx 5 + Harmony plugin, Steam P2P) plus a WPF 
 
 - Harmony binds patch arguments **by parameter name**; check the decompiled game signature. Patches are applied class by class in `CoopPlugin.Awake`, so a broken patch logs `CoopHead patch class ... failed` in `BepInEx\LogOutput.log` instead of aborting.
 - Changing a packet layout requires bumping `CoopProtocol.Version`; mention it in the PR.
-- In co-op, each machine's real input device is Rewired player 0. Rewired player 1 is intentionally empty (see `PlayerManagerPatches.GetPlayerInput_Prefix`).
-- Build/test: `dotnet test tests\CoopHead.Tests\CoopHead.Tests.csproj -c Release`. The plugin build auto-detects Cuphead and copies DLLs into the game unless `-p:CopyToCupheadPlugins=false`.
+- In co-op, each machine's real input device is Rewired player 0. Rewired player 1 is intentionally empty (see `PlayerManagerPatches.GetPlayerInput_Prefix`).s
+- Build/test: `dotnet build CoopHead.Dev.slnf -c Release` and `dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release`. The plugin build auto-detects Cuphead and copies DLLs into the game unless `-p:CopyToCupheadPlugins=false`. On macOS, `scripts/macos/dev.sh` installs BepInEx and launches the local twin test; the WPF installer and `scripts/windows/` scripts remain Windows-only.
 - PowerShell 5.1: write commit messages to a file and use `git commit -F` (inline quotes break native args).

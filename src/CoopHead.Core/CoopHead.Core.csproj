@@ -15,15 +15,15 @@
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net35'">
     <Reference Include="mscorlib">
-      <HintPath>$(CupheadManagedDir)\mscorlib.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/mscorlib.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="System">
-      <HintPath>$(CupheadManagedDir)\System.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/System.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="System.Core">
-      <HintPath>$(CupheadManagedDir)\System.Core.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/System.Core.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

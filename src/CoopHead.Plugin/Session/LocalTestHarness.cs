@@ -7,7 +7,7 @@ using UnityEngine;
 namespace CoopHead.Plugin.Session
 {
     /// <summary>
-    /// Single-PC two-window testing (scripts\twin-test.ps1). Only active when the game is started with
+    /// Single-PC two-window testing (scripts\windows\twin-test.ps1 or scripts/macos/dev.sh twin). Only active when the game is started with
     /// --coop-role=host|guest. It keeps both windows simulating while unfocused, pins each window to its
     /// half of the screen, and splits devices between the two instances:
     ///   --coop-input=gamepad   : this instance only reads controllers (no keyboard/mouse)

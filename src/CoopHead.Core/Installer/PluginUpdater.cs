@@ -15,7 +15,7 @@ namespace CoopHead.Core.Installer
     /// <summary>
     /// Describes one published build of the CoopHead plugin files (the DLLs injected into
     /// BepInEx\plugins\CoopHead). Published as a GitHub Release asset named
-    /// <see cref="PluginUpdater.ManifestFileName"/> by scripts\publish-update.ps1.
+    /// <see cref="PluginUpdater.ManifestFileName"/> by scripts\windows\publish-update.ps1.
     /// </summary>
     public sealed class UpdateManifest
     {

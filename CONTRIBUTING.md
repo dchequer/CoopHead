@@ -2,7 +2,7 @@
 
 ## Branches
 
-`master` is always releasable: it is what `scripts/publish-update.ps1` ships to every installer. Nobody commits to it directly; everything lands through a pull request.
+`master` is always releasable: it is what `scripts/windows/publish-update.ps1` ships to every installer. Nobody commits to it directly; everything lands through a pull request.
 
 Work happens on **short-lived branches named after the area they touch**. One branch is one change (a fix, a feature, a polish pass). It is merged by PR and then deleted.
 
@@ -54,7 +54,7 @@ gh pr create --base master
 ## Releasing
 
 1. Merge the PRs that should ship into `master`.
-2. From an up-to-date `master`, run `.\scripts\publish-update.ps1 -Notes "..."`.
+2. From an up-to-date `master`, run `.\scripts\windows\publish-update.ps1 -Notes "..."` (Windows only).
    - The version bumps by itself from the latest `vX.Y.Z` release: `0.1.0` → `0.1.1` → `0.1.2`. Use `-Version 0.2.0` for bigger jumps.
    - It publishes **CoopHead X.Y.Z** (tag `vX.Y.Z`) with the plugin DLLs, `coophead-manifest.json` (what installers auto-download on Update or Launch), **`CoopHeadInstaller.exe`** on its own, and **`CoopHead-X.Y.Z.zip`**: `CoopHeadInstaller.exe` plus the double-click two-window test, ready to share with testers.
    - `-DryRun` builds everything into `dist\update\` without publishing.
@@ -62,9 +62,9 @@ gh pr create --base master
 
 ## Build & test
 
-```powershell
-dotnet build CoopHead.sln -c Release
-dotnet test tests\CoopHead.Tests\CoopHead.Tests.csproj -c Release
+```sh
+dotnet build CoopHead.Dev.slnf -c Release
+dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release
 ```
 
-The Cuphead folder is detected automatically from Steam. See README for overrides.
+On macOS, use `./scripts/macos/dev.sh install-bepinex`, `./scripts/macos/dev.sh build`, and `./scripts/macos/dev.sh twin` for local in-game testing. The Cuphead folder is detected automatically from Steam. See README for overrides. Building the Windows installer or publishing a release still uses the Windows PowerShell workflow in `scripts/windows/` above.

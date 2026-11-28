@@ -1,9 +1,11 @@
 <#
 .SYNOPSIS
-    Publishes a CoopHead release (vX.Y.Z) on GitHub. Every existing CoopHeadInstaller.exe picks up the new
-    plugin automatically (on "Install/Update" and on "Launch Cuphead").
+    Windows only: publishes a CoopHead release (vX.Y.Z) on GitHub. Every existing CoopHeadInstaller.exe
+    picks up the new plugin automatically (on "Install/Update" and on "Launch Cuphead").
 
 .DESCRIPTION
+    Platform: Windows only (PowerShell). Packages the Windows WPF installer and plugin release.
+
     1. Picks the version: -Version if given, otherwise the latest vX.Y.Z release + 1 patch (0.1.0 -> 0.1.1).
     2. Builds the plugin and CoopHeadInstaller.exe stamped with that version, and runs the tests.
     3. Writes dist\update\: plugin DLLs + coophead-manifest.json (what installers download), and
@@ -15,11 +17,11 @@
     up-to-date master with everything pushed.
 
 .EXAMPLE
-    .\scripts\publish-update.ps1 -Notes "Fix boss HP desync"           # 0.1.0 -> 0.1.1
+    .\scripts\windows\publish-update.ps1 -Notes "Fix boss HP desync"           # 0.1.0 -> 0.1.1
 .EXAMPLE
-    .\scripts\publish-update.ps1 -Version 0.2.0 -Notes "New features"   # explicit version
+    .\scripts\windows\publish-update.ps1 -Version 0.2.0 -Notes "New features"   # explicit version
 .EXAMPLE
-    .\scripts\publish-update.ps1 -DryRun                                 # build files only, no release
+    .\scripts\windows\publish-update.ps1 -DryRun                                 # build files only, no release
 #>
 param(
     [string]$Version = "",
@@ -32,7 +34,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Split-Path -Parent $PSScriptRoot
+if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+    throw "This script only runs on Windows (publishes the Windows WPF installer and plugin release)."
+}
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $updateDir = Join-Path $repoRoot "dist\update"
 $pluginBin = Join-Path $repoRoot "src\CoopHead.Plugin\bin\$Configuration\net35"
 $files = @("CoopHead.Plugin.dll", "CoopHead.Core.dll")
@@ -115,8 +120,8 @@ try {
     $stage = Join-Path $updateDir "zip"
     New-Item -ItemType Directory -Force (Join-Path $stage "scripts") | Out-Null
     Copy-Item (Join-Path $repoRoot "dist\CoopHeadInstaller.exe") $stage
-    Copy-Item (Join-Path $repoRoot "Twin Test.cmd") $stage
-    Copy-Item (Join-Path $repoRoot "scripts\twin-test.ps1") (Join-Path $stage "scripts")
+    Copy-Item (Join-Path $PSScriptRoot "Twin Test.cmd") $stage
+    Copy-Item (Join-Path $PSScriptRoot "twin-test.ps1") (Join-Path $stage "scripts")
     $readme = @"
 CoopHead $Version
 

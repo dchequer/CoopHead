@@ -9,87 +9,87 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\CoopHead.Core\CoopHead.Core.csproj" />
+    <ProjectReference Include="../CoopHead.Core/CoopHead.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Cuphead Mono Runtime & Core -->
     <Reference Include="mscorlib">
-      <HintPath>$(CupheadManagedDir)\mscorlib.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/mscorlib.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="System">
-      <HintPath>$(CupheadManagedDir)\System.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/System.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="System.Core">
-      <HintPath>$(CupheadManagedDir)\System.Core.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/System.Core.dll</HintPath>
       <Private>false</Private>
     </Reference>
 
     <!-- BepInEx & Harmony -->
     <Reference Include="BepInEx">
-      <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
+      <HintPath>$(BepInExCoreDir)/BepInEx.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="0Harmony">
-      <HintPath>$(BepInExCoreDir)\0Harmony.dll</HintPath>
+      <HintPath>$(BepInExCoreDir)/0Harmony.dll</HintPath>
       <Private>false</Private>
     </Reference>
 
     <!-- Cuphead Game & Steamworks Assemblies -->
     <Reference Include="Assembly-CSharp">
-      <HintPath>$(CupheadManagedDir)\Assembly-CSharp.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/Assembly-CSharp.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Assembly-CSharp-firstpass">
-      <HintPath>$(CupheadManagedDir)\Assembly-CSharp-firstpass.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/Assembly-CSharp-firstpass.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Rewired_Core">
-      <HintPath>$(CupheadManagedDir)\Rewired_Core.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/Rewired_Core.dll</HintPath>
       <Private>false</Private>
     </Reference>
 
     <!-- Unity 2017.4 Modules -->
     <Reference Include="UnityEngine">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.AnimationModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.AnimationModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.AnimationModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.IMGUIModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.IMGUIModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.IMGUIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.InputModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.InputModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.InputModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.JSONSerializeModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.JSONSerializeModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.JSONSerializeModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.Physics2DModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.Physics2DModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.Physics2DModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.TextRenderingModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.TextRenderingModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.UI">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.UI.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.UI.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.UIModule">
-      <HintPath>$(CupheadManagedDir)\UnityEngine.UIModule.dll</HintPath>
+      <HintPath>$(CupheadManagedDir)/UnityEngine.UIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
