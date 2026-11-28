@@ -242,7 +242,8 @@ jobs:
                       "`CoopHead.Core.dll`, `coophead-manifest.json`, and `CoopHead-" + version + ".zip` "
                       "were skipped because Cuphead `Managed/` assemblies (`CUPHEAD_MANAGED_ZIP_B64` secret "
                       "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Before publishing, run "
-                      "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on a PC with Cuphead: "
+                      "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on Windows, "
+                      "or `./scripts/macos/attach-release.sh --version " + version + "` on macOS with Cuphead and BepInEx: "
                       "it uploads the plugin files and removes this note. Without them, launchers cannot find updates."
                   )
               else:
@@ -253,7 +254,9 @@ jobs:
                       "Upload `CoopHead.Plugin.dll`, `CoopHead.Core.dll`, `coophead-manifest.json`, "
                       "`CoopHeadInstaller.exe`, and `CoopHead-" + version + ".zip` before publishing: run "
                       "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on a PC with Cuphead "
-                      "(or configure `CUPHEAD_MANAGED_ZIP_B64`). It also removes this note."
+                      "(or configure `CUPHEAD_MANAGED_ZIP_B64`). On macOS, once the Windows installer "
+                      "is attached, run `./scripts/macos/attach-release.sh --version " + version + "`. "
+                      "Either script also removes this note."
                   )
 
           pathlib.Path("release-notes.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
@@ -296,7 +299,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate macOS shell scripts
-        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh
+        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh scripts/macos/attach-release.sh
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4

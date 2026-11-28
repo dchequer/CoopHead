@@ -14,7 +14,7 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 - `src/CoopHead.Installer` — Windows WPF standalone installer/launcher (`net9.0-windows`).
 - `src/CoopHead.Launcher.Mac` — Native macOS SwiftUI launcher/installer (`CoopHead.app`) with adaptive Dark/Light themes, on-demand BepInEx Universal install, auto-update, and Twin Test launch.
 - `tests/CoopHead.Tests` — Automated xUnit tests for protocol serialization, reliable UDP under packet loss, interpolation, chunking, and shared wallet rules.
-- `scripts/` — platform subdirectories: `scripts/windows/` (PowerShell scripts + `Twin Test.cmd` for Windows installation, two-window testing, and releases) and `scripts/macos/` (`dev.sh`, `build-launcher.sh`, and `Twin Test.command` for macOS development, launcher packaging, and local testing).
+- `scripts/` — platform subdirectories: `scripts/windows/` (PowerShell scripts + `Twin Test.cmd` for Windows installation, two-window testing, and releases) and `scripts/macos/` (`dev.sh`, `build-launcher.sh`, `attach-release.sh`, and `Twin Test.command` for macOS development, packaging, release attachment, and local testing).
 
 ## Building & Testing
 ```sh
@@ -42,7 +42,7 @@ Install the .NET 9 SDK and the macOS Steam edition of Cuphead first. From the re
 
 The macOS game folder contains `Cuphead.app`; `CupheadDir` points to its **parent folder**, not to the app bundle. For a nonstandard Steam library, use `export CupheadDir='/path/to/steamapps/common/Cuphead'` before running the commands. The twin test starts one gamepad instance and one keyboard instance; arrange their windows manually. `./scripts/macos/dev.sh twin --swap-roles` swaps host and guest. You can also double-click `scripts/macos/Twin Test.command` in Finder. The macOS launcher leaves your game display preferences alone.
 
-The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. The WPF installer and release publishing scripts remain Windows-only workflows (`scripts/windows/`); the macOS path above installs BepInEx directly and builds the same plugin DLLs locally.
+The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. The WPF installer is built on Windows. On macOS, `scripts/macos/attach-release.sh --version X.Y.Z` attaches locally built plugin files to an existing GitHub release and keeps its macOS launcher assets unchanged. It builds the launcher only if an asset is missing; pass `--with-launcher` to replace existing assets or `--launcher-only` to attach just the macOS DMG and ZIP. Building plugin files requires Cuphead and BepInEx 5.
 
 ### Building the Installer (Windows)
 ```powershell
