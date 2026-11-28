@@ -23,16 +23,28 @@ namespace CoopHead.Installer
                     win.Show();
                     win.UpdateLayout();
 
-                    double barBottom = win.InstallProgressBar.TransformToAncestor(win).Transform(new Point(0, win.InstallProgressBar.ActualHeight)).Y;
-                    double tipTop = win.TipText.TransformToAncestor(win).Transform(new Point(0, 0)).Y;
-                    double btnBottom = win.InstallButton.TransformToAncestor(win).Transform(new Point(0, win.InstallButton.ActualHeight)).Y;
+                    double Top(FrameworkElement el) => el.TransformToAncestor(win).Transform(new Point(0, 0)).Y;
+                    double Bottom(FrameworkElement el) => el.TransformToAncestor(win).Transform(new Point(0, el.ActualHeight)).Y;
+
+                    double barBottom = Bottom(win.StatusBanner);
+                    double tipTop = Top(win.FolderCard);
+                    double btnBottom = Bottom(win.PrimaryButton);
+                    double footerBottom = Bottom(win.Footer);
                     if (tipTop <= barBottom)
                     {
-                        throw new InvalidOperationException($"Layout overlap detected: TipTop={tipTop:F1} <= BarBottom={barBottom:F1}");
+                        throw new InvalidOperationException($"Layout overlap: FolderCardTop={tipTop:F1} <= BannerBottom={barBottom:F1}");
                     }
-                    if (btnBottom > win.ActualHeight)
+                    if (Top(win.PrimaryButton) <= Bottom(win.HowToCard))
                     {
-                        throw new InvalidOperationException($"Layout clipped: BtnBottom={btnBottom:F1} > WinHeight={win.ActualHeight:F1}");
+                        throw new InvalidOperationException("Layout overlap: launch button overlaps the how-to card");
+                    }
+                    if (Top(win.Footer) <= btnBottom || footerBottom > win.ActualHeight)
+                    {
+                        throw new InvalidOperationException($"Layout clipped: BtnBottom={btnBottom:F1} FooterBottom={footerBottom:F1} WinHeight={win.ActualHeight:F1}");
+                    }
+                    if (win.Icon == null)
+                    {
+                        throw new InvalidOperationException("Window icon (Assets/CoopHead.ico) failed to load");
                     }
 
                     // Resize/drag hit areas must line up with the visible card, not the shadow margin.

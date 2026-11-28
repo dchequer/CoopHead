@@ -8,9 +8,16 @@
     <AssemblyName>CoopHeadInstaller</AssemblyName>
     <RootNamespace>CoopHead.Installer</RootNamespace>
     <Version>0.1.0</Version>
+    <!-- Exe icon (Explorer, taskbar, Alt+Tab). Source artwork: Assets\CoopHead.svg -->
+    <ApplicationIcon>Assets\CoopHead.ico</ApplicationIcon>
     <BepInExZipPath>$(IntermediateOutputPath)BepInEx_win_x64_5.4.23.6.zip</BepInExZipPath>
     <BepInExUrl>https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip</BepInExUrl>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Window/taskbar icon at runtime (MainWindow Icon="Assets/CoopHead.ico"). -->
+    <Resource Include="Assets\CoopHead.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\CoopHead.Core\CoopHead.Core.csproj" />
