@@ -12,27 +12,44 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 - `src/CoopHead.Core` — Pure `net35`/`net9.0` protocol codecs, `ITransport`, `LocalUdpTransport`, `SnapshotInterpolator`, and save chunking/wallet helpers.
 - `src/CoopHead.Plugin` — BepInEx 5 (`net35`) Harmony plugin (`SteamP2PTransport`, `CoopLobbyOverlay`, input/save/scene/player/level sync).
 - `tests/CoopHead.Tests` — Automated xUnit tests for protocol serialization, reliable UDP under packet loss, interpolation, chunking, and shared wallet rules.
-- `scripts/` — `install-bepinex.ps1`, `twin-test.ps1` (single-PC two-window test), `build-installer.ps1`, `publish-update.ps1`.
+- `scripts/` — platform subdirectories: `scripts/windows/` (PowerShell scripts + `Twin Test.cmd` for Windows installation, two-window testing, and releases) and `scripts/macos/` (`dev.sh` + `Twin Test.command` for macOS development and local testing).
 
 ## Building & Testing
-```powershell
-dotnet build CoopHead.sln --configuration Release
-dotnet test tests\CoopHead.Tests\CoopHead.Tests.csproj --configuration Release
+```sh
+dotnet build CoopHead.Dev.slnf --configuration Release
+dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj --configuration Release
 ```
-The Cuphead folder is detected automatically from Steam (registry + `libraryfolders.vdf`, any drive). To override it, set `CupheadDir` (env var or `-p:CupheadDir=...`) or create a git-ignored `Directory.Build.user.props` containing `<Project><PropertyGroup><CupheadDir>E:\...\Cuphead</CupheadDir></PropertyGroup></Project>`.
+`CoopHead.Dev.slnf` builds the plugin, core, and tests on Windows and macOS. The full `CoopHead.sln` also builds the Windows WPF installer. The tests can run without Cuphead; building the plugin needs the game assemblies and BepInEx 5.
 
-Building `CoopHead.Plugin` automatically deploys `CoopHead.Plugin.dll` and `CoopHead.Core.dll` into `$(CupheadDir)\BepInEx\plugins\CoopHead\`.
+The Cuphead folder is detected automatically from Steam (the Windows registry or macOS Steam folder, plus `libraryfolders.vdf`). To override it, set `CupheadDir` to the Steam game folder (env var or `-p:CupheadDir=...`) or create a git-ignored `Directory.Build.user.props` containing `<Project><PropertyGroup><CupheadDir>/path/to/Cuphead</CupheadDir></PropertyGroup></Project>`.
 
-### Building the Standalone Installer
+Building `CoopHead.Plugin` automatically deploys `CoopHead.Plugin.dll` and `CoopHead.Core.dll` into `$(CupheadDir)/BepInEx/plugins/CoopHead/`.
+
+### macOS development and local testing
+
+Install the .NET 9 SDK and the macOS Steam edition of Cuphead first. From the repository root:
+
+```sh
+./scripts/macos/dev.sh test             # xUnit tests; Cuphead is not needed
+./scripts/macos/dev.sh install-bepinex  # BepInEx 5.4.23.6 macOS universal, verified by SHA-256
+./scripts/macos/dev.sh build            # plugin build and deployment into Cuphead
+./scripts/macos/dev.sh twin             # starts two local UDP game instances through BepInEx
+```
+
+The macOS game folder contains `Cuphead.app`; `CupheadDir` points to its **parent folder**, not to the app bundle. For a nonstandard Steam library, use `export CupheadDir='/path/to/steamapps/common/Cuphead'` before running the commands. The twin test starts one gamepad instance and one keyboard instance; arrange their windows manually. `./scripts/macos/dev.sh twin --swap-roles` swaps host and guest. You can also double-click `scripts/macos/Twin Test.command` in Finder. The macOS launcher leaves your game display preferences alone.
+
+The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. The WPF installer and release publishing scripts remain Windows-only workflows (`scripts/windows/`); the macOS path above installs BepInEx directly and builds the same plugin DLLs locally.
+
+### Building the Standalone Installer (Windows)
 ```powershell
-.\scripts\build-installer.ps1
+.\scripts\windows\build-installer.ps1
 ```
 Outputs a self-contained single-file `dist\CoopHeadInstaller.exe` with BepInEx `5.4.23.6` (x64) and the CoopHead plugin embedded inside. Your friend can just run `CoopHeadInstaller.exe` and click **Install CoopHead**.
 
-### Shipping Plugin Updates (no new installer needed)
+### Shipping Plugin Updates (Windows, no new installer needed)
 ```powershell
 git push
-.\scripts\publish-update.ps1 -Notes "What changed"
+.\scripts\windows\publish-update.ps1 -Notes "What changed"
 ```
 Builds the plugin, runs the tests and publishes a GitHub Release (marked *latest*) containing `CoopHead.Plugin.dll`, `CoopHead.Core.dll` and `coophead-manifest.json` (version, tag, SHA-256 per file). Requires the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`). Use `-DryRun` to only build the files into `dist\update\`.
 
@@ -40,8 +57,10 @@ The installer checks `releases/latest` on startup, and both **Install/Update** a
 
 ## Playing
 - **Steam P2P:** Launch Cuphead with BepInEx installed, press `F9` to toggle the CoopHead overlay, click **Host Steam P2P Lobby** -> **Invite Friend (Steam Overlay)** (or share the Lobby ID).
-- **Single-PC Dev Test:** double-click **`Twin Test.cmd`** in the repo root (or run `.\scripts\twin-test.ps1`). It opens two borderless Cuphead windows side by side, connected over `127.0.0.1` UDP (`:27055` <-> `:27056`):
-  - **Left = Host**, controlled only with the **gamepad**. **Right = Guest**, controlled only with the **keyboard** (keep it focused).
-  - Both windows keep running while unfocused (run-in-background + background controller input).
-  - Your Cuphead display/input settings (`HKCU\Software\Studio MDHR\Cuphead`) are backed up and restored when both windows close.
-  - `-SwapRoles` puts the Guest on the left. `-CupheadDir` overrides the auto-detected folder.
+- **Single-PC Dev Test:**
+  - **Windows:** double-click **`scripts\windows\Twin Test.cmd`** (or run `.\scripts\windows\twin-test.ps1`). It opens two borderless Cuphead windows side by side, connected over `127.0.0.1` UDP (`:27055` <-> `:27056`):
+    - **Left = Host**, controlled only with the **gamepad**. **Right = Guest**, controlled only with the **keyboard** (keep it focused).
+    - Both windows keep running while unfocused (run-in-background + background controller input).
+    - Your Cuphead display/input settings (`HKCU\Software\Studio MDHR\Cuphead`) are backed up and restored when both windows close.
+    - `-SwapRoles` puts the Guest on the left. `-CupheadDir` overrides the auto-detected folder.
+  - **macOS:** double-click **`scripts/macos/Twin Test.command`** in Finder (or run `./scripts/macos/dev.sh twin`).
