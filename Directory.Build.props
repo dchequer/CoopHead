@@ -41,7 +41,7 @@
     <BepInExCoreDir>$(CupheadDir)/BepInEx/core</BepInExCoreDir>
     <BepInExPluginsDir>$(CupheadDir)/BepInEx/plugins/CoopHead</BepInExPluginsDir>
     <LangVersion>latest</LangVersion>
-    <!-- Local/dev builds only. Releases are stamped by scripts\windows\publish-update.ps1 (-p:Version=X.Y.Z). -->
+    <!-- Local/dev builds only. Release scripts stamp plugin builds with -p:Version=X.Y.Z. -->
     <Version>0.1.0</Version>
     <!-- Keep the product version clean ("0.1.1", not "0.1.1+<commit sha>"). -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

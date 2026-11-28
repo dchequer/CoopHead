@@ -60,13 +60,20 @@ Every merge to `master` (or Actions → Draft Release → Run workflow) creates 
 - **Launchers are only rebuilt when their code changed** since the last published release (`src/CoopHead.Installer/`, `src/CoopHead.Core/Installer/`, `src/CoopHead.Launcher.Mac/`, their build scripts, `Directory.Build.props`, `global.json`). Otherwise the previous release's `CoopHeadInstaller.exe` / macOS files are attached again unchanged, so `releases/latest/download/...` links keep working. Tick **rebuild_launchers** to force new ones.
 - **The plugin DLLs can't be built on GitHub**, because the runners don't have Cuphead and its DLLs can't go in the repo, not even encrypted. The draft carries a "Draft Note" until they are added.
 
-Before publishing the draft, on a Windows PC with Cuphead and an up-to-date `master`:
+Before publishing the draft, use either platform with Cuphead and an up-to-date `master`:
 
 ```powershell
 .\scripts\windows\publish-update.ps1 -AttachToRelease -Version X.Y.Z
 ```
 
-It builds the plugin at the draft's commit, uploads `coophead-manifest.json`, the DLLs and `CoopHead-X.Y.Z.zip`, and removes the Draft Note. Then publish the draft on GitHub. **Never publish without this step**: launchers read `coophead-manifest.json` from the latest release and report "Update check failed" without it.
+On macOS, install BepInEx 5 in the Cuphead folder first, then run:
+
+```sh
+./scripts/macos/dev.sh install-bepinex
+./scripts/macos/attach-release.sh --version X.Y.Z
+```
+
+Both commands build the plugin at the draft's commit, upload `coophead-manifest.json` and the DLLs, and remove the Draft Note. The macOS command also builds and attaches `CoopHead-macOS.dmg` and `CoopHead.app.zip`. It requires `CoopHeadInstaller.exe` on the release and uses it to make `CoopHead-X.Y.Z.zip` if that ZIP is missing. If the installer is missing, attach it from Windows first. Use `--launcher-only` to update macOS assets without changing the plugin or Draft Note, or `--skip-launcher` when the draft already has macOS assets. Then publish the draft on GitHub. **Never publish without plugin files**: launchers read `coophead-manifest.json` from the latest release and report "Update check failed" without it.
 
 ### Fully local
 
@@ -84,4 +91,4 @@ dotnet build CoopHead.Dev.slnf -c Release
 dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release
 ```
 
-On macOS, use `./scripts/macos/dev.sh install-bepinex`, `./scripts/macos/dev.sh build`, and `./scripts/macos/dev.sh twin` for local in-game testing. The Cuphead folder is detected automatically from Steam. See README for overrides. Building the Windows installer or publishing a release still uses the Windows PowerShell workflow in `scripts/windows/` above.
+On macOS, use `./scripts/macos/dev.sh install-bepinex`, `./scripts/macos/dev.sh build`, and `./scripts/macos/dev.sh twin` for local in-game testing. The Cuphead folder is detected automatically from Steam. See README for overrides. Building the Windows installer or creating a new release uses the Windows PowerShell workflow above; macOS can attach assets to an existing release.
