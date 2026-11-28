@@ -113,17 +113,7 @@ namespace CoopHead.Plugin.Session
                 _transport.Disconnect();
             }
 
-            bool wasActive = _handshakeComplete || IsTransportConnected;
-            _handshakeComplete = false;
-            _sentHandshake = false;
-            PingMs = 0;
-            PartnerName = string.Empty;
-            _lastBannerMessage = reason ?? string.Empty;
-
-            if (wasActive)
-            {
-                OnSessionEnded?.Invoke(_lastBannerMessage);
-            }
+            EndSession(reason ?? string.Empty, onlyIfActive: true);
         }
 
         public void Send(PacketType type, PacketWriter writer, SendMode mode = SendMode.Reliable)
@@ -182,8 +172,14 @@ namespace CoopHead.Plugin.Session
             }
         }
 
+        private void OnApplicationQuit()
+        {
+            Disconnect("Partner closed game");
+        }
+
         private void OnDestroy()
         {
+            Disconnect("Session shutting down");
             _transport?.Dispose();
             if (_steamTransport != null && _steamTransport != _transport)
             {
@@ -336,12 +332,23 @@ namespace CoopHead.Plugin.Session
         private void HandleTransportDisconnect(string reason)
         {
             _transport?.Disconnect();
+            EndSession(reason, onlyIfActive: false);
+        }
+
+        private void EndSession(string reason, bool onlyIfActive)
+        {
+            bool wasActive = _handshakeComplete || IsTransportConnected;
             _handshakeComplete = false;
             _sentHandshake = false;
             PingMs = 0;
             PartnerName = string.Empty;
-            _lastBannerMessage = reason;
-            OnSessionEnded?.Invoke(reason);
+            _lastBannerMessage = reason ?? string.Empty;
+
+            if (!onlyIfActive || wasActive)
+            {
+                OnSessionEnded?.Invoke(_lastBannerMessage);
+                CoopHead.Plugin.Patches.PlayerManagerPatches.RestoreSinglePlayerInput();
+            }
         }
 
         private void TryAutoLaunchFromArgs()

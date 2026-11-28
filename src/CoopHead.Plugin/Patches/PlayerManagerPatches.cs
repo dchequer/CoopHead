@@ -1,3 +1,4 @@
+using System;
 using CoopHead.Plugin.Session;
 using HarmonyLib;
 using Rewired;
@@ -7,10 +8,27 @@ namespace CoopHead.Plugin.Patches
     [HarmonyPatch(typeof(PlayerManager))]
     internal static class PlayerManagerPatches
     {
+        private static bool IsFrontendScene()
+        {
+            string sceneName = SceneLoader.SceneName;
+            if (string.IsNullOrEmpty(sceneName))
+            {
+                sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+            }
+            return string.Equals(sceneName, "scene_start", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sceneName, "scene_title", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sceneName, "scene_slot_select", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sceneName, "scene_menu", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsCoopGameplayAllowed()
         {
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session == null || !session.IsActive)
+            {
+                return false;
+            }
+            if (!PlayerData.inGame || IsFrontendScene())
             {
                 return false;
             }
@@ -25,6 +43,47 @@ namespace CoopHead.Plugin.Patches
             return true;
         }
 
+        internal static void EnsureLocalKeyboardMouse()
+        {
+            Rewired.Player p0 = ReInput.players?.GetPlayer(0);
+            if (p0 != null && !p0.controllers.hasKeyboard)
+            {
+                p0.controllers.hasKeyboard = true;
+                p0.controllers.hasMouse = true;
+            }
+        }
+
+        internal static void RestoreSinglePlayerInput()
+        {
+            if (GameAccess.PlayerManagerSlots?.GetValue(null) is Array slots && slots.Length >= 2)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    object slot = slots.GetValue(i);
+                    if (slot != null)
+                    {
+                        if (GameAccess.ControllerStateNoController != null)
+                        {
+                            GameAccess.SlotControllerState?.SetValue(slot, GameAccess.ControllerStateNoController);
+                        }
+                        GameAccess.SlotDisconnectPlm?.SetValue(slot, false);
+                    }
+                }
+            }
+
+            if (!IsFrontendScene() && PlayerManager.Multiplayer)
+            {
+                PlayerManager.PlayerLeave(PlayerId.PlayerTwo);
+            }
+
+            if (ControllerDisconnectedPrompt.Instance != null && ControllerDisconnectedPrompt.Instance.Visible)
+            {
+                GameAccess.InterruptingPromptDismiss?.Invoke(ControllerDisconnectedPrompt.Instance, null);
+            }
+
+            EnsureLocalKeyboardMouse();
+        }
+
         [HarmonyPatch("Update")]
         [HarmonyPrefix]
         private static void Update_Prefix()
@@ -32,13 +91,17 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session == null || !session.IsActive)
             {
+                EnsureLocalKeyboardMouse();
                 return;
             }
 
-            if (IsCoopGameplayAllowed())
+            if (!IsCoopGameplayAllowed())
             {
-                PlayerManager.Multiplayer = true;
+                EnsureLocalKeyboardMouse();
+                return;
             }
+
+            PlayerManager.Multiplayer = true;
 
             if (GameAccess.PlayerManagerSlots?.GetValue(null) is System.Array slots && slots.Length >= 2)
             {
@@ -133,6 +196,12 @@ namespace CoopHead.Plugin.Patches
             if (session == null || !session.IsActive)
             {
                 return true;
+            }
+
+            if (!IsCoopGameplayAllowed())
+            {
+                __result = ReInput.players.GetPlayer(id == PlayerId.PlayerOne ? 0 : 1);
+                return false;
             }
 
             if (id == session.LocalPlayerId)
