@@ -89,7 +89,7 @@ namespace CoopHead.Plugin.UI
 
             // The game is played with a controller/keyboard, so keep the mouse pointer out of the way while
             // the window has focus. F9 brings it back to use the panel; it also shows when the window loses focus.
-            bool wantCursor = _panelOpen || !Application.isFocused;
+            bool wantCursor = _panelOpen || UpdatePrompt.IsOpen || !Application.isFocused;
             if (Cursor.visible != wantCursor)
             {
                 Cursor.visible = wantCursor;
