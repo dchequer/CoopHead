@@ -1,9 +1,12 @@
 <#
 .SYNOPSIS
-    Opens two Cuphead windows side by side, connected to each other over local UDP, so co-op can be
-    tested on one PC without a second player.
+    Windows only: opens two Cuphead windows side by side, connected to each other over local UDP,
+    so co-op can be tested on one PC without a second player.
 
 .DESCRIPTION
+    Platform: Windows only (Windows PowerShell 5.1+ / PowerShell on Windows). For macOS, use
+    scripts\macos\Twin Test.command or scripts\macos\dev.sh twin.
+
     Left window : Host  (PlayerOne), controlled ONLY with the gamepad.
     Right window: Guest (PlayerTwo), controlled ONLY with the keyboard/mouse (keep it focused).
     Both windows keep animating while unfocused (the CoopHead plugin enables run-in-background and
@@ -12,7 +15,7 @@
     The game's display/input settings (HKCU\Software\Studio MDHR\Cuphead) are backed up first and
     restored when both windows are closed, so your normal fullscreen setup is untouched.
 
-    Double-click "Twin Test.cmd" in the repo root to run this.
+    Double-click "scripts\windows\Twin Test.cmd" (or "Twin Test.cmd" in the release zip) to run this.
 
 .PARAMETER SwapRoles
     Put the Guest on the left (gamepad) and the Host on the right (keyboard).
@@ -25,6 +28,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+    throw "This script only runs on Windows. On macOS, use scripts/macos/dev.sh twin (or scripts/macos/Twin Test.command)."
+}
 $regKey = "HKCU\Software\Studio MDHR\Cuphead"
 
 function Find-CupheadDir {

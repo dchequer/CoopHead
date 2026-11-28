@@ -1,3 +1,11 @@
+<#
+.SYNOPSIS
+    Windows only: builds CoopHead.Plugin, runs CoopHead.Tests, and publishes CoopHeadInstaller.exe.
+
+.DESCRIPTION
+    Platform: Windows only (PowerShell). CoopHeadInstaller is a Windows WPF (.NET 9 win-x64) app.
+    On macOS/Linux, run ./scripts/macos/dev.sh build and ./scripts/macos/dev.sh test instead.
+#>
 param(
     [string]$Configuration = "Release",
     # Release version stamped on the installer exe and on the plugin bundled inside it (e.g. 0.1.1).
@@ -7,7 +15,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Split-Path -Parent $PSScriptRoot
+if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+    throw "This script only runs on Windows (CoopHeadInstaller is a Windows WPF app). On macOS/Linux, run ./scripts/macos/dev.sh build and ./scripts/macos/dev.sh test."
+}
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $distDir = Join-Path $repoRoot "dist"
 $versionArgs = @()
 if ($Version) { $versionArgs = @("-p:Version=$Version") }
