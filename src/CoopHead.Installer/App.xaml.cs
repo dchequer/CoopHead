@@ -89,9 +89,40 @@ namespace CoopHead.Installer
                 return;
             }
 
+            RecordLauncherPath();
+
             var mainWindow = new CoopHead.Installer.MainWindow();
+            mainWindow.AutoUpdateAndLaunch = e.Args.Contains("--update-and-launch", StringComparer.OrdinalIgnoreCase);
+            int lobbyIndex = Array.FindIndex(e.Args, a => string.Equals(a, "--connect-lobby", StringComparison.OrdinalIgnoreCase));
+            if (lobbyIndex >= 0 && lobbyIndex + 1 < e.Args.Length)
+            {
+                mainWindow.AutoLaunchLobby = e.Args[lobbyIndex + 1];
+            }
             MainWindow = mainWindow;
             mainWindow.Show();
+        }
+
+        /// <summary>
+        /// Lets the in-game update window find this launcher (%LOCALAPPDATA%\CoopHead\launcher-path.txt)
+        /// to update and restart the game when Cuphead was started without it, e.g. from a Steam invite.
+        /// </summary>
+        private static void RecordLauncherPath()
+        {
+            try
+            {
+                string? exe = Environment.ProcessPath;
+                if (string.IsNullOrEmpty(exe))
+                {
+                    return;
+                }
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoopHead");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "launcher-path.txt"), exe);
+            }
+            catch
+            {
+                // Best effort: without it the game falls back to opening the download page.
+            }
         }
     }
 }

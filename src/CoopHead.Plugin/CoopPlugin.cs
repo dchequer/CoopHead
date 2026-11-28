@@ -40,6 +40,7 @@ namespace CoopHead.Plugin
             levelSync.Initialize(session);
 
             root.AddComponent<CoopLobbyOverlay>();
+            root.AddComponent<UpdatePrompt>();
 
             LocalTestHarness.ParseArgs();
             root.AddComponent<LocalTestHarness>();

@@ -35,9 +35,19 @@ namespace CoopHead.Installer
             Loaded += async (_, __) =>
             {
                 AutoDetectCuphead();
+                if (AutoUpdateAndLaunch)
+                {
+                    await UpdateAndLaunchFromGameAsync(AutoLaunchLobby);
+                    return;
+                }
                 await CheckForUpdatesAsync();
             };
         }
+
+        /// <summary>Set from "--update-and-launch" (the in-game update window).</summary>
+        public bool AutoUpdateAndLaunch { get; set; }
+        /// <summary>Set from "--connect-lobby ID": the Steam lobby to rejoin after updating.</summary>
+        public string? AutoLaunchLobby { get; set; }
 
         /// <summary>Asks GitHub Releases for the newest published plugin build (no exe rebuild needed).</summary>
         private async Task<UpdateManifest?> CheckForUpdatesAsync()
@@ -586,7 +596,35 @@ namespace CoopHead.Installer
             }
         }
 
-        private async void Launch_Click(object sender, RoutedEventArgs e)
+        private async void Launch_Click(object sender, RoutedEventArgs e) => await LaunchAsync(lobbyToJoin: null);
+
+        /// <summary>
+        /// Started by the in-game update window ("--update-and-launch [--connect-lobby ID]"): waits for the
+        /// game it just closed to exit, updates the plugin, restarts Cuphead (rejoining the Steam lobby the
+        /// player was invited to, if any) and closes the launcher.
+        /// </summary>
+        public async Task UpdateAndLaunchFromGameAsync(string? lobbyToJoin)
+        {
+            string dir = GamePathBox.Text.Trim();
+            SetBusy(true, "WAITING FOR CUPHEAD...", 5, "Waiting for Cuphead to close...");
+            for (int i = 0; i < 60 && ModInstaller.Inspect(dir).IsGameRunning; i++)
+            {
+                await Task.Delay(500);
+            }
+            SetBusy(false);
+            if (ModInstaller.Inspect(dir).IsGameRunning)
+            {
+                MessageBox.Show(this, "Cuphead is still running. Close it, then press Launch Cuphead to update.",
+                    "CoopHead", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (await LaunchAsync(lobbyToJoin))
+            {
+                Close();
+            }
+        }
+
+        private async Task<bool> LaunchAsync(string? lobbyToJoin)
         {
             string dir = GamePathBox.Text.Trim();
             InstallStatus status = ModInstaller.Inspect(dir);
@@ -610,7 +648,7 @@ namespace CoopHead.Installer
                         "CoopHead", MessageBoxButton.YesNo, MessageBoxImage.Warning);
                     if (choice != MessageBoxResult.Yes)
                     {
-                        return;
+                        return false;
                     }
                 }
                 finally
@@ -619,16 +657,19 @@ namespace CoopHead.Installer
                 }
             }
 
+            // steam://run/<app>//<args> passes launch options, so an invited player lands back in the lobby.
+            string url = string.IsNullOrEmpty(lobbyToJoin)
+                ? "steam://rungameid/" + SteamLibraryLocator.CupheadAppId
+                : "steam://run/" + SteamLibraryLocator.CupheadAppId + "//+connect_lobby%20" + Uri.EscapeDataString(lobbyToJoin);
             try
             {
-                Process.Start(new ProcessStartInfo("steam://rungameid/" + SteamLibraryLocator.CupheadAppId)
-                {
-                    UseShellExecute = true
-                });
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                return true;
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, "Could not launch Steam: " + ex.Message, "CoopHead", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
             }
         }
 

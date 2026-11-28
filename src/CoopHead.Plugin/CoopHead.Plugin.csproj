@@ -76,6 +76,10 @@
       <HintPath>$(CupheadManagedDir)/UnityEngine.JSONSerializeModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="UnityEngine.UnityWebRequestModule">
+      <HintPath>$(CupheadManagedDir)/UnityEngine.UnityWebRequestModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="UnityEngine.Physics2DModule">
       <HintPath>$(CupheadManagedDir)/UnityEngine.Physics2DModule.dll</HintPath>
       <Private>false</Private>

@@ -41,7 +41,25 @@ namespace CoopHead.Plugin.Session
             ? _lastBannerMessage
             : (_transport != null ? _transport.StatusText : "Offline");
 
+        /// <summary>This plugin's release version (stamped by the release scripts); "0.1.0" for dev builds.</summary>
+        public static readonly string LocalModVersion = ReadLocalModVersion();
+        /// <summary>Last Steam lobby we tried to join (from an invite or a code), to rejoin after an update.</summary>
+        public string LastJoinedLobbyCode { get; private set; } = string.Empty;
+
+        /// <summary>(partnerName, partnerModVersion, lobbyToRejoin) when the partner runs a different release.</summary>
+        public event Action<string, string, string> OnModVersionMismatch;
         public event Action OnHandshakeCompleted;
+
+        private static string ReadLocalModVersion()
+        {
+            object[] attrs = typeof(CoopSessionManager).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false);
+            if (attrs.Length > 0)
+            {
+                return ModVersion.Normalize(((System.Reflection.AssemblyInformationalVersionAttribute)attrs[0]).InformationalVersion);
+            }
+            System.Version v = typeof(CoopSessionManager).Assembly.GetName().Version;
+            return v.Major + "." + v.Minor + "." + v.Build;
+        }
         public event Action<string> OnSessionEnded;
 
         public void Initialize(ManualLogSource log)
@@ -78,6 +96,7 @@ namespace CoopHead.Plugin.Session
         {
             SwitchToTransport(_steamTransport);
             _lastBannerMessage = string.Empty;
+            LastJoinedLobbyCode = lobbyCode ?? string.Empty;
             _steamTransport.Join(lobbyCode);
         }
 
@@ -238,6 +257,7 @@ namespace CoopHead.Plugin.Session
             w.WriteUInt16(CoopProtocol.Version);
             w.WriteBool(IsHost);
             w.WriteString(myName);
+            w.WriteString(LocalModVersion);
             Log?.LogInfo("Sending Handshake (IsHost=" + IsHost + ", Name=" + myName + ")");
             _transport.Send(PacketType.Handshake, w.ToArray(), SendMode.Reliable);
         }
@@ -275,10 +295,17 @@ namespace CoopHead.Plugin.Session
                 return;
             }
 
+            string remoteMod = reader.Remaining > 0 ? reader.ReadString() : string.Empty;
+            if (!CheckModVersion(remoteName, remoteMod))
+            {
+                return;
+            }
+
             PartnerName = remoteName;
             PacketWriter ack = new PacketWriter(64);
             ack.WriteUInt16(CoopProtocol.Version);
             ack.WriteString(GameAccess.IsSteamInitialized() ? SteamFriends.GetPersonaName() : (IsHost ? "LocalHost" : "LocalGuest"));
+            ack.WriteString(LocalModVersion);
             Send(PacketType.HandshakeAck, ack, SendMode.Reliable);
 
             CompleteHandshake();
@@ -293,8 +320,35 @@ namespace CoopHead.Plugin.Session
                 Disconnect("Version mismatch");
                 return;
             }
+            string remoteMod = reader.Remaining > 0 ? reader.ReadString() : string.Empty;
+            if (!CheckModVersion(remoteName, remoteMod))
+            {
+                return;
+            }
             PartnerName = remoteName;
             CompleteHandshake();
+        }
+
+        /// <summary>
+        /// The protocol number only changes when packets change, so two different CoopHead releases could
+        /// still connect (e.g. 0.1.4 with 0.1.5) and play with different fixes. Release builds must match.
+        /// </summary>
+        private bool CheckModVersion(string remoteName, string remoteMod)
+        {
+            if (ModVersion.AreCompatible(LocalModVersion, remoteMod))
+            {
+                if (!ModVersion.IsDevBuild(LocalModVersion) && ModVersion.IsDevBuild(remoteMod))
+                {
+                    Log?.LogWarning("Partner is running a dev build of CoopHead (" + remoteMod + ").");
+                }
+                return true;
+            }
+
+            string lobby = _transport != null && !string.IsNullOrEmpty(_transport.LobbyCode) ? _transport.LobbyCode : LastJoinedLobbyCode;
+            Log?.LogWarning("CoopHead version mismatch: local " + LocalModVersion + ", " + remoteName + " " + remoteMod);
+            OnModVersionMismatch?.Invoke(remoteName, remoteMod, IsHost ? string.Empty : lobby);
+            Disconnect("CoopHead version mismatch: you have " + LocalModVersion + ", " + remoteName + " has " + remoteMod);
+            return false;
         }
 
         private void CompleteHandshake()
