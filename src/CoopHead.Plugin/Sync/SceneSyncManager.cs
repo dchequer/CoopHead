@@ -19,6 +19,19 @@ namespace CoopHead.Plugin.Sync
         private bool _remoteConfirmAny;
         private bool _remoteConfirmAction;
 
+        // Level start barrier: each machine freezes a freshly loaded level (Time.timeScale = 0; the game
+        // never touches timeScale itself) until both players have loaded it, then the host starts both.
+        private const byte LevelSyncReady = 0;
+        private const byte LevelSyncGo = 1;
+        private const float LevelBarrierTimeoutSec = 30f;
+        private bool _levelBarrierActive;
+        private string _levelBarrierScene = string.Empty;
+        private float _levelBarrierStart;
+        private string _partnerLevelReadyScene;
+
+        /// <summary>True while this machine waits for the partner to finish loading the level.</summary>
+        public static bool IsWaitingForPartner => Instance != null && Instance._levelBarrierActive;
+
         public static SceneSyncManager Instance { get; private set; }
         public static bool IsApplyingRemoteSceneCommand { get; internal set; }
         public static bool IsApplyingRemotePauseCommand { get; internal set; }
@@ -35,6 +48,7 @@ namespace CoopHead.Plugin.Sync
             _session.RegisterHandler(PacketType.PauseStateChanged, OnPauseStateChanged);
             _session.RegisterHandler(PacketType.EquipStateChanged, OnEquipStateChanged);
             _session.RegisterHandler(PacketType.SharedConfirm, OnSharedConfirm);
+            _session.RegisterHandler(PacketType.LevelStartSync, OnLevelStartSync);
             _session.OnSessionEnded += OnSessionEnded;
         }
 
@@ -77,6 +91,8 @@ namespace CoopHead.Plugin.Sync
 
             _pendingExecute = null;
             ClearSharedConfirms();
+            _partnerLevelReadyScene = null;
+            ReleaseLevelBarrier("session ended");
 
             // The guest plays inside the host's world: once the host is gone there is nothing left to sync
             // with, and the guest used to be left in a frozen level/map. Send them back to the title screen.
@@ -114,8 +130,82 @@ namespace CoopHead.Plugin.Sync
             SceneLoader.LoadScene(Scenes.scene_title, SceneLoader.Transition.Fade, SceneLoader.Transition.Iris, SceneLoader.Icon.None);
         }
 
+        /// <summary>
+        /// Called from Level.Start. Freezes the level until the partner has loaded it too: boss AI, intro and
+        /// RNG otherwise start whenever each PC finishes loading, so a slower PC ran seconds behind.
+        /// </summary>
+        public void BeginLevelStartBarrier()
+        {
+            if (_session == null || !_session.IsActive || _levelBarrierActive)
+            {
+                return;
+            }
+            _levelBarrierActive = true;
+            _levelBarrierScene = SceneLoader.SceneName ?? string.Empty;
+            _levelBarrierStart = Time.realtimeSinceStartup;
+            Time.timeScale = 0f;
+            _session.Log?.LogInfo("Level " + _levelBarrierScene + " loaded; waiting for partner.");
+            SendLevelStartSync(LevelSyncReady, _levelBarrierScene);
+            TryHostStartLevel();
+        }
+
+        private void SendLevelStartSync(byte kind, string scene)
+        {
+            PacketWriter w = new PacketWriter(32);
+            w.WriteByte(kind);
+            w.WriteString(scene ?? string.Empty);
+            _session.Send(PacketType.LevelStartSync, w, SendMode.Reliable);
+        }
+
+        private void TryHostStartLevel()
+        {
+            if (!_session.IsHost || !_levelBarrierActive
+                || !string.Equals(_partnerLevelReadyScene, _levelBarrierScene, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            _partnerLevelReadyScene = null;
+            SendLevelStartSync(LevelSyncGo, _levelBarrierScene);
+            ReleaseLevelBarrier("both players ready");
+        }
+
+        private void OnLevelStartSync(PacketReader reader)
+        {
+            byte kind = reader.ReadByte();
+            string scene = reader.ReadString() ?? string.Empty;
+            if (kind == LevelSyncReady && _session.IsHost)
+            {
+                _partnerLevelReadyScene = scene;
+                TryHostStartLevel();
+            }
+            else if (kind == LevelSyncGo && !_session.IsHost && _levelBarrierActive
+                && string.Equals(scene, _levelBarrierScene, System.StringComparison.OrdinalIgnoreCase))
+            {
+                ReleaseLevelBarrier("host started the level");
+            }
+        }
+
+        private void ReleaseLevelBarrier(string why)
+        {
+            if (!_levelBarrierActive)
+            {
+                return;
+            }
+            _levelBarrierActive = false;
+            Time.timeScale = 1f;
+            _session?.Log?.LogInfo("Level start barrier released (" + why + ") after "
+                + (Time.realtimeSinceStartup - _levelBarrierStart).ToString("F1") + " s.");
+        }
+
         private void Update()
         {
+            if (_levelBarrierActive && Time.realtimeSinceStartup - _levelBarrierStart >= LevelBarrierTimeoutSec)
+            {
+                _session.Log?.LogWarning("Partner did not finish loading " + _levelBarrierScene + " in "
+                    + LevelBarrierTimeoutSec + " s; starting anyway.");
+                ReleaseLevelBarrier("timeout");
+            }
+
             if (_returnGuestToTitle && !SceneLoader.CurrentlyLoading)
             {
                 ReturnGuestToTitle();
@@ -449,6 +539,9 @@ namespace CoopHead.Plugin.Sync
             _remotelyOpenedPause = false;
             _pendingExecute = null;
             ClearSharedConfirms();
+            // A "ready" from the previous load must not start the next one (e.g. retrying the same boss).
+            _partnerLevelReadyScene = null;
+            ReleaseLevelBarrier("new transition");
 
             if (PauseManager.state == PauseManager.State.Paused)
             {

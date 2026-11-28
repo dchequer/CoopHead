@@ -4,7 +4,8 @@ namespace CoopHead.Core.Net
     {
         // v2: per-player shop wallets + ShopSelection packet.
         // v3: DialogueAction carries a line counter; SharedConfirm packet (win screen A for both players).
-        public const ushort Version = 3;
+        // v4: LevelStartSync barrier, equip-card input replay and level door forwarding (PlayerActionEvent 202/203).
+        public const ushort Version = 4;
         public const int MaxSaveChunkBytes = 16384;
     }
 
@@ -38,6 +39,7 @@ namespace CoopHead.Core.Net
         MapStartUIAction = 26,
         DialogueAction = 27,
         SharedConfirm = 28,
+        LevelStartSync = 29,
 
         PlayerSnapshot = 30,
         PlayerActionEvent = 31,

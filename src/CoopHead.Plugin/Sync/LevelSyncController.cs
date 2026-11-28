@@ -24,6 +24,7 @@ namespace CoopHead.Plugin.Sync
         private readonly Dictionary<DamageReceiver, int> _idsByReceiver = new Dictionary<DamageReceiver, int>();
         private readonly Dictionary<string, List<DamageReceiver>> _receiversByKey = new Dictionary<string, List<DamageReceiver>>();
         private int _nextReceiverId = 1;
+        private readonly HashSet<string> _unmatchedLogged = new HashSet<string>();
         private float _lastSentBossHealth = float.NaN;
         private int _lastSentBossState = -1;
         private float _nextBossHealthSyncTime;
@@ -55,6 +56,7 @@ namespace CoopHead.Plugin.Sync
             _idsByReceiver.Clear();
             _receiversByKey.Clear();
             _nextReceiverId = 1;
+            _unmatchedLogged.Clear();
             _lastSentBossHealth = float.NaN;
             _lastSentBossState = -1;
             _nextBossHealthSyncTime = 0f;
@@ -487,7 +489,11 @@ namespace CoopHead.Plugin.Sync
                 return unregistered;
             }
 
-            _session.Log?.LogWarning("Guest hit could not be matched to a host target: " + key);
+            if (_unmatchedLogged.Add(key ?? string.Empty))
+            {
+                // Usually means the two PCs spawned different enemies (boss AI out of step). Logged once per target.
+                _session.Log?.LogWarning("Hit target not found on this PC (" + (_session.IsHost ? "guest hit" : "host hit") + "): " + key);
+            }
             return null;
         }
 

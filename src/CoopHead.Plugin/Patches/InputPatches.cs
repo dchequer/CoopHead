@@ -214,6 +214,8 @@ namespace CoopHead.Plugin.Patches
             GameAccess.EquipCardPlayerInput?.SetValue(__instance, PlayerManager.GetPlayerInput(id));
         }
 
+        private static readonly int[] EquipButtons = { 11, 12, 13, 14, 15, 16, 18, 19, 20 };
+
         [HarmonyPatch("HandleInput")]
         [HarmonyPrefix]
         private static bool HandleInput_Prefix(MapEquipUICard __instance)
@@ -224,7 +226,82 @@ namespace CoopHead.Plugin.Patches
                 return true;
             }
             PlayerId id = (PlayerId)GameAccess.EquipCardPlayerId.GetValue(__instance);
-            return id == session.LocalPlayerId;
+            if (id != session.LocalPlayerId)
+            {
+                // The partner's card only moves when we replay the buttons they pressed (EquipInputReplay).
+                return EquipInputReplay.Replaying;
+            }
+
+            // Our own card: tell the partner which buttons we pressed this frame so their copy of our card
+            // runs the exact same HandleInput (cursor moves, page turns, equip/unequip, ready).
+            if (GameAccess.EquipCardPlayerInput?.GetValue(__instance) is Rewired.Player input)
+            {
+                int mask = 0;
+                for (int i = 0; i < EquipButtons.Length; i++)
+                {
+                    if (input.GetButtonDown(EquipButtons[i]))
+                    {
+                        mask |= 1 << EquipButtons[i];
+                    }
+                }
+                if (mask != 0)
+                {
+                    PlayerSyncController.Instance?.SendEquipCardInput(id, mask);
+                }
+            }
+            EquipInputReplay.InLocalHandleInput = true;
+            return true;
+        }
+
+        [HarmonyPatch("HandleInput")]
+        [HarmonyFinalizer]
+        private static void HandleInput_Finalizer()
+        {
+            EquipInputReplay.InLocalHandleInput = false;
+        }
+    }
+
+    /// <summary>Replays a partner's equip-card button presses into Rewired.Player.GetButtonDown.</summary>
+    internal static class EquipInputReplay
+    {
+        public static bool Replaying { get; private set; }
+        public static int Mask { get; private set; }
+        /// <summary>True inside our own card's HandleInput: its Close/RotateToFront are replayed, not re-sent.</summary>
+        public static bool InLocalHandleInput { get; set; }
+
+        public static void Replay(MapEquipUICard card, int mask)
+        {
+            if (card == null || GameAccess.EquipCardHandleInput == null)
+            {
+                return;
+            }
+            Replaying = true;
+            Mask = mask;
+            try
+            {
+                GameAccess.EquipCardHandleInput.Invoke(card, null);
+            }
+            finally
+            {
+                Replaying = false;
+                Mask = 0;
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(Rewired.Player), "GetButtonDown", new[] { typeof(int) })]
+    internal static class RewiredReplayPatches
+    {
+        // Positional __0: Rewired's parameter names are not part of its public contract.
+        [HarmonyPrefix]
+        private static bool Prefix(int __0, ref bool __result)
+        {
+            if (!EquipInputReplay.Replaying)
+            {
+                return true;
+            }
+            __result = __0 >= 0 && __0 < 32 && (EquipInputReplay.Mask & (1 << __0)) != 0;
+            return false;
         }
     }
 

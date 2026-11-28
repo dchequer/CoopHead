@@ -88,6 +88,7 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo EquipCardPlayerInput = AccessTools.Field(typeof(MapEquipUICard), "playerInput");
         public static readonly FieldInfo EquipCardFront = AccessTools.Field(typeof(MapEquipUICard), "front");
         public static readonly MethodInfo EquipCardClose = AccessTools.Method(typeof(MapEquipUICard), "Close");
+        public static readonly MethodInfo EquipCardHandleInput = AccessTools.Method(typeof(MapEquipUICard), "HandleInput");
         public static readonly MethodInfo EquipCardRotateToFront = AccessTools.Method(typeof(MapEquipUICard), "RotateToFront");
         public static readonly MethodInfo EquipCardFrontRefresh = AccessTools.Method(typeof(MapEquipUICardFront), "Refresh");
         public static readonly PropertyInfo EquipSidePlayerId = AccessTools.Property(typeof(AbstractMapEquipUICardSide), "playerID");

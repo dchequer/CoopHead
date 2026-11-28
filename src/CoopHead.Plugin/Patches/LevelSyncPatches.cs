@@ -22,6 +22,18 @@ namespace CoopHead.Plugin.Patches
             }
         }
 
+        // Every Level subclass calls base.Start(); hold the freshly loaded level until the partner has it too.
+        [HarmonyPatch("Start")]
+        [HarmonyPrefix]
+        private static void Start_Prefix()
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive)
+            {
+                SceneSyncManager.Instance?.BeginLevelStartBarrier();
+            }
+        }
+
         [HarmonyPatch("CreatePlayers")]
         [HarmonyPrefix]
         private static void CreatePlayers_Prefix()
