@@ -327,6 +327,37 @@ namespace CoopHead.Plugin.Patches
                 PlayerSyncController.Instance?.SendShopExit(id);
             }
         }
+
+        // The partner's ShopScenePlayer reads an empty Rewired player on this machine, so its cursor never
+        // moves by itself: mirror the local cursor / "can't afford" shake to the partner explicitly.
+        [HarmonyPatch("UpdateSelection")]
+        [HarmonyPostfix]
+        private static void UpdateSelection_Postfix(ShopScenePlayer __instance)
+        {
+            SendLocalShopAction(__instance, ShopSelectionAction.Select);
+        }
+
+        [HarmonyPatch("CantPurchase")]
+        [HarmonyPostfix]
+        private static void CantPurchase_Postfix(ShopScenePlayer __instance)
+        {
+            SendLocalShopAction(__instance, ShopSelectionAction.CantPurchase);
+        }
+
+        private static void SendLocalShopAction(ShopScenePlayer shopPlayer, ShopSelectionAction action)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || Save.SaveSyncManager.IsApplyingRemoteSaveMutation)
+            {
+                return;
+            }
+            PlayerId id = (PlayerId)GameAccess.ShopPlayerId.GetValue(shopPlayer);
+            if (id != session.LocalPlayerId || !(GameAccess.ShopPlayerIndex?.GetValue(shopPlayer) is int index))
+            {
+                return;
+            }
+            Save.SaveSyncManager.Instance?.SendShopSelection(id, action, index);
+        }
     }
 
     [HarmonyPatch(typeof(MapEquipUICard))]

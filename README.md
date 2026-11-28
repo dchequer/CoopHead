@@ -4,7 +4,7 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 
 ## Architecture Highlights
 - **Zero local input delay:** Both machines simulate `PlayerOne` (Host) and `PlayerTwo` (Guest), routing each player's primary local `Rewired` Player 0 input strictly to their own `PlayerId` (`PlayerOne` on Host, `PlayerTwo` on Guest).
-- **Synced Save + Shared Unlocks:** Host pushes their active save slot (`PlayerData` JSON + `Dialoguer` state) to Guest on join. Guest persists saves to an isolated `%APPDATA%\Cuphead\coophead_mirror_<hostSteamId>.sav` file without overwriting personal solo saves. Shop purchases unlock for both players and deduct from a shared purse while preserving independent loadouts.
+- **Synced Save + Shared Unlocks:** Host pushes their active save slot (`PlayerData` JSON + `Dialoguer` state) to Guest on join. Guest persists saves to an isolated `%APPDATA%\Cuphead\coophead_mirror_<hostSteamId>.sav` file without overwriting personal solo saves. Shops follow vanilla co-op rules: each player has their own coins, and only the buyer pays for and unlocks an item. Both shop cursors, "can't afford" shakes and purchase animations are mirrored to the partner.
 - **Hybrid Authoritative Boss & RNG Sync:** Host provides a shared RNG seed per level and re-seeds on phase transitions (`zHack_OnStateChanged`), owns authoritative Boss HP / `DamageReceiver` hits (preventing double-damage), target selection, and Win/Lose triggers, while each player runs local hit-detection against themselves and local parry evaluation.
 - **Seamless Co-op Flow:** Either player can trigger level/shop entries, pauses sync across both games, and `SceneLoader.Out()` holds until both peers finish loading.
 

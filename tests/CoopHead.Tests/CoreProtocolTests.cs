@@ -149,19 +149,31 @@ namespace CoopHead.Tests
         }
 
         [Fact]
-        public void SharedWalletRules_UnlocksBothAndDeductsSharedPurse()
+        public void ShopWalletRules_OnlyBuyerPaysAndUnlocks()
         {
-            var p1Unlocks = new List<int> { 100 };
-            var p2Unlocks = new List<int> { 100 };
-            int p1Money = 5;
-            int p2Money = 5;
+            var buyerUnlocks = new List<int> { 100 };
+            var partnerUnlocks = new List<int> { 100 };
+            int buyerMoney = 5;
+            int partnerMoney = 5;
 
-            SharedWalletRules.ApplySharedPurchase(p1Unlocks, p2Unlocks, 200, ref p1Money, ref p2Money, 4);
+            Assert.True(ShopWalletRules.TryPurchase(buyerUnlocks, ref buyerMoney, 200, 4));
 
-            Assert.Contains(200, p1Unlocks);
-            Assert.Contains(200, p2Unlocks);
-            Assert.Equal(1, p1Money);
-            Assert.Equal(1, p2Money);
+            Assert.Contains(200, buyerUnlocks);
+            Assert.DoesNotContain(200, partnerUnlocks);
+            Assert.Equal(1, buyerMoney);
+            Assert.Equal(5, partnerMoney);
+        }
+
+        [Fact]
+        public void ShopWalletRules_RejectsOwnedItemsAndInsufficientMoney()
+        {
+            var unlocks = new List<int> { 100 };
+            int money = 3;
+
+            Assert.False(ShopWalletRules.TryPurchase(unlocks, ref money, 100, 1)); // already owned
+            Assert.False(ShopWalletRules.TryPurchase(unlocks, ref money, 200, 4)); // too expensive
+            Assert.Equal(3, money);
+            Assert.Single(unlocks);
         }
 
         [Fact]

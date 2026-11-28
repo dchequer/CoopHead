@@ -21,7 +21,7 @@ namespace CoopHead.Plugin.Patches
                 || string.Equals(sceneName, "scene_menu", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool IsCoopGameplayAllowed()
+        internal static bool IsCoopGameplayAllowed()
         {
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session == null || !session.IsActive)
