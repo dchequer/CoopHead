@@ -431,7 +431,6 @@ jobs:
             -r win-x64 `
             --self-contained false `
             -p:PublishSingleFile=true `
-            -p:EnableCompressionInSingleFile=true `
             -p:Version="${{ needs.prepare.outputs.version }}" `
             -o dist
 
