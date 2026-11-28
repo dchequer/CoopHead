@@ -6,7 +6,9 @@ using System.Net.Http;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Globalization;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using CoopHead.Core.Installer;
 using Microsoft.Win32;
@@ -72,6 +74,91 @@ namespace CoopHead.Installer
             }
         }
 
+        // Win32 hit-test codes (WM_NCHITTEST results).
+        private const int WM_NCHITTEST = 0x0084;
+        internal const int HTTRANSPARENT = -1;
+        internal const int HTCLIENT = 1;
+        internal const int HTLEFT = 10;
+        internal const int HTRIGHT = 11;
+        internal const int HTTOP = 12;
+        internal const int HTTOPLEFT = 13;
+        internal const int HTTOPRIGHT = 14;
+        internal const int HTBOTTOM = 15;
+        internal const int HTBOTTOMLEFT = 16;
+        internal const int HTBOTTOMRIGHT = 17;
+
+        /// <summary>Resize band around the visible card border, in DIPs: this much outside and inside it.</summary>
+        private const double GripOutside = 4;
+        private const double GripInside = 5;
+        /// <summary>How far along each edge from a corner the diagonal (corner) resize applies.</summary>
+        private const double CornerGrip = 16;
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(WndProc);
+        }
+
+        protected override void OnStateChanged(EventArgs e)
+        {
+            base.OnStateChanged(e);
+            // The launcher is a fixed card layout; Win+Up / Aero snap maximizing it only stretches the shadow.
+            if (WindowState == WindowState.Maximized)
+            {
+                WindowState = WindowState.Normal;
+            }
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg != WM_NCHITTEST)
+            {
+                return IntPtr.Zero;
+            }
+            long lp = lParam.ToInt64();
+            var screen = new Point(unchecked((short)(lp & 0xFFFF)), unchecked((short)((lp >> 16) & 0xFFFF)));
+            handled = true;
+            return new IntPtr(HitTestCard(PointFromScreen(screen), WindowState == WindowState.Normal));
+        }
+
+        /// <summary>
+        /// Maps a point (window DIPs) to a Win32 hit-test code using the visible card bounds, so the resize
+        /// cursor appears on the border the user sees, not on the invisible shadow margin.
+        /// </summary>
+        internal int HitTestCard(Point p, bool allowResize)
+        {
+            Rect card = Card.TransformToAncestor(this).TransformBounds(new Rect(Card.RenderSize));
+            Rect outer = card;
+            outer.Inflate(GripOutside, GripOutside);
+            if (!outer.Contains(p))
+            {
+                return HTTRANSPARENT;
+            }
+            if (!allowResize || ResizeMode != ResizeMode.CanResize)
+            {
+                return card.Contains(p) ? HTCLIENT : HTTRANSPARENT;
+            }
+
+            bool left = p.X < card.Left + GripInside;
+            bool right = p.X > card.Right - GripInside;
+            bool top = p.Y < card.Top + GripInside;
+            bool bottom = p.Y > card.Bottom - GripInside;
+            bool nearLeft = p.X < card.Left + CornerGrip;
+            bool nearRight = p.X > card.Right - CornerGrip;
+            bool nearTop = p.Y < card.Top + CornerGrip;
+            bool nearBottom = p.Y > card.Bottom - CornerGrip;
+
+            if ((top && nearLeft) || (left && nearTop)) return HTTOPLEFT;
+            if ((top && nearRight) || (right && nearTop)) return HTTOPRIGHT;
+            if ((bottom && nearLeft) || (left && nearBottom)) return HTBOTTOMLEFT;
+            if ((bottom && nearRight) || (right && nearBottom)) return HTBOTTOMRIGHT;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+            if (top) return HTTOP;
+            if (bottom) return HTBOTTOM;
+            return HTCLIENT;
+        }
+
         /// <summary>
         /// Drag the window from any empty spot of the card. Buttons, text boxes and checkboxes mark the
         /// click as handled, so it never reaches here for interactive controls.
@@ -86,6 +173,13 @@ namespace CoopHead.Installer
 
         private static string InstallerVersion =>
             Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
+
+        /// <summary>Short, readable build label: "v0.1.3 · Nov 28, 2026" (date omitted when unknown).</summary>
+        private static string FormatRelease(UpdateManifest m) =>
+            "v" + PluginUpdater.FormatBuildLabel(m) +
+            (m.PublishedUtc == default
+                ? string.Empty
+                : " · " + m.PublishedUtc.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.InvariantCulture));
 
         private static string Describe(UpdateManifest m) =>
             $"Build {m.Version}" + (string.IsNullOrEmpty(m.Commit) ? string.Empty : $"\nCommit {m.Commit}") +
@@ -240,22 +334,22 @@ namespace CoopHead.Installer
             }
             else
             {
-                string latest = PluginUpdater.FormatBuildLabel(_latestRelease);
+                string latest = FormatRelease(_latestRelease);
                 tooltip = "Latest published build\n" + Describe(_latestRelease);
                 if (!status.IsValidGameDirectory || !status.IsCoopHeadInstalled)
                 {
                     brush = "TextMuted";
-                    text = $"Latest version: v{latest}. Downloaded on install.";
+                    text = $"Latest build: {latest}. Downloaded on install.";
                 }
                 else if (updateAvailable)
                 {
                     brush = "StatusWarn";
-                    text = $"Update available: v{latest}. Applied on Update or Launch.";
+                    text = $"Update available: {latest}. Applied on Update or Launch.";
                 }
                 else
                 {
                     brush = "StatusGood";
-                    text = $"Up to date (v{latest}).";
+                    text = $"Up to date: {latest}.";
                 }
             }
 
