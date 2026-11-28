@@ -30,6 +30,9 @@ namespace CoopHead.Plugin
             SceneSyncManager sceneSync = root.AddComponent<SceneSyncManager>();
             sceneSync.Initialize(session);
 
+            MapSyncController mapSync = root.AddComponent<MapSyncController>();
+            mapSync.Initialize(session);
+
             PlayerSyncController playerSync = root.AddComponent<PlayerSyncController>();
             playerSync.Initialize(session);
 

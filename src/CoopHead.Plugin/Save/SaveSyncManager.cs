@@ -270,6 +270,17 @@ namespace CoopHead.Plugin.Save
             loadout.charm = charm;
             loadout.HasEquippedSecondaryRegularWeapon = hasSecReg;
             loadout.HasEquippedSecondarySHMUPWeapon = hasSecShmup;
+
+            if (AbstractEquipUI.Current != null)
+            {
+                MapEquipUICard card = (id == PlayerId.PlayerOne
+                    ? GameAccess.EquipPlayerOne?.GetValue(AbstractEquipUI.Current)
+                    : GameAccess.EquipPlayerTwo?.GetValue(AbstractEquipUI.Current)) as MapEquipUICard;
+                if (card != null && GameAccess.EquipCardFront?.GetValue(card) is MapEquipUICardFront front)
+                {
+                    GameAccess.EquipCardFrontRefresh?.Invoke(front, null);
+                }
+            }
         }
 
         private void OnRemoteShopPurchase(PacketReader reader)

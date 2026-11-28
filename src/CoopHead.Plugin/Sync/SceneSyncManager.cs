@@ -13,6 +13,7 @@ namespace CoopHead.Plugin.Sync
         private bool _waitingForPartnerReady;
         private float _barrierStartRealtime;
         private bool _partnerSceneReady;
+        private bool _remotelyOpenedPause;
 
         public static SceneSyncManager Instance { get; private set; }
         public static bool IsApplyingRemoteSceneCommand { get; internal set; }
@@ -28,16 +29,46 @@ namespace CoopHead.Plugin.Sync
             _session.RegisterHandler(PacketType.SceneTransitionExecute, OnSceneTransitionExecute);
             _session.RegisterHandler(PacketType.SceneLoadedReady, OnSceneLoadedReady);
             _session.RegisterHandler(PacketType.PauseStateChanged, OnPauseStateChanged);
+            _session.RegisterHandler(PacketType.EquipStateChanged, OnEquipStateChanged);
             _session.OnSessionEnded += OnSessionEnded;
         }
 
         private void OnSessionEnded(string reason)
         {
+            bool wasWaiting = _waitingForPartnerReady;
+            bool wasRemotePause = _remotelyOpenedPause;
             _waitingForPartnerReady = false;
             _partnerSceneReady = false;
+            _remotelyOpenedPause = false;
             IsApplyingRemoteSceneCommand = false;
             IsApplyingRemotePauseCommand = false;
             AllowLocalOutExecution = false;
+
+            if (wasWaiting)
+            {
+                ReleaseSceneOut();
+            }
+
+            AbstractEquipUI equipUi = FindEquipUI();
+            if (equipUi != null && equipUi.state == AbstractPauseGUI.State.Paused)
+            {
+                IsApplyingRemotePauseCommand = true;
+                try
+                {
+                    Map.Current?.OnCloseEquipMenu();
+                    GameAccess.PauseGuiUnpause?.Invoke(equipUi, null);
+                }
+                finally
+                {
+                    IsApplyingRemotePauseCommand = false;
+                }
+            }
+            else if (wasRemotePause && PauseManager.state == PauseManager.State.Paused)
+            {
+                ApplyRemotePause(false);
+            }
+
+            Patches.PlayerManagerPatches.RestoreSinglePlayerInput();
         }
 
         private void Update()
@@ -146,6 +177,10 @@ namespace CoopHead.Plugin.Sync
 
         public void BroadcastPauseState(bool paused)
         {
+            if (!paused)
+            {
+                _remotelyOpenedPause = false;
+            }
             if (_session == null || !_session.IsActive || IsApplyingRemotePauseCommand)
             {
                 return;
@@ -153,6 +188,17 @@ namespace CoopHead.Plugin.Sync
             PacketWriter w = new PacketWriter(4);
             w.WriteBool(paused);
             _session.Send(PacketType.PauseStateChanged, w, SendMode.Reliable);
+        }
+
+        public void BroadcastEquipState(bool open)
+        {
+            if (_session == null || !_session.IsActive || IsApplyingRemotePauseCommand)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(4);
+            w.WriteBool(open);
+            _session.Send(PacketType.EquipStateChanged, w, SendMode.Reliable);
         }
 
         private void SendSceneLoadedReady()
@@ -272,10 +318,25 @@ namespace CoopHead.Plugin.Sync
             UnityEngine.Random.InitState(seed);
             _partnerSceneReady = false;
             _waitingForPartnerReady = false;
+            _remotelyOpenedPause = false;
 
             if (PauseManager.state == PauseManager.State.Paused)
             {
                 PauseManager.Unpause();
+            }
+
+            if (kind == SceneTransitionKind.SceneName && string.Equals(sceneName, "scene_title", System.StringComparison.OrdinalIgnoreCase))
+            {
+                Dialoguer.EndDialogue();
+                GameAccess.MapInteractiveHasPopupOpened?.SetValue(null, false);
+                MapSyncController.Instance?.ResetDialogueTracking();
+                PlayerData.inGame = false;
+                PlayerManager.ResetPlayers();
+                Patches.PlayerManagerPatches.RestoreSinglePlayerInput();
+            }
+            else if (kind != SceneTransitionKind.SceneName || (!string.Equals(sceneName, "scene_slot_select", System.StringComparison.OrdinalIgnoreCase) && !string.Equals(sceneName, "scene_start", System.StringComparison.OrdinalIgnoreCase)))
+            {
+                PlayerData.inGame = true;
             }
 
             Level.SetCurrentMode(levelMode);
@@ -317,6 +378,11 @@ namespace CoopHead.Plugin.Sync
         private void OnPauseStateChanged(PacketReader reader)
         {
             bool paused = reader.ReadBool();
+            ApplyRemotePause(paused);
+        }
+
+        private void ApplyRemotePause(bool paused)
+        {
             IsApplyingRemotePauseCommand = true;
             try
             {
@@ -324,38 +390,20 @@ namespace CoopHead.Plugin.Sync
                 {
                     if (PauseManager.state != PauseManager.State.Paused)
                     {
-                        AbstractPauseGUI[] guis = FindObjectsOfType<AbstractPauseGUI>();
-                        bool toggled = false;
-                        for (int i = 0; i < guis.Length; i++)
-                        {
-                            if (guis[i] != null && !(guis[i] is AbstractEquipUI) && guis[i].state == AbstractPauseGUI.State.Unpaused)
-                            {
-                                GameAccess.PauseGuiPause?.Invoke(guis[i], null);
-                                toggled = true;
-                                break;
-                            }
-                        }
+                        bool toggled = TryTogglePauseGui(AbstractPauseGUI.State.Unpaused, GameAccess.PauseGuiPause);
                         if (!toggled)
                         {
                             PauseManager.Pause();
                         }
+                        _remotelyOpenedPause = true;
                     }
                 }
                 else
                 {
+                    _remotelyOpenedPause = false;
                     if (PauseManager.state == PauseManager.State.Paused)
                     {
-                        AbstractPauseGUI[] guis = FindObjectsOfType<AbstractPauseGUI>();
-                        bool toggled = false;
-                        for (int i = 0; i < guis.Length; i++)
-                        {
-                            if (guis[i] != null && !(guis[i] is AbstractEquipUI) && guis[i].state == AbstractPauseGUI.State.Paused)
-                            {
-                                GameAccess.PauseGuiUnpause?.Invoke(guis[i], null);
-                                toggled = true;
-                                break;
-                            }
-                        }
+                        bool toggled = TryTogglePauseGui(AbstractPauseGUI.State.Paused, GameAccess.PauseGuiUnpause);
                         if (!toggled)
                         {
                             PauseManager.Unpause();
@@ -367,6 +415,67 @@ namespace CoopHead.Plugin.Sync
             {
                 IsApplyingRemotePauseCommand = false;
             }
+        }
+
+        private static bool TryTogglePauseGui(AbstractPauseGUI.State requiredState, System.Reflection.MethodInfo method)
+        {
+            AbstractPauseGUI[] guis = FindObjectsOfType<AbstractPauseGUI>();
+            for (int i = 0; i < guis.Length; i++)
+            {
+                if (guis[i] != null && !(guis[i] is AbstractEquipUI) && guis[i].state == requiredState)
+                {
+                    method?.Invoke(guis[i], null);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void OnEquipStateChanged(PacketReader reader)
+        {
+            bool open = reader.ReadBool();
+            AbstractEquipUI equipUi = FindEquipUI();
+            if (equipUi == null)
+            {
+                return;
+            }
+
+            IsApplyingRemotePauseCommand = true;
+            try
+            {
+                if (open)
+                {
+                    if (equipUi.state == AbstractPauseGUI.State.Unpaused && PauseManager.state == PauseManager.State.Unpaused)
+                    {
+                        GameAccess.PauseGuiPause?.Invoke(equipUi, null);
+                    }
+                }
+                else
+                {
+                    if (equipUi.state == AbstractPauseGUI.State.Paused)
+                    {
+                        Map.Current?.OnCloseEquipMenu();
+                        GameAccess.PauseGuiUnpause?.Invoke(equipUi, null);
+                    }
+                }
+            }
+            finally
+            {
+                IsApplyingRemotePauseCommand = false;
+            }
+        }
+
+        private static AbstractEquipUI FindEquipUI()
+        {
+            if (AbstractEquipUI.Current != null)
+            {
+                return AbstractEquipUI.Current;
+            }
+            if (MapUI.Current != null && GameAccess.MapUIEquipUI?.GetValue(MapUI.Current) is AbstractEquipUI mapEquip && mapEquip != null)
+            {
+                return mapEquip;
+            }
+            return FindObjectOfType<AbstractEquipUI>();
         }
     }
 }

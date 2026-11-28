@@ -1,7 +1,9 @@
+using System;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Session;
 using CoopHead.Plugin.Sync;
 using HarmonyLib;
+using Rewired;
 
 namespace CoopHead.Plugin.Patches
 {
@@ -87,8 +89,13 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void Pause_Postfix(AbstractPauseGUI __instance)
         {
-            if (SceneSyncManager.IsApplyingRemotePauseCommand || __instance is AbstractEquipUI)
+            if (SceneSyncManager.IsApplyingRemotePauseCommand)
             {
+                return;
+            }
+            if (__instance is AbstractEquipUI)
+            {
+                SceneSyncManager.Instance?.BroadcastEquipState(true);
                 return;
             }
             SceneSyncManager.Instance?.BroadcastPauseState(true);
@@ -98,11 +105,207 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void Unpause_Postfix(AbstractPauseGUI __instance)
         {
-            if (SceneSyncManager.IsApplyingRemotePauseCommand || __instance is AbstractEquipUI)
+            if (SceneSyncManager.IsApplyingRemotePauseCommand)
             {
                 return;
             }
+            if (__instance is AbstractEquipUI)
+            {
+                SceneSyncManager.Instance?.BroadcastEquipState(false);
+                return;
+            }
             SceneSyncManager.Instance?.BroadcastPauseState(false);
+        }
+    }
+
+    internal static class ExitToTitleSyncHelper
+    {
+        internal static void PrepareExitToTitle()
+        {
+            PlayerData.inGame = false;
+            MapSyncController.Instance?.ResetDialogueTracking();
+            if (PauseManager.state == PauseManager.State.Paused)
+            {
+                PauseManager.Unpause();
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(LevelPauseGUI), "ExitToTitle")]
+    internal static class LevelPauseExitSyncPatches
+    {
+        [HarmonyPrefix]
+        private static void ExitToTitle_Prefix()
+        {
+            ExitToTitleSyncHelper.PrepareExitToTitle();
+        }
+    }
+
+    [HarmonyPatch(typeof(MapDLCUI), "ExitToTitle")]
+    internal static class MapDLCExitSyncPatches
+    {
+        [HarmonyPrefix]
+        private static void ExitToTitle_Prefix()
+        {
+            ExitToTitleSyncHelper.PrepareExitToTitle();
+        }
+    }
+
+    [HarmonyPatch(typeof(AbstractMapInteractiveEntity))]
+    internal static class MapInteractiveSyncPatches
+    {
+        [HarmonyPatch("Activate", new[] { typeof(MapPlayerController) })]
+        [HarmonyPostfix]
+        private static void Activate_Postfix(AbstractMapInteractiveEntity __instance, MapPlayerController player)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || MapSyncController.IsApplyingRemoteMapEvent || __instance == null || player == null)
+            {
+                return;
+            }
+            if (player.id == session.LocalPlayerId)
+            {
+                MapSyncController.Instance?.SendMapInteractiveActivated(__instance, player.id);
+            }
+        }
+
+        [HarmonyPatch("Update")]
+        [HarmonyPostfix]
+        private static void Update_Postfix(AbstractMapInteractiveEntity __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || MapSyncController.IsApplyingRemoteMapEvent || __instance == null)
+            {
+                return;
+            }
+            object entityState = GameAccess.MapInteractiveStateProp?.GetValue(__instance, null);
+            bool isInactive = entityState != null
+                && GameAccess.MapInteractiveStateInactive != null
+                && entityState.Equals(GameAccess.MapInteractiveStateInactive);
+
+            if (__instance.interactor != AbstractMapInteractiveEntity.Interactor.Both
+                || !isInactive
+                || Map.Current == null
+                || Map.Current.CurrentState != Map.State.Ready
+                || Map.Current.players == null
+                || Map.Current.players.Length < 2
+                || InterruptingPrompt.IsInterrupting())
+            {
+                return;
+            }
+
+            bool hasPopup = GameAccess.MapInteractiveHasPopupOpened?.GetValue(null) is bool b && b;
+            if (hasPopup || !__instance.PlayerWithinDistance(0) || !__instance.PlayerWithinDistance(1))
+            {
+                return;
+            }
+
+            Rewired.Player localInput = PlayerManager.GetPlayerInput(session.LocalPlayerId);
+            if (localInput != null && localInput.GetButtonDown((int)CupheadButton.Accept))
+            {
+                MapPlayerController localPlayer = PlayerSyncController.FindMapPlayer(session.LocalPlayerId);
+                if (localPlayer != null)
+                {
+                    GameAccess.MapInteractiveActivate?.Invoke(__instance, new object[] { localPlayer });
+                }
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(AbstractMapSceneStartUI))]
+    internal static class MapStartUISyncPatches
+    {
+        [HarmonyPatch("GetButtonDown", new[] { typeof(CupheadButton) })]
+        [HarmonyPrefix]
+        private static bool GetButtonDown_Prefix(AbstractMapSceneStartUI __instance, CupheadButton button, ref bool __result)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive)
+            {
+                return true;
+            }
+
+            bool able = GameAccess.StartUIAbleProp?.GetValue(__instance, null) is bool b && b;
+            if (!able || InterruptingPrompt.IsInterrupting())
+            {
+                __result = false;
+                return false;
+            }
+
+            Rewired.Player localInput = PlayerManager.GetPlayerInput(session.LocalPlayerId);
+            __result = localInput != null && localInput.GetButtonDown((int)button);
+            return false;
+        }
+
+        [HarmonyPatch("Out")]
+        [HarmonyPostfix]
+        private static void Out_Postfix()
+        {
+            MapSyncController.Instance?.SendStartUIOut();
+        }
+    }
+
+    [HarmonyPatch(typeof(MapDifficultySelectStartUI))]
+    internal static class MapDifficultyStartUISyncPatches
+    {
+        [HarmonyPatch("Next", new[] { typeof(int) })]
+        [HarmonyPostfix]
+        private static void Next_Postfix(int direction)
+        {
+            MapSyncController.Instance?.SendStartUINext(direction, Level.CurrentMode);
+        }
+    }
+
+    [HarmonyPatch(typeof(Dialoguer))]
+    internal static class DialogueSyncPatches
+    {
+        [HarmonyPatch("ContinueDialogue", new Type[0])]
+        [HarmonyPostfix]
+        private static void ContinueDialogue_Postfix()
+        {
+            MapSyncController.Instance?.SendDialogueContinue();
+        }
+
+        [HarmonyPatch("ContinueDialogue", new[] { typeof(int) })]
+        [HarmonyPostfix]
+        private static void ContinueDialogueChoice_Postfix(int choice)
+        {
+            MapSyncController.Instance?.SendDialogueContinueChoice(choice);
+        }
+
+        [HarmonyPatch("EndDialogue")]
+        [HarmonyPrefix]
+        private static void EndDialogue_Prefix(out bool __state)
+        {
+            __state = GameAccess.DialoguerCurrentDialogue?.GetValue(null) != null;
+        }
+
+        [HarmonyPatch("EndDialogue")]
+        [HarmonyPostfix]
+        private static void EndDialogue_Postfix(bool __state)
+        {
+            if (__state)
+            {
+                MapSyncController.Instance?.SendDialogueEnd();
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(SpeechBubble))]
+    internal static class SpeechBubbleSyncPatches
+    {
+        [HarmonyPatch("getCursorPos", new[] { typeof(int), typeof(int) })]
+        [HarmonyPostfix]
+        private static void GetCursorPos_Postfix(int totalChoices)
+        {
+            MapSyncController.LastSpeechChoiceCount = totalChoices;
+        }
+
+        [HarmonyPatch("Update")]
+        [HarmonyPostfix]
+        private static void Update_Postfix(SpeechBubble __instance)
+        {
+            MapSyncController.Instance?.CheckLocalSpeechChoiceChanged(__instance);
         }
     }
 
