@@ -146,6 +146,102 @@ namespace CoopHead.Plugin.Sync
             SendLocalGhostPositionIfDead();
             ApplyRemoteSnapshot();
             ApplyRemoteGhostPosition();
+            WatchForStuckPlayers();
+        }
+
+        // ---- Stuck-player watchdog ----
+        // The game freezes a player during a parry by disabling its Animator (LevelPlayerAnimationController
+        // .OnParryPause) and only re-enables it in OnParryAnimEnd/OnUnpaused. When a networked parry, death or
+        // revive interrupts that sequence the character stayed frozen in one pose until a super reset it.
+        private const float StuckAnimatorSec = 1.0f;
+        private const float AliveSnapshotGraceSec = 1.0f;
+        private readonly float[] _animatorOffSince = { -1f, -1f };
+        private float _lastRemoteSnapshotRecv = -10f;
+        private float _remoteDeadSince = -1f;
+
+        private void WatchForStuckPlayers()
+        {
+            if (Level.Current == null || !Level.Current.PlayersCreated)
+            {
+                return;
+            }
+            float now = Time.realtimeSinceStartup;
+            bool gamePaused = PauseManager.state == PauseManager.State.Paused || Time.timeScale == 0f || Level.Current.Ending;
+
+            for (int i = 0; i < 2; i++)
+            {
+                PlayerId id = i == 0 ? PlayerId.PlayerOne : PlayerId.PlayerTwo;
+                LevelPlayerController lc = PlayerManager.GetPlayer(id) as LevelPlayerController;
+                Animator anim = lc != null && lc.animationController != null ? lc.animationController.animator : null;
+                bool frozen = anim != null && !anim.enabled && !lc.IsDead && !gamePaused
+                    && _activeRemoteParryHitPauses == 0 && now >= _suppressRemoteAnimUntil;
+                if (!frozen)
+                {
+                    _animatorOffSince[i] = -1f;
+                    continue;
+                }
+                if (_animatorOffSince[i] < 0f)
+                {
+                    _animatorOffSince[i] = now;
+                }
+                else if (now - _animatorOffSince[i] >= StuckAnimatorSec)
+                {
+                    _session.Log?.LogWarning("Unsticking " + id + ": animator was frozen for " + StuckAnimatorSec + " s (interrupted parry).");
+                    lc.animationController.ResumeNormanAnim();
+                    if (id == _session.RemotePlayerId)
+                    {
+                        _lastAppliedAnimHash = 0;
+                    }
+                    _animatorOffSince[i] = -1f;
+                }
+            }
+
+            // The partner only sends level snapshots while alive on their own PC. If they keep arriving long
+            // after we marked the partner dead, we missed the revive: bring them back here as well.
+            AbstractPlayerController remote = PlayerManager.GetPlayer(_session.RemotePlayerId);
+            if (remote == null || !remote.IsDead)
+            {
+                _remoteDeadSince = -1f;
+                return;
+            }
+            if (_remoteDeadSince < 0f)
+            {
+                _remoteDeadSince = now;
+            }
+            bool freshSnapshots = now - _lastRemoteSnapshotRecv < 0.25f;
+            if (freshSnapshots && _lastRemoteSnapshotRecv - _remoteDeadSince >= AliveSnapshotGraceSec)
+            {
+                _session.Log?.LogWarning("Partner is alive on their PC but dead here; forcing the revive locally.");
+                IsApplyingRemoteAction = true;
+                try
+                {
+                    ForceCompletePlayerRevive(remote, remote.transform.position, triggerAnim: false);
+                }
+                finally
+                {
+                    IsApplyingRemoteAction = false;
+                }
+                _hasRemoteGhostPos = false;
+                _lastAppliedAnimHash = 0;
+                _remoteDeadSince = -1f;
+            }
+        }
+
+        /// <summary>F9 panel "Unstick": immediately applies the watchdog fixes to both players.</summary>
+        public void UnstickPlayersNow()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                LevelPlayerController lc = PlayerManager.GetPlayer(i == 0 ? PlayerId.PlayerOne : PlayerId.PlayerTwo) as LevelPlayerController;
+                if (lc != null && !lc.IsDead && lc.animationController != null)
+                {
+                    lc.animationController.ResumeNormanAnim();
+                }
+            }
+            _lastAppliedAnimHash = 0;
+            _suppressRemoteAnimUntil = 0f;
+            ReleaseAnyRemoteParryPause();
+            _session.Log?.LogInfo("Unstick requested from the F9 panel.");
         }
 
         private void SendLocalLevelOrPlaneSnapshot()
@@ -614,6 +710,33 @@ namespace CoopHead.Plugin.Sync
             _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
         }
 
+        public void SendEquipCardInput(PlayerId player, int buttonMask)
+        {
+            if (_session == null || !_session.IsActive || IsApplyingRemoteAction)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(12);
+            w.WriteByte((byte)player);
+            w.WriteByte(202);
+            w.WriteInt32(buttonMask);
+            _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
+        }
+
+        /// <summary>Guest → host: the guest opened a level door (e.g. the tutorial exit) that saves on exit.</summary>
+        public void SendLevelDoorActivated(PlayerId player)
+        {
+            if (_session == null || !_session.IsActive)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(12);
+            w.WriteByte((byte)player);
+            w.WriteByte(203);
+            w.WriteInt32(0);
+            _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
+        }
+
         public void SendEquipCardReady(PlayerId player, bool ready)
         {
             PacketWriter w = new PacketWriter(12);
@@ -672,6 +795,10 @@ namespace CoopHead.Plugin.Sync
         {
             PlayerSnapshotData snap = PlayerSnapshotData.ReadFrom(reader);
             _interpolator.Push(snap, Time.realtimeSinceStartup);
+            if (snap.Mode != CoopPlayerMode.Map)
+            {
+                _lastRemoteSnapshotRecv = Time.realtimeSinceStartup;
+            }
         }
 
         private void OnRemoteGhostPosition(PacketReader reader)
@@ -712,6 +839,24 @@ namespace CoopHead.Plugin.Sync
                     {
                         if (intArg == 1) GameAccess.EquipCardClose?.Invoke(card, null);
                         else GameAccess.EquipCardRotateToFront?.Invoke(card, null);
+                    }
+                    return;
+                }
+
+                if (rawKind == 202 && AbstractEquipUI.Current != null)
+                {
+                    MapEquipUICard card = (actor == PlayerId.PlayerOne
+                        ? GameAccess.EquipPlayerOne?.GetValue(AbstractEquipUI.Current)
+                        : GameAccess.EquipPlayerTwo?.GetValue(AbstractEquipUI.Current)) as MapEquipUICard;
+                    CoopHead.Plugin.Patches.EquipInputReplay.Replay(card, intArg);
+                    return;
+                }
+
+                if (rawKind == 203)
+                {
+                    if (_session.IsHost)
+                    {
+                        CoopHead.Plugin.Patches.LevelDoorSyncPatches.ActivateOnHost();
                     }
                     return;
                 }
@@ -1086,8 +1231,28 @@ namespace CoopHead.Plugin.Sync
             {
                 // Capture prior death state BEFORE SetHealth(0) marks remote.IsDead == true!
                 bool wasDead = remote.IsDead;
+                int previousHp = remote.stats.Health;
 
                 remote.stats.SetHealth(hp);
+                if (dead != wasDead)
+                {
+                    _session.Log?.LogInfo("Partner " + id + (dead ? " died" : " is alive again") + " (hp " + hp + ").");
+                }
+
+                // The partner's hit only happens on their PC (projectiles just vanish on ours), so replay the
+                // game's own hit reaction: Hit animation, flash effect and sound.
+                object animCtrl = remote is LevelPlayerController hitLevel ? (object)hitLevel.animationController
+                    : remote is PlanePlayerController hitPlane ? hitPlane.animationController : null;
+                if (!dead && !wasDead && hp < previousHp && animCtrl != null)
+                {
+                    System.Reflection.MethodInfo onDamage = HarmonyLib.AccessTools.Method(animCtrl.GetType(), "OnDamageTaken");
+                    if (onDamage != null)
+                    {
+                        DamageDealer.DamageInfo info = new DamageDealer.DamageInfo(previousHp - hp, DamageDealer.Direction.Neutral, remote.center, DamageDealer.DamageSource.Enemy);
+                        onDamage.Invoke(animCtrl, new object[] { info });
+                        _lastAppliedAnimHash = 0;
+                    }
+                }
                 bool superChanged = Mathf.Abs(remote.stats.SuperMeter - super) > 0.001f;
                 GameAccess.StatsSuperMeter?.SetValue(remote.stats, super);
                 if (superChanged)

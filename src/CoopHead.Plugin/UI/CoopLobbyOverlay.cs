@@ -167,6 +167,14 @@ namespace CoopHead.Plugin.UI
                 _panelOpen = !_panelOpen;
             }
 
+            if (CoopHead.Plugin.Sync.SceneSyncManager.IsWaitingForPartner)
+            {
+                string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
+                GUIContent wait = new GUIContent("Waiting for " + partner + " to load...");
+                Vector2 size = _pillStyle.CalcSize(wait);
+                GUI.Box(new Rect((Screen.width - size.x) / 2f, Screen.height * 0.75f, size.x, size.y), wait, _pillStyle);
+            }
+
             if (_panelOpen)
             {
                 GUILayout.BeginArea(new Rect(Margin, pillRect.yMax + 4f, PanelWidth, Screen.height), GUIContent.none);
@@ -230,6 +238,11 @@ namespace CoopHead.Plugin.UI
                 if (steamHost && GUILayout.Button("Invite friend", _buttonStyle))
                 {
                     session.OpenSteamInviteOverlay();
+                }
+                if (session.IsActive && Level.Current != null && GUILayout.Button("Unstick characters", _buttonStyle))
+                {
+                    CoopHead.Plugin.Sync.PlayerSyncController.Instance?.UnstickPlayersNow();
+                    Flash("Characters unstuck.");
                 }
                 if (session.IsActive && session.IsHost && GUILayout.Button("Resync save", _buttonStyle))
                 {

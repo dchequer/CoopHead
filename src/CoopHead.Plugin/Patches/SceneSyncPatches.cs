@@ -379,6 +379,47 @@ namespace CoopHead.Plugin.Patches
         }
     }
 
+    /// <summary>
+    /// The tutorial exit door banks the level coins (LevelCoin.OnLevelComplete), marks the tutorial done and
+    /// saves, all on the machine that opened it. When the guest opened it that only touched the guest's
+    /// mirror save, so the host never got the coin. The guest now asks the host to open the door instead.
+    /// </summary>
+    [HarmonyPatch(typeof(TutorialLevelDoor), "Activate")]
+    internal static class LevelDoorSyncPatches
+    {
+        private static bool _hostApplying;
+
+        [HarmonyPrefix]
+        private static bool Prefix()
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || session.IsHost || _hostApplying)
+            {
+                return true;
+            }
+            PlayerSyncController.Instance?.SendLevelDoorActivated(session.LocalPlayerId);
+            return false;
+        }
+
+        internal static void ActivateOnHost()
+        {
+            TutorialLevelDoor door = UnityEngine.Object.FindObjectOfType<TutorialLevelDoor>();
+            if (door == null)
+            {
+                return;
+            }
+            _hostApplying = true;
+            try
+            {
+                AccessTools.Method(typeof(TutorialLevelDoor), "Activate")?.Invoke(door, null);
+            }
+            finally
+            {
+                _hostApplying = false;
+            }
+        }
+    }
+
     [HarmonyPatch(typeof(MapEquipUICard))]
     internal static class MapEquipSyncPatches
     {
@@ -399,7 +440,10 @@ namespace CoopHead.Plugin.Patches
         private static void SendReadyState(MapEquipUICard card, bool ready)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction || card == null)
+            // Presses made inside HandleInput are already replayed on the partner's copy of this card
+            // (EquipInputReplay); sending the ready state as well would apply Close/RotateToFront twice.
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction || card == null
+                || EquipInputReplay.InLocalHandleInput)
             {
                 return;
             }
