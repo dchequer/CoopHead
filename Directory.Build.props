@@ -10,11 +10,12 @@
   <Import Project="Directory.Build.user.props" Condition="'$(CupheadDir)' == '' and Exists('$(MSBuildThisFileDirectory)Directory.Build.user.props')" />
 
   <PropertyGroup Condition="'$(CupheadDir)' == ''">
-    <_CoopSteamPath>$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Valve\Steam', 'SteamPath', null, RegistryView.Default))</_CoopSteamPath>
-    <_CoopSteamPath Condition="'$(_CoopSteamPath)' == ''">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam', 'InstallPath', null, RegistryView.Registry32, RegistryView.Registry64))</_CoopSteamPath>
-    <_CoopSteamPath Condition="'$(_CoopSteamPath)' == ''">C:\Program Files (x86)\Steam</_CoopSteamPath>
-    <_CoopSteamPath>$(_CoopSteamPath.Replace('/', '\'))</_CoopSteamPath>
-    <_CoopLibraryVdf>$(_CoopSteamPath)\steamapps\libraryfolders.vdf</_CoopLibraryVdf>
+    <_CoopSteamPath Condition="'$(OS)' == 'Windows_NT'">$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Valve\Steam', 'SteamPath', null, RegistryView.Default))</_CoopSteamPath>
+    <_CoopSteamPath Condition="'$(OS)' == 'Windows_NT' and '$(_CoopSteamPath)' == ''">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam', 'InstallPath', null, RegistryView.Registry32, RegistryView.Registry64))</_CoopSteamPath>
+    <_CoopSteamPath Condition="'$(OS)' == 'Windows_NT' and '$(_CoopSteamPath)' == ''">C:\Program Files (x86)\Steam</_CoopSteamPath>
+    <_CoopSteamPath Condition="'$(OS)' == 'Windows_NT'">$(_CoopSteamPath.Replace('/', '\'))</_CoopSteamPath>
+    <_CoopSteamPath Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam</_CoopSteamPath>
+    <_CoopLibraryVdf>$(_CoopSteamPath)/steamapps/libraryfolders.vdf</_CoopLibraryVdf>
   </PropertyGroup>
 
   <!-- Find the "path" of the library block whose "apps" list contains Cuphead's app id 268910. -->
@@ -22,7 +23,8 @@
     <_CoopVdfText>$([System.IO.File]::ReadAllText('$(_CoopLibraryVdf)'))</_CoopVdfText>
     <_CoopVdfLibrary>$([System.Text.RegularExpressions.Regex]::Replace('$(_CoopVdfText)', '^[\s\S]*?"path"\s+"([^"]+)"(?:(?!"path")[\s\S])*?"268910"[\s\S]*$', '$1'))</_CoopVdfLibrary>
     <_CoopVdfLibrary>$(_CoopVdfLibrary.Replace('\\', '\'))</_CoopVdfLibrary>
-    <CupheadDir Condition="!$(_CoopVdfLibrary.Contains('&#10;')) and Exists('$(_CoopVdfLibrary)\steamapps\common\Cuphead\Cuphead.exe')">$(_CoopVdfLibrary)\steamapps\common\Cuphead</CupheadDir>
+    <CupheadDir Condition="!$(_CoopVdfLibrary.Contains('&#10;')) and Exists('$(_CoopVdfLibrary)/steamapps/common/Cuphead/Cuphead.exe')">$(_CoopVdfLibrary)/steamapps/common/Cuphead</CupheadDir>
+    <CupheadDir Condition="'$(CupheadDir)' == '' and !$(_CoopVdfLibrary.Contains('&#10;')) and Exists('$(_CoopVdfLibrary)/steamapps/common/Cuphead/Cuphead.app/Contents/Resources/Data/Managed/Assembly-CSharp.dll')">$(_CoopVdfLibrary)/steamapps/common/Cuphead</CupheadDir>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(CupheadDir)' == ''">
@@ -30,14 +32,16 @@
     <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('D:\Games\SteamLibrary\steamapps\common\Cuphead\Cuphead.exe')">D:\Games\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
     <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('D:\SteamLibrary\steamapps\common\Cuphead\Cuphead.exe')">D:\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
     <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('E:\SteamLibrary\steamapps\common\Cuphead\Cuphead.exe')">E:\SteamLibrary\steamapps\common\Cuphead</CupheadDir>
+    <CupheadDir Condition="'$(CupheadDir)' == '' and Exists('$(_CoopSteamPath)/steamapps/common/Cuphead/Cuphead.app/Contents/Resources/Data/Managed/Assembly-CSharp.dll')">$(_CoopSteamPath)/steamapps/common/Cuphead</CupheadDir>
   </PropertyGroup>
 
   <PropertyGroup>
-    <CupheadManagedDir>$(CupheadDir)\Cuphead_Data\Managed</CupheadManagedDir>
-    <BepInExCoreDir>$(CupheadDir)\BepInEx\core</BepInExCoreDir>
-    <BepInExPluginsDir>$(CupheadDir)\BepInEx\plugins\CoopHead</BepInExPluginsDir>
+    <CupheadManagedDir>$(CupheadDir)/Cuphead_Data/Managed</CupheadManagedDir>
+    <CupheadManagedDir Condition="Exists('$(CupheadDir)/Cuphead.app/Contents/Resources/Data/Managed')">$(CupheadDir)/Cuphead.app/Contents/Resources/Data/Managed</CupheadManagedDir>
+    <BepInExCoreDir>$(CupheadDir)/BepInEx/core</BepInExCoreDir>
+    <BepInExPluginsDir>$(CupheadDir)/BepInEx/plugins/CoopHead</BepInExPluginsDir>
     <LangVersion>latest</LangVersion>
-    <!-- Local/dev builds only. Releases are stamped by scripts\publish-update.ps1 (-p:Version=X.Y.Z). -->
+    <!-- Local/dev builds only. Releases are stamped by scripts\windows\publish-update.ps1 (-p:Version=X.Y.Z). -->
     <Version>0.1.0</Version>
     <!-- Keep the product version clean ("0.1.1", not "0.1.1+<commit sha>"). -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
