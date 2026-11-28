@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
@@ -13,12 +15,61 @@ namespace CoopHead.Installer
 {
     public partial class MainWindow : Window
     {
+        private static readonly HttpClient Http = PluginUpdater.CreateDefaultHttpClient();
+        private readonly PluginUpdater _updater = new PluginUpdater(Http);
+
         private bool _isBusy;
+        private bool _isCheckingUpdates;
+        private UpdateManifest? _latestRelease;
+        private string? _updateCheckError;
 
         public MainWindow()
         {
             InitializeComponent();
-            Loaded += (_, __) => AutoDetectCuphead();
+            Loaded += async (_, __) =>
+            {
+                AutoDetectCuphead();
+                await CheckForUpdatesAsync();
+            };
+        }
+
+        /// <summary>Asks GitHub Releases for the newest published plugin build (no exe rebuild needed).</summary>
+        private async Task<UpdateManifest?> CheckForUpdatesAsync()
+        {
+            _isCheckingUpdates = true;
+            RefreshStatus();
+            try
+            {
+                _latestRelease = await _updater.FetchLatestManifestAsync();
+                _updateCheckError = null;
+            }
+            catch (Exception ex)
+            {
+                _latestRelease = null;
+                _updateCheckError = ex.Message;
+            }
+            finally
+            {
+                _isCheckingUpdates = false;
+                RefreshStatus();
+            }
+            return _latestRelease;
+        }
+
+        private bool IsUpdateAvailable(InstallStatus status)
+        {
+            if (_latestRelease == null || !status.IsCoopHeadInstalled)
+            {
+                return false;
+            }
+            try
+            {
+                return !PluginUpdater.IsInstalledUpToDate(GamePathBox.Text.Trim(), _latestRelease);
+            }
+            catch
+            {
+                return true;
+            }
         }
 
         private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -117,10 +168,92 @@ namespace CoopHead.Installer
                 ModStatusText.Foreground = (Brush)FindResource(status.IsCoopHeadInstalled ? "StatusGood" : "TextMuted");
             }
 
-            InstallButton.Content = status.IsCoopHeadInstalled ? "Update / Reinstall" : "Install CoopHead";
+            bool updateAvailable = status.IsValidGameDirectory && IsUpdateAvailable(status);
+            RefreshUpdateStatus(status, updateAvailable);
+
+            if (!status.IsCoopHeadInstalled)
+            {
+                InstallButton.Content = "Install CoopHead";
+            }
+            else if (updateAvailable)
+            {
+                InstallButton.Content = "Update CoopHead";
+            }
+            else
+            {
+                InstallButton.Content = _latestRelease != null ? "Reinstall" : "Update / Reinstall";
+            }
             InstallButton.IsEnabled = !_isBusy && status.IsValidGameDirectory && !status.IsGameRunning;
             UninstallButton.IsEnabled = !_isBusy && status.IsValidGameDirectory && !status.IsGameRunning && (status.IsCoopHeadInstalled || status.IsBepInExInstalled);
             LaunchButton.IsEnabled = !_isBusy && status.IsValidGameDirectory;
+        }
+
+        private void RefreshUpdateStatus(InstallStatus status, bool updateAvailable)
+        {
+            string brush;
+            string text;
+            if (_isCheckingUpdates)
+            {
+                brush = "TextMuted";
+                text = "Checking GitHub for the latest CoopHead build...";
+            }
+            else if (_latestRelease == null)
+            {
+                brush = "StatusWarn";
+                text = "Could not check for updates (" + (_updateCheckError ?? "offline") + "). The bundled build will be used.";
+            }
+            else if (!status.IsValidGameDirectory || !status.IsCoopHeadInstalled)
+            {
+                brush = "TextMuted";
+                text = $"Latest build {_latestRelease.Version} will be downloaded on install.";
+            }
+            else if (updateAvailable)
+            {
+                brush = "StatusWarn";
+                text = $"Update available: {_latestRelease.Version} (installed: {status.InstalledPluginVersion}). It is also applied automatically on Launch.";
+            }
+            else
+            {
+                brush = "StatusGood";
+                text = $"Up to date with the latest build {_latestRelease.Version}.";
+            }
+
+            UpdateDot.Fill = (Brush)FindResource(brush);
+            UpdateStatusText.Foreground = (Brush)FindResource(brush);
+            UpdateStatusText.Text = text;
+        }
+
+        /// <summary>
+        /// Installs the newest published plugin build. Falls back to the build bundled inside this exe only
+        /// when GitHub is unreachable AND CoopHead is not installed yet (never downgrades an existing install).
+        /// </summary>
+        private async Task InstallLatestAsync(string dir, bool forceBep)
+        {
+            Action<int, string> progress = (pct, msg) => Dispatcher.Invoke(() => SetProgress(pct, msg));
+            ModInstallerPayloads bundled = LoadEmbeddedPayloads();
+
+            SetProgress(5, "Checking GitHub for the latest CoopHead build...");
+            UpdateManifest? manifest = await CheckForUpdatesAsync();
+
+            if (manifest == null)
+            {
+                if (ModInstaller.Inspect(dir).IsCoopHeadInstalled)
+                {
+                    throw new InvalidOperationException(
+                        "Could not reach GitHub to download the latest CoopHead build: " + _updateCheckError +
+                        "\nYour current installation was left untouched.");
+                }
+                SetProgress(10, "GitHub unreachable, installing the bundled CoopHead build...");
+                await Task.Run(() => ModInstaller.Install(dir, bundled, forceBep, progress));
+                return;
+            }
+
+            int total = Math.Max(1, manifest.Files.Count);
+            Dictionary<string, byte[]> files = await _updater.DownloadFilesAsync(
+                manifest,
+                (i, msg) => SetProgress(10 + (50 * i / total), msg));
+
+            await Task.Run(() => ModInstaller.Install(dir, bundled.BepInExZipBytes, files, manifest, forceBep, progress));
         }
 
         private async void Install_Click(object sender, RoutedEventArgs e)
@@ -131,12 +264,7 @@ namespace CoopHead.Installer
             SetBusy(true, 5, "Preparing CoopHead payloads...");
             try
             {
-                ModInstallerPayloads payloads = LoadEmbeddedPayloads();
-                await Task.Run(() => ModInstaller.Install(
-                    dir,
-                    payloads,
-                    forceBep,
-                    (pct, msg) => Dispatcher.Invoke(() => SetProgress(pct, msg))));
+                await InstallLatestAsync(dir, forceBep);
             }
             catch (Exception ex)
             {
@@ -175,8 +303,43 @@ namespace CoopHead.Installer
             }
         }
 
-        private void Launch_Click(object sender, RoutedEventArgs e)
+        private async void Launch_Click(object sender, RoutedEventArgs e)
         {
+            string dir = GamePathBox.Text.Trim();
+            InstallStatus status = ModInstaller.Inspect(dir);
+            if (status.IsCoopHeadInstalled && !status.IsGameRunning)
+            {
+                SetBusy(true, 5, "Checking for CoopHead updates before launch...");
+                try
+                {
+                    UpdateManifest? latest = await CheckForUpdatesAsync();
+                    if (latest != null && !PluginUpdater.IsInstalledUpToDate(dir, latest))
+                    {
+                        await InstallLatestAsync(dir, forceBep: false);
+                    }
+                    else
+                    {
+                        SetProgress(100, latest != null ? "CoopHead is up to date. Launching..." : "Update check skipped (offline). Launching...");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SetProgress(0, "Update failed: " + ex.Message);
+                    MessageBoxResult choice = MessageBox.Show(this,
+                        "Could not update CoopHead:\n" + ex.Message + "\n\nLaunch Cuphead with the currently installed version anyway?",
+                        "CoopHead Installer", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                    if (choice != MessageBoxResult.Yes)
+                    {
+                        return;
+                    }
+                }
+                finally
+                {
+                    SetBusy(false);
+                    RefreshStatus();
+                }
+            }
+
             try
             {
                 Process.Start(new ProcessStartInfo("steam://rungameid/" + SteamLibraryLocator.CupheadAppId)

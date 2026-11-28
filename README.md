@@ -27,6 +27,15 @@ Building `CoopHead.Plugin` automatically deploys `CoopHead.Plugin.dll` and `Coop
 ```
 Outputs a self-contained single-file `dist\CoopHeadInstaller.exe` with BepInEx `5.4.23.6` (x64) and the CoopHead plugin embedded inside. Your friend can just run `CoopHeadInstaller.exe` and click **Install CoopHead**.
 
+### Shipping Plugin Updates (no new installer needed)
+```powershell
+git push
+.\scripts\publish-update.ps1 -Notes "What changed"
+```
+Builds the plugin, runs the tests and publishes a GitHub Release (marked *latest*) containing `CoopHead.Plugin.dll`, `CoopHead.Core.dll` and `coophead-manifest.json` (version, tag, SHA-256 per file). Requires the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`). Use `-DryRun` to only build the files into `dist\update\`.
+
+The installer checks `releases/latest` on startup, and both **Install/Update** and **Launch Cuphead** download and apply the newest build (hash-verified) before the game starts. If GitHub is unreachable, a fresh install falls back to the plugin bundled in the exe; an existing installation is never downgraded. A new installer exe is only needed when the installer itself (UI / BepInEx version) changes.
+
 ## Playing
 - **Steam P2P:** Launch Cuphead with BepInEx installed, press `F9` to toggle the CoopHead overlay, click **Host Steam P2P Lobby** -> **Invite Friend (Steam Overlay)** (or share the Lobby ID).
 - **Single-PC Dev Test:** Run `.\scripts\launch-local-test.ps1` to launch Host and Guest windows connected over `127.0.0.1` UDP (`:27055` <-> `:27056`).

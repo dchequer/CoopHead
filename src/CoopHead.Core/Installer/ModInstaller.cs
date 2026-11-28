@@ -1,6 +1,7 @@
 #if !NET35
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -15,6 +16,8 @@ namespace CoopHead.Core.Installer
         public bool IsCoopHeadInstalled { get; set; }
         public bool IsGameRunning { get; set; }
         public string InstalledPluginVersion { get; set; } = string.Empty;
+        /// <summary>Manifest of the release build last installed (null when unknown or the bundled build).</summary>
+        public UpdateManifest? InstalledManifest { get; set; }
     }
 
     public sealed class ModInstallerPayloads
@@ -26,6 +29,8 @@ namespace CoopHead.Core.Installer
 
     public static class ModInstaller
     {
+        public const string InstalledManifestFileName = "coophead-installed.json";
+
         private static readonly string[] BepInExRootFiles =
         {
             "winhttp.dll",
@@ -33,6 +38,9 @@ namespace CoopHead.Core.Installer
             ".doorstop_version",
             "changelog.txt"
         };
+
+        public static string GetPluginDirectory(string cupheadDir) =>
+            Path.Combine(cupheadDir, "BepInEx", "plugins", "CoopHead");
 
         public static InstallStatus Inspect(string cupheadDir)
         {
@@ -51,8 +59,8 @@ namespace CoopHead.Core.Installer
             string bepCore = Path.Combine(cupheadDir, "BepInEx", "core", "BepInEx.dll");
             status.IsBepInExInstalled = File.Exists(winhttp) && File.Exists(bepCore);
 
-            string pluginDll = Path.Combine(cupheadDir, "BepInEx", "plugins", "CoopHead", "CoopHead.Plugin.dll");
-            string coreDll = Path.Combine(cupheadDir, "BepInEx", "plugins", "CoopHead", "CoopHead.Core.dll");
+            string pluginDll = Path.Combine(GetPluginDirectory(cupheadDir), "CoopHead.Plugin.dll");
+            string coreDll = Path.Combine(GetPluginDirectory(cupheadDir), "CoopHead.Core.dll");
             status.IsCoopHeadInstalled = File.Exists(pluginDll) && File.Exists(coreDll);
 
             if (status.IsCoopHeadInstalled)
@@ -66,9 +74,32 @@ namespace CoopHead.Core.Installer
                 {
                     status.InstalledPluginVersion = "Installed";
                 }
+
+                status.InstalledManifest = ReadInstalledManifest(cupheadDir);
+                if (status.InstalledManifest != null)
+                {
+                    status.InstalledPluginVersion = status.InstalledManifest.Version;
+                }
             }
 
             return status;
+        }
+
+        public static UpdateManifest? ReadInstalledManifest(string cupheadDir)
+        {
+            string path = Path.Combine(GetPluginDirectory(cupheadDir), InstalledManifestFileName);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+            try
+            {
+                return PluginUpdater.ParseManifest(File.ReadAllText(path));
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         public static bool IsCupheadRunning(string? cupheadDir = null)
@@ -110,9 +141,35 @@ namespace CoopHead.Core.Installer
             }
         }
 
+        /// <summary>Installs BepInEx (if needed) and the plugin build bundled inside the installer exe.</summary>
         public static void Install(
             string cupheadDir,
             ModInstallerPayloads payloads,
+            bool forceReinstallBepInEx,
+            Action<int, string>? onProgress = null)
+        {
+            if (payloads.CoopHeadPluginDllBytes.Length == 0 || payloads.CoopHeadCoreDllBytes.Length == 0)
+            {
+                throw new InvalidOperationException("Embedded CoopHead plugin payloads are missing.");
+            }
+
+            var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["CoopHead.Plugin.dll"] = payloads.CoopHeadPluginDllBytes,
+                ["CoopHead.Core.dll"] = payloads.CoopHeadCoreDllBytes
+            };
+            Install(cupheadDir, payloads.BepInExZipBytes, files, manifest: null, forceReinstallBepInEx, onProgress);
+        }
+
+        /// <summary>
+        /// Installs BepInEx (if needed) and the given plugin files. When <paramref name="manifest"/> is
+        /// provided (a downloaded release), it is recorded so the installer knows which build is installed.
+        /// </summary>
+        public static void Install(
+            string cupheadDir,
+            byte[] bepInExZipBytes,
+            IDictionary<string, byte[]> pluginFiles,
+            UpdateManifest? manifest,
             bool forceReinstallBepInEx,
             Action<int, string>? onProgress = null)
         {
@@ -124,21 +181,31 @@ namespace CoopHead.Core.Installer
             {
                 throw new InvalidOperationException("Cuphead is currently running. Please close the game before installing.");
             }
-            if (payloads.CoopHeadPluginDllBytes.Length == 0 || payloads.CoopHeadCoreDllBytes.Length == 0)
+            foreach (string required in PluginUpdater.RequiredFiles)
             {
-                throw new InvalidOperationException("Embedded CoopHead plugin payloads are missing.");
+                if (!pluginFiles.TryGetValue(required, out byte[]? bytes) || bytes.Length == 0)
+                {
+                    throw new InvalidOperationException("CoopHead plugin payload is missing " + required + ".");
+                }
+            }
+            foreach (string name in pluginFiles.Keys)
+            {
+                if (!PluginUpdater.IsSafeFileName(name))
+                {
+                    throw new InvalidOperationException("Unsafe plugin file name: " + name);
+                }
             }
 
             InstallStatus current = Inspect(cupheadDir);
             if (!current.IsBepInExInstalled || forceReinstallBepInEx)
             {
-                if (payloads.BepInExZipBytes.Length == 0)
+                if (bepInExZipBytes.Length == 0)
                 {
                     throw new InvalidOperationException("Embedded BepInEx archive is missing.");
                 }
 
                 onProgress?.Invoke(20, "Installing BepInEx 5 (x64) mod loader...");
-                ExtractBepInExSafely(cupheadDir, payloads.BepInExZipBytes);
+                ExtractBepInExSafely(cupheadDir, bepInExZipBytes);
             }
             else
             {
@@ -146,13 +213,49 @@ namespace CoopHead.Core.Installer
             }
 
             onProgress?.Invoke(70, "Copying CoopHead mod assemblies...");
-            string pluginDir = Path.Combine(cupheadDir, "BepInEx", "plugins", "CoopHead");
+            string pluginDir = GetPluginDirectory(cupheadDir);
             Directory.CreateDirectory(pluginDir);
 
-            File.WriteAllBytes(Path.Combine(pluginDir, "CoopHead.Plugin.dll"), payloads.CoopHeadPluginDllBytes);
-            File.WriteAllBytes(Path.Combine(pluginDir, "CoopHead.Core.dll"), payloads.CoopHeadCoreDllBytes);
+            // Remove files the previously installed release shipped but the new build no longer does.
+            UpdateManifest? previous = ReadInstalledManifest(cupheadDir);
+            if (previous != null)
+            {
+                foreach (UpdateFile old in previous.Files)
+                {
+                    if (!pluginFiles.ContainsKey(old.Name) && PluginUpdater.IsSafeFileName(old.Name))
+                    {
+                        string stale = Path.Combine(pluginDir, old.Name);
+                        if (File.Exists(stale))
+                        {
+                            File.Delete(stale);
+                        }
+                    }
+                }
+            }
 
-            onProgress?.Invoke(100, "CoopHead installed successfully!");
+            // Write to temp files first so a failure never leaves a half-written DLL behind.
+            foreach (KeyValuePair<string, byte[]> file in pluginFiles)
+            {
+                string target = Path.Combine(pluginDir, file.Key);
+                string temp = target + ".tmp";
+                File.WriteAllBytes(temp, file.Value);
+                File.Move(temp, target, overwrite: true);
+            }
+
+            string installedManifestPath = Path.Combine(pluginDir, InstalledManifestFileName);
+            if (manifest != null)
+            {
+                File.WriteAllText(installedManifestPath, PluginUpdater.SerializeManifest(manifest));
+            }
+            else if (File.Exists(installedManifestPath))
+            {
+                // Bundled build installed: the old release record no longer describes these files.
+                File.Delete(installedManifestPath);
+            }
+
+            onProgress?.Invoke(100, manifest != null
+                ? $"CoopHead {manifest.Version} installed successfully!"
+                : "CoopHead installed successfully!");
         }
 
         public static void Uninstall(
@@ -170,7 +273,7 @@ namespace CoopHead.Core.Installer
             }
 
             onProgress?.Invoke(35, "Removing CoopHead plugin files...");
-            string pluginDir = Path.Combine(cupheadDir, "BepInEx", "plugins", "CoopHead");
+            string pluginDir = GetPluginDirectory(cupheadDir);
             if (Directory.Exists(pluginDir))
             {
                 Directory.Delete(pluginDir, recursive: true);
