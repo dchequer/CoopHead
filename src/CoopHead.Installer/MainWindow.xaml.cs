@@ -417,7 +417,7 @@ namespace CoopHead.Installer
             else if (updateAvailable)
             {
                 SetBanner(BannerKind.Warn, Icons.Download, "UPDATE AVAILABLE",
-                    $"CoopHead {latestLabel} installs automatically when you launch.", releaseTip);
+                    $"CoopHead {latestLabel} installs when you launch, or press Update now.", releaseTip);
             }
             else if (_latestRelease == null)
             {
@@ -438,6 +438,11 @@ namespace CoopHead.Installer
             bool canModify = !_isBusy && status.IsValidGameDirectory && !status.IsGameRunning;
             PrimaryButton.IsEnabled = !_isBusy && status.IsValidGameDirectory && (!_primaryInstalls || !status.IsGameRunning);
             RepairButton.IsEnabled = canModify && status.IsCoopHeadInstalled;
+            UpdateButton.IsEnabled = canModify && status.IsCoopHeadInstalled && !_isCheckingUpdates;
+            UpdateButtonText.Text = updateAvailable ? "UPDATE NOW" : "UPDATE";
+            UpdateButton.ToolTip = updateAvailable
+                ? $"Install CoopHead {latestLabel} now, without launching the game"
+                : "Check GitHub for a newer CoopHead plugin and install it, without launching the game";
             UninstallButton.IsEnabled = canModify && (status.IsCoopHeadInstalled || status.IsBepInExInstalled);
             CheckUpdatesLink.IsEnabled = !_isBusy && !_isCheckingUpdates;
             UpdateStatusText.Text = _latestRelease != null
@@ -510,6 +515,45 @@ namespace CoopHead.Installer
             finally
             {
                 SetBusy(false);
+            }
+        }
+
+        /// <summary>Standalone update: fetch the newest release and install it if needed, without launching.</summary>
+        private async void Update_Click(object sender, RoutedEventArgs e)
+        {
+            string dir = GamePathBox.Text.Trim();
+            SetBusy(true, "CHECKING FOR UPDATES...", 5, "Asking GitHub for the latest CoopHead release...");
+            string? result = null;
+            try
+            {
+                UpdateManifest? latest = await CheckForUpdatesAsync();
+                if (latest == null)
+                {
+                    throw new InvalidOperationException("Could not reach GitHub: " + (_updateCheckError ?? "offline") +
+                        "\nYour current installation was left untouched.");
+                }
+                if (PluginUpdater.IsInstalledUpToDate(dir, latest))
+                {
+                    result = $"CoopHead v{PluginUpdater.FormatBuildLabel(latest)} is already the latest version.";
+                }
+                else
+                {
+                    _busyTitle = "UPDATING...";
+                    await InstallLatestAsync(dir, forceBep: false);
+                    result = $"CoopHead updated to v{PluginUpdater.FormatBuildLabel(latest)}.";
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "CoopHead", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+            if (result != null)
+            {
+                MessageBox.Show(this, result, "CoopHead", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 

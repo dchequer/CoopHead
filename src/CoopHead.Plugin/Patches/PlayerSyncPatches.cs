@@ -369,6 +369,30 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void OnParry_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);
 
+        // The meter also fills while dealing damage, which raised no event the partner heard about.
+        // Send right away when a card fills or empties, otherwise at most ~6 times per second.
+        private static float _nextSuperSend;
+        private static int _lastSentCards = -1;
+
+        [HarmonyPatch("OnSuperChanged")]
+        [HarmonyPostfix]
+        private static void OnSuperChanged_Postfix(PlayerStatsManager __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction || __instance == null
+                || __instance.basePlayer == null || __instance.basePlayer.id != session.LocalPlayerId)
+            {
+                return;
+            }
+            int cards = Mathf.FloorToInt(__instance.SuperMeter / 10f);
+            if (cards != _lastSentCards || Time.realtimeSinceStartup >= _nextSuperSend)
+            {
+                _lastSentCards = cards;
+                _nextSuperSend = Time.realtimeSinceStartup + 0.15f;
+                PlayerSyncController.Instance?.SendLocalHealthState(__instance.basePlayer);
+            }
+        }
+
         [HarmonyPatch("OnEx")]
         [HarmonyPostfix]
         private static void OnEx_Postfix(PlayerStatsManager __instance) => EmitLocalHealth(__instance);

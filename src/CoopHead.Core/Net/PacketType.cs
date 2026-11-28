@@ -3,7 +3,8 @@ namespace CoopHead.Core.Net
     public static class CoopProtocol
     {
         // v2: per-player shop wallets + ShopSelection packet.
-        public const ushort Version = 2;
+        // v3: DialogueAction carries a line counter; SharedConfirm packet (win screen A for both players).
+        public const ushort Version = 3;
         public const int MaxSaveChunkBytes = 16384;
     }
 
@@ -36,6 +37,7 @@ namespace CoopHead.Core.Net
         MapInteractiveActivated = 25,
         MapStartUIAction = 26,
         DialogueAction = 27,
+        SharedConfirm = 28,
 
         PlayerSnapshot = 30,
         PlayerActionEvent = 31,
@@ -86,6 +88,12 @@ namespace CoopHead.Core.Net
     {
         Select = 0,
         CantPurchase = 1
+    }
+
+    public enum SharedConfirmKind : byte
+    {
+        AnyButton = 0,
+        Action = 1
     }
 
     public enum SceneTransitionKind : byte

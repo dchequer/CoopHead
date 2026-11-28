@@ -442,34 +442,73 @@ namespace CoopHead.Plugin.Sync
                 info.SetStoneTime(stoneTime);
             }
 
-            if (id > 0 && _receiversById.TryGetValue(id, out DamageReceiver exact) && exact != null && BuildReceiverKey(exact) == key)
+            if (id > 0 && _receiversById.TryGetValue(id, out DamageReceiver exact) && exact != null && exact.enabled && BuildReceiverKey(exact) == key)
             {
                 return exact;
             }
 
+            Vector2 targetPos = new Vector2(rx, ry);
             if (!string.IsNullOrEmpty(key) && _receiversByKey.TryGetValue(key, out List<DamageReceiver> list))
             {
-                DamageReceiver closest = null;
-                float bestDist = float.MaxValue;
-                Vector2 targetPos = new Vector2(rx, ry);
-                for (int i = 0; i < list.Count; i++)
-                {
-                    DamageReceiver cand = list[i];
-                    if (cand == null) continue;
-                    float dist = ((Vector2)cand.transform.position - targetPos).sqrMagnitude;
-                    if (dist < bestDist)
-                    {
-                        bestDist = dist;
-                        closest = cand;
-                    }
-                }
+                DamageReceiver closest = Closest(list, targetPos, r => BuildReceiverKey(r) == key);
                 if (closest != null)
                 {
                     return closest;
                 }
             }
 
+            // Fallbacks: the registry is keyed by "parent/name" at Awake time, but bosses often re-parent or
+            // spawn parts later, so the guest's live key can differ from the host's registered one. Those hits
+            // used to be dropped ("player 2 deals no damage"). Match by live key, then by object name, nearest first.
+            List<DamageReceiver> all = new List<DamageReceiver>(_idsByReceiver.Keys);
+            DamageReceiver byLiveKey = Closest(all, targetPos, r => BuildReceiverKey(r) == key);
+            if (byLiveKey != null)
+            {
+                return byLiveKey;
+            }
+
+            string objectName = key;
+            int slash = key != null ? key.LastIndexOf('/') : -1;
+            if (slash >= 0)
+            {
+                objectName = key.Substring(slash + 1);
+            }
+            DamageReceiver byName = Closest(all, targetPos, r => r.transform.name == objectName);
+            if (byName != null)
+            {
+                return byName;
+            }
+
+            DamageReceiver[] scene = FindObjectsOfType<DamageReceiver>();
+            DamageReceiver unregistered = Closest(scene, targetPos, r => !(r is PlayerDamageReceiver) && r.type != DamageReceiver.Type.Player && r.transform.name == objectName);
+            if (unregistered != null)
+            {
+                RegisterReceiver(unregistered);
+                return unregistered;
+            }
+
+            _session.Log?.LogWarning("Guest hit could not be matched to a host target: " + key);
             return null;
+        }
+
+        private static DamageReceiver Closest(IEnumerable<DamageReceiver> candidates, Vector2 pos, Func<DamageReceiver, bool> match)
+        {
+            DamageReceiver best = null;
+            float bestDist = float.MaxValue;
+            foreach (DamageReceiver cand in candidates)
+            {
+                if (cand == null || !cand.enabled || !cand.gameObject.activeInHierarchy || !match(cand))
+                {
+                    continue;
+                }
+                float dist = ((Vector2)cand.transform.position - pos).sqrMagnitude;
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = cand;
+                }
+            }
+            return best;
         }
 
         private void OnBossTargetSelected(PacketReader reader)

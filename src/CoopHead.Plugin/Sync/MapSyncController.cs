@@ -39,6 +39,7 @@ namespace CoopHead.Plugin.Sync
         {
             IsApplyingRemoteMapEvent = false;
             IsApplyingRemoteDialogue = false;
+            _dialogueLine = 0;
             _lastSpeechChoiceIndex = -1;
             LastSpeechChoiceCount = 0;
 
@@ -57,6 +58,7 @@ namespace CoopHead.Plugin.Sync
 
         public void ResetDialogueTracking()
         {
+            _dialogueLine = 0;
             _lastSpeechChoiceIndex = -1;
             LastSpeechChoiceCount = 0;
         }
@@ -105,18 +107,41 @@ namespace CoopHead.Plugin.Sync
             _session.Send(PacketType.MapStartUIAction, w, SendMode.Reliable);
         }
 
+        /// <summary>
+        /// Lines advanced in the current dialogue. Both players can press A on the same line; each continue
+        /// carries the line it advanced from, so the partner applies it only if it is still on that line.
+        /// Without this, two near-simultaneous presses advanced the dialogue twice on each machine.
+        /// </summary>
+        private int _dialogueLine;
+
+        public void ResetDialogueLine()
+        {
+            _dialogueLine = 0;
+        }
+
         public void SendDialogueContinue()
         {
-            SendDialoguePacket(DialogueActionContinue, -1);
+            OnDialogueContinued(DialogueActionContinue, -1);
         }
 
         public void SendDialogueContinueChoice(int choice)
         {
-            SendDialoguePacket(DialogueActionContinueChoice, choice);
+            OnDialogueContinued(DialogueActionContinueChoice, choice);
+        }
+
+        private void OnDialogueContinued(byte kind, int intArg)
+        {
+            int fromLine = _dialogueLine;
+            _dialogueLine++;
+            if (!IsApplyingRemoteDialogue)
+            {
+                SendDialoguePacket(kind, intArg, fromLine);
+            }
         }
 
         public void SendDialogueEnd()
         {
+            _dialogueLine = 0;
             SendDialoguePacket(DialogueActionEnd, 0);
         }
 
@@ -140,15 +165,16 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
-        private void SendDialoguePacket(byte kind, int intArg)
+        private void SendDialoguePacket(byte kind, int intArg, int fromLine = -1)
         {
             if (_session == null || !_session.IsActive || IsApplyingRemoteDialogue || IsApplyingRemoteMapEvent)
             {
                 return;
             }
-            PacketWriter w = new PacketWriter(8);
+            PacketWriter w = new PacketWriter(12);
             w.WriteByte(kind);
             w.WriteInt32(intArg);
+            w.WriteInt32(fromLine);
             _session.Send(PacketType.DialogueAction, w, SendMode.Reliable);
         }
 
@@ -258,6 +284,14 @@ namespace CoopHead.Plugin.Sync
         {
             byte kind = reader.ReadByte();
             int intArg = reader.ReadInt32();
+            int fromLine = reader.ReadInt32();
+
+            bool isContinue = kind == DialogueActionContinue || kind == DialogueActionContinueChoice;
+            if (isContinue && fromLine != _dialogueLine)
+            {
+                // We already advanced past that line ourselves (both players pressed A): don't skip another one.
+                return;
+            }
 
             IsApplyingRemoteDialogue = true;
             try

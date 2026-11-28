@@ -35,6 +35,7 @@ namespace CoopHead.Plugin.Session
         public PlayerId LocalPlayerId => IsHost ? PlayerId.PlayerOne : PlayerId.PlayerTwo;
         public PlayerId RemotePlayerId => IsHost ? PlayerId.PlayerTwo : PlayerId.PlayerOne;
         public int PingMs { get; private set; }
+        public bool EndedSessionWasGuest { get; private set; }
         public string PartnerName { get; private set; } = string.Empty;
         public string StatusMessage => !string.IsNullOrEmpty(_lastBannerMessage)
             ? _lastBannerMessage
@@ -338,6 +339,8 @@ namespace CoopHead.Plugin.Session
         private void EndSession(string reason, bool onlyIfActive)
         {
             bool wasActive = _handshakeComplete || IsTransportConnected;
+            // Read by OnSessionEnded handlers: a guest that was really playing goes back to the title screen.
+            EndedSessionWasGuest = _handshakeComplete && _transport != null && !_transport.IsHost;
             _handshakeComplete = false;
             _sentHandshake = false;
             PingMs = 0;
