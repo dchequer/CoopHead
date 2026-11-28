@@ -90,10 +90,40 @@ All notable changes, architecture decisions, and live co-op bug root cause analy
 
 ---
 
+### Overworld Interactions, Parry VFX, Equip UI & Exit/Disconnect Lock Fixes
+#### Root Cause Analysis
+1. **Missing Remote Parry Flash, SFX, & Hit-Freeze:**
+   - Snapshot animation updates (`SyncAnimator`) overwrote remote `"OnParry"` / Plane `"Parry"` triggers before the parry frame settled, while remote puppets skipped/desynced `AbstractParryEffect.OnCollision` and never replicated `AbstractParryEffect.hit_cr` (`PauseManager.Pause()` hit-stop, `sprites` glow activation, `spark` prefab spawn, `"player_parry"` SFX, `OnPaused`/`OnSuccess`/`OnUnpaused`/`OnEnd` hooks, `AbstractProjectile.OnParry`, or `ParrySwitch.OnParryPrePause`/`OnParryPostPause`).
+2. **Equip UI (`MapEquipUI`) Deadlock:**
+   - `AbstractEquipUI` extends `AbstractPauseGUI`, and `PauseSyncPatches` / `SceneSyncManager.OnPauseStateChanged` explicitly excluded `AbstractEquipUI`. Opening the equip menu kept Player Two in the overworld, blocking `AbstractEquipUI.Close()` (`playerOne.ReadyAndWaiting && playerTwo.ReadyAndWaiting`) indefinitely. Updating card slots remotely via `SaveSyncManager` also did not refresh `MapEquipUICardFront`.
+3. **Overworld Triggers, Mission Cards, Difficulty Selector & NPC Dialogues Unsynced:**
+   - `AbstractMapInteractiveEntity` activation (`MapLevelLoader`, `MapDialogueInteraction`, `MapShopLoader`, portals/NPCs) only fired locally, `Interactor.Both` gates checked remote `Rewired.Player(1)` held `Accept` input (always `false`), `AbstractMapSceneStartUI.GetButtonDown` read only the activator's `Rewired.Player`, and neither `MapDifficultySelectStartUI.Next` / `AbstractMapSceneStartUI.Out` nor `Dialoguer` / `SpeechBubble` choices (`ContinueDialogue`, `EndDialogue`, `currentChoiceIndex`) were networked.
+4. **Overworld Walking Animation Looping in Place:**
+   - `MapPlayerAnimationController` retains the last non-zero `axis` direction after stopping (`<state>k__BackingField == Idle`), so checking non-zero movement input in `ApplyMapAnimation()` kept playing `"Speed = 1"` while stationary.
+5. **Input Freeze on Exit to Title or Game Close:**
+   - Exiting to `scene_title` reset players cleanly, but `PlayerManagerPatches.Update_Prefix()` immediately forced `playerSlots[0..1].joinState = Joined` on the next frame before `StartScreen.loop_cr()` registered `OnPlayerJoinedEvent` and called `SetPlayerCanJoin(PlayerOne, true)`. On Guest, `GetPlayerInput_Prefix(PlayerOne)` also returned the empty `ReInput.players.GetPlayer(1)` on `scene_title` and `scene_slot_select`.
+   - Closing the game (`OnApplicationQuit`) dropped without sending `PacketType.Disconnect` or cleaning up active states on the surviving peer, leaving `SceneLoader` waiting behind an iris fadeout, `AbstractEquipUI` / remote pause / `AbstractMapSceneStartUI` bound or paused, or `PlayerManager.Update()` raising `ControllerDisconnectedPrompt`.
+
+#### Changes Implemented
+- **New Protocol Packets (`PacketType.cs`, `CoreProtocolTests.cs`):**
+  - Added `EquipStateChanged = 24`, `MapInteractiveActivated = 25`, `MapStartUIAction = 26`, `DialogueAction = 27`, and `ParryHit = 35`, with unit tests verifying distinct wire IDs and payload round-trips.
+- **Remote Parry Effects & Overworld Idle Fix (`PlayerSyncController.cs`, `PlayerSyncPatches.cs`, `GameAccess.cs`):**
+  - Carried `(MapAnimState == Idle ? false : true)` (`MapAnimState == Walk`) over `PlayerSnapshotData.Grounded` in `SendLocalMapSnapshot()` and applied it in `ApplyMapAnimation()`.
+  - Added `ParryEffectSyncPatches` (`OnCollision` prefix gating uncoordinated remote checks; `OnPaused` postfix emitting `SendParryHit`), `OnRemoteParryHit()`, `RemoteParryHitRoutine()`, `FindOrCreateParryEffect()`, `FindClosestComponent<T>()`, and `HoldRemoteAnimForParry()` (`0.24f` on `StartParry`, `pauseDuration + 0.12f` + `0.08f` around parry hit-freeze of `0.13875f` / `0.185f`).
+- **Equip Screen, Map Popups & Dialogue Sync (`MapSyncController.cs`, `CoopPlugin.cs`, `SceneSyncManager.cs`, `SceneSyncPatches.cs`, `SaveSyncManager.cs`):**
+  - Routed `AbstractEquipUI` pause/unpause events through `EquipStateChanged` (`BroadcastEquipState`, `OnEquipStateChanged`, `FindEquipUI`) and refreshed `MapEquipUICardFront` (`EquipCardFrontRefresh`) on `OnRemoteLoadoutChanged()`.
+  - Registered `MapSyncController` (`MapInteractiveActivated`, `MapStartUIAction`, `DialogueAction`) plus Harmony patches `MapInteractiveSyncPatches` (including `Interactor.Both` activation when `PlayerWithinDistance(0)` and `PlayerWithinDistance(1)`), `MapStartUISyncPatches` (local `LocalPlayerId` input routing), `MapDifficultyStartUISyncPatches`, `DialogueSyncPatches`, and `SpeechBubbleSyncPatches`.
+- **Clean Title Exit & Disconnect Recovery (`PlayerManagerPatches.cs`, `CoopSessionManager.cs`, `SceneSyncManager.cs`, `SceneSyncPatches.cs`, `MapSyncController.cs`):**
+  - Gated `PlayerManagerPatches.IsCoopGameplayAllowed()` on `PlayerData.inGame && !IsFrontendScene()`, preserving local `ReInput.players.GetPlayer(0)` input across frontend scenes on both Host and Guest.
+  - Added `ExitToTitleSyncHelper`, `LevelPauseExitSyncPatches`, and `MapDLCExitSyncPatches`, and cleared dialogue/popup/`inGame`/slot states on `"scene_title"` transitions in `SceneSyncManager.ExecuteTransitionLocally()`.
+  - Added `CoopSessionManager.OnApplicationQuit()` / `EndSession()`, `SceneSyncManager.OnSessionEnded()` barrier release & pause/equip teardown, `MapSyncController.OnSessionEnded()` prompt input rebind, and `PlayerManagerPatches.RestoreSinglePlayerInput()`.
+
+---
+
 ### Standalone WPF Installer & Test Suite
 - **Installer Engine & WPF UI** (`SteamLibraryLocator.cs`, `ModInstaller.cs`, `App.xaml`, `App.xaml.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `CoopHead.Installer.csproj`):
   - Auto-locates Cuphead via Windows Steam registry entries, `libraryfolders.vdf`, and `appmanifest_268910.acf` with a **Browse...** fallback.
   - Embeds `BepInEx_win_x64_5.4.23.6.zip`, `CoopHead.Plugin.dll`, and `CoopHead.Core.dll` into a single-file self-contained `dist\CoopHeadInstaller.exe`.
   - Fixed bottom button/tip cropping using `SizeToContent="Height"`, `WindowChrome` resizing, dark `CheckBox`/`ProgressBar` templates, per-directory `IsCupheadRunning(cupheadDir)` guard, config-preserving upgrades, clean uninstall, and `--self-check` automated layout & payload verification.
 - **Automated Unit Tests** (`CoreProtocolTests.cs`, `InstallerTests.cs`):
-  - `7/7` xUnit tests covering binary protocol + snapshot round-trip, reliable UDP retransmission under 25% simulated packet loss, snapshot interpolation, multi-chunk UTF-8 save reassembly, shared shop wallet rules, Steam VDF parsing, and config-preserving installer/uninstaller workflows.
+  - `9/9` xUnit tests covering binary protocol + snapshot + map/parry packet round-trips, reliable UDP retransmission under 25% simulated packet loss, snapshot interpolation, multi-chunk UTF-8 save reassembly, shared shop wallet rules, Steam VDF parsing, and config-preserving installer/uninstaller workflows.
