@@ -42,6 +42,12 @@ namespace CoopHead.Core.Installer
         public const string ManifestFileName = "coophead-manifest.json";
         public const string DefaultReleasesBaseUrl = "https://github.com/dchequer/CoopHead/releases";
 
+        public const string BepInExVersion = "5.4.23.6";
+        public const string BepInExWinX64ArchiveName = "BepInEx_win_x64_5.4.23.6.zip";
+        public const string BepInExWinX64Url = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip";
+        public const string BepInExWinX64Sha256 = "6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755";
+        public const long BepInExWinX64Size = 642076;
+
         public static readonly string[] RequiredFiles = { "CoopHead.Plugin.dll", "CoopHead.Core.dll" };
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
@@ -107,6 +113,107 @@ namespace CoopHead.Core.Installer
                 result[file.Name] = bytes;
             }
             return result;
+        }
+
+        public static string GetDefaultBepInExCacheDirectory()
+        {
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+            {
+                localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Path.GetTempPath();
+            }
+            return Path.Combine(localAppData, "CoopHead", "cache");
+        }
+
+        /// <summary>
+        /// Returns verified BepInEx 5.4.23.6 (win-x64) archive bytes from <paramref name="cacheDirectory"/>
+        /// when its SHA-256 matches, or downloads from GitHub, verifies SHA-256, and writes the cache atomically.
+        /// </summary>
+        public Task<byte[]> DownloadAndVerifyBepInExAsync(string? cacheDirectory = null, CancellationToken ct = default) =>
+            DownloadAndVerifyBepInExAsync(cacheDirectory, BepInExWinX64Url, BepInExWinX64Sha256, BepInExWinX64Size, ct);
+
+        internal async Task<byte[]> DownloadAndVerifyBepInExAsync(
+            string? cacheDirectory,
+            string url,
+            string expectedSha256,
+            long expectedSize = 0,
+            CancellationToken ct = default)
+        {
+            string resolvedCacheDir = string.IsNullOrWhiteSpace(cacheDirectory)
+                ? GetDefaultBepInExCacheDirectory()
+                : cacheDirectory;
+            string cachePath = Path.Combine(resolvedCacheDir, BepInExWinX64ArchiveName);
+
+            if (File.Exists(cachePath))
+            {
+                try
+                {
+                    byte[] cached = await File.ReadAllBytesAsync(cachePath, ct).ConfigureAwait(false);
+                    if ((expectedSize <= 0 || cached.LongLength == expectedSize) &&
+                        string.Equals(ComputeSha256(cached), expectedSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return cached;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Corrupt or unreadable cache entry: ignore and re-download.
+                }
+            }
+
+            using HttpResponseMessage response = await _http.GetAsync(url, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"Could not download {BepInExWinX64ArchiveName} ({(int)response.StatusCode}).");
+            }
+            byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+
+            if (expectedSize > 0 && bytes.LongLength != expectedSize)
+            {
+                throw new InvalidDataException(
+                    $"{BepInExWinX64ArchiveName}: size mismatch (expected {expectedSize}, got {bytes.LongLength}).");
+            }
+            string actualHash = ComputeSha256(bytes);
+            if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"{BepInExWinX64ArchiveName}: SHA-256 mismatch, download is corrupt or was tampered with.");
+            }
+
+            try
+            {
+                Directory.CreateDirectory(resolvedCacheDir);
+                string tempPath = Path.Combine(
+                    resolvedCacheDir,
+                    $"{BepInExWinX64ArchiveName}.{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    await File.WriteAllBytesAsync(tempPath, bytes, ct).ConfigureAwait(false);
+                    File.Move(tempPath, cachePath, overwrite: true);
+                }
+                finally
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        try { File.Delete(tempPath); } catch { }
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Cache persistence is best-effort.
+            }
+
+            return bytes;
         }
 
         public static UpdateManifest ParseManifest(string json)

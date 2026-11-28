@@ -185,5 +185,137 @@ namespace CoopHead.Tests
                 }
             }
         }
+
+        [Fact]
+        public void BepInExConstants_AreWellFormed()
+        {
+            Assert.Equal("5.4.23.6", PluginUpdater.BepInExVersion);
+            Assert.Equal("BepInEx_win_x64_5.4.23.6.zip", PluginUpdater.BepInExWinX64ArchiveName);
+            Assert.Equal(
+                "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip",
+                PluginUpdater.BepInExWinX64Url);
+            Assert.Equal(64, PluginUpdater.BepInExWinX64Sha256.Length);
+            Assert.Equal(642076, PluginUpdater.BepInExWinX64Size);
+            Assert.EndsWith(
+                Path.Combine("CoopHead", "cache"),
+                PluginUpdater.GetDefaultBepInExCacheDirectory(),
+                StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task DownloadAndVerifyBepInExAsync_DownloadsVerifiesSha256AndWritesCacheFile()
+        {
+            string cacheDir = Path.Combine(Path.GetTempPath(), "CoopHeadBepCacheTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                byte[] validZip = Encoding.UTF8.GetBytes("PK-fake-bepinex-win-x64-archive");
+                string expectedSha = PluginUpdater.ComputeSha256(validZip);
+                var handler = new FakeHandler();
+                handler.Routes[PluginUpdater.BepInExWinX64Url] = validZip;
+                var updater = new PluginUpdater(new HttpClient(handler), Base);
+
+                byte[] result = await updater.DownloadAndVerifyBepInExAsync(
+                    cacheDir,
+                    PluginUpdater.BepInExWinX64Url,
+                    expectedSha,
+                    validZip.Length);
+
+                Assert.Equal(validZip, result);
+                Assert.Single(handler.Requested);
+                Assert.Equal(PluginUpdater.BepInExWinX64Url, handler.Requested[0]);
+
+                string cachedPath = Path.Combine(cacheDir, PluginUpdater.BepInExWinX64ArchiveName);
+                Assert.True(File.Exists(cachedPath));
+                Assert.Equal(validZip, File.ReadAllBytes(cachedPath));
+                Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp"));
+            }
+            finally
+            {
+                if (Directory.Exists(cacheDir))
+                {
+                    Directory.Delete(cacheDir, recursive: true);
+                }
+            }
+        }
+
+        [Fact]
+        public async Task DownloadAndVerifyBepInExAsync_RejectsTamperedResponseAndDoesNotCacheIt()
+        {
+            string cacheDir = Path.Combine(Path.GetTempPath(), "CoopHeadBepCacheTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                byte[] tamperedZip = new byte[PluginUpdater.BepInExWinX64Size];
+                tamperedZip[0] = (byte)'X';
+                var handler = new FakeHandler();
+                handler.Routes[PluginUpdater.BepInExWinX64Url] = tamperedZip;
+                var updater = new PluginUpdater(new HttpClient(handler), Base);
+
+                await Assert.ThrowsAsync<InvalidDataException>(() => updater.DownloadAndVerifyBepInExAsync(cacheDir));
+
+                string cachedPath = Path.Combine(cacheDir, PluginUpdater.BepInExWinX64ArchiveName);
+                Assert.False(File.Exists(cachedPath));
+                if (Directory.Exists(cacheDir))
+                {
+                    Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp"));
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(cacheDir))
+                {
+                    Directory.Delete(cacheDir, recursive: true);
+                }
+            }
+        }
+
+        [Fact]
+        public async Task DownloadAndVerifyBepInExAsync_ReusesValidCacheOfflineAndReplacesCorruptCache()
+        {
+            string cacheDir = Path.Combine(Path.GetTempPath(), "CoopHeadBepCacheTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(cacheDir);
+                byte[] validZip = Encoding.UTF8.GetBytes("PK-valid-cached-bepinex-zip");
+                string expectedSha = PluginUpdater.ComputeSha256(validZip);
+                string cachedPath = Path.Combine(cacheDir, PluginUpdater.BepInExWinX64ArchiveName);
+                File.WriteAllBytes(cachedPath, validZip);
+
+                // Offline handler (no routes): valid cache must be returned with zero HTTP calls.
+                var offlineHandler = new FakeHandler();
+                var offlineUpdater = new PluginUpdater(new HttpClient(offlineHandler), Base);
+                byte[] fromCache = await offlineUpdater.DownloadAndVerifyBepInExAsync(
+                    cacheDir,
+                    PluginUpdater.BepInExWinX64Url,
+                    expectedSha,
+                    validZip.Length);
+                Assert.Equal(validZip, fromCache);
+                Assert.Empty(offlineHandler.Requested);
+
+                // Corrupt cache of the exact expected length must be ignored and overwritten on download.
+                byte[] corruptZip = (byte[])validZip.Clone();
+                corruptZip[^1] ^= 0xFF;
+                File.WriteAllBytes(cachedPath, corruptZip);
+
+                var onlineHandler = new FakeHandler();
+                onlineHandler.Routes[PluginUpdater.BepInExWinX64Url] = validZip;
+                var onlineUpdater = new PluginUpdater(new HttpClient(onlineHandler), Base);
+                byte[] repaired = await onlineUpdater.DownloadAndVerifyBepInExAsync(
+                    cacheDir,
+                    PluginUpdater.BepInExWinX64Url,
+                    expectedSha,
+                    validZip.Length);
+                Assert.Equal(validZip, repaired);
+                Assert.Single(onlineHandler.Requested);
+                Assert.Equal(validZip, File.ReadAllBytes(cachedPath));
+                Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp"));
+            }
+            finally
+            {
+                if (Directory.Exists(cacheDir))
+                {
+                    Directory.Delete(cacheDir, recursive: true);
+                }
+            }
+        }
     }
 }

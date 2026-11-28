@@ -69,12 +69,15 @@ namespace CoopHead.Installer
                         }
                     }
 
-                    ModInstallerPayloads payloads = CoopHead.Installer.MainWindow.LoadEmbeddedPayloads();
+                    if (PluginUpdater.BepInExWinX64Sha256.Length != 64)
+                    {
+                        throw new InvalidOperationException($"Invalid BepInEx SHA-256 constant length: {PluginUpdater.BepInExWinX64Sha256.Length}");
+                    }
                     string detected = SteamLibraryLocator.FindCupheadDirectory();
                     InstallStatus status = ModInstaller.Inspect(detected);
 
                     win.Close();
-                    string summary = $"SELF-CHECK OK | Win={win.ActualWidth:F0}x{win.ActualHeight:F0} | BarBottom={barBottom:F1} TipTop={tipTop:F1} BtnBottom={btnBottom:F1} | Card={card.Left:F0},{card.Top:F0} {card.Width:F0}x{card.Height:F0} HitTest=OK | Path={detected} | Valid={status.IsValidGameDirectory} | Bep={status.IsBepInExInstalled} | Mod={status.IsCoopHeadInstalled} ({status.InstalledPluginVersion}) | Zip={payloads.BepInExZipBytes.Length} | Plugin={payloads.CoopHeadPluginDllBytes.Length} | Core={payloads.CoopHeadCoreDllBytes.Length}";
+                    string summary = $"SELF-CHECK OK | Win={win.ActualWidth:F0}x{win.ActualHeight:F0} | BarBottom={barBottom:F1} TipTop={tipTop:F1} BtnBottom={btnBottom:F1} | Card={card.Left:F0},{card.Top:F0} {card.Width:F0}x{card.Height:F0} HitTest=OK | Path={detected} | Valid={status.IsValidGameDirectory} | Bep={status.IsBepInExInstalled} | Mod={status.IsCoopHeadInstalled} ({status.InstalledPluginVersion}) | BepSha={PluginUpdater.BepInExWinX64Sha256[..8]}";
                     Console.WriteLine(summary);
                     Shutdown(0);
                 }

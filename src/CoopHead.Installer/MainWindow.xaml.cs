@@ -202,7 +202,7 @@ namespace CoopHead.Installer
             else if (status.IsCoopHeadInstalled)
             {
                 VersionBadgeText.Text = "v" + PluginUpdater.TrimBuildMetadata(status.InstalledPluginVersion);
-                VersionBadge.ToolTip = "Installed plugin (bundled build)\nLauncher v" + InstallerVersion;
+                VersionBadge.ToolTip = "Installed plugin (local build)\nLauncher v" + InstallerVersion;
             }
             else
             {
@@ -407,7 +407,9 @@ namespace CoopHead.Installer
                 SetBanner(BannerKind.Warn, Icons.Download, "READY TO INSTALL",
                     latestLabel != null
                         ? $"Installs {(status.IsBepInExInstalled ? string.Empty : "BepInEx and ")}CoopHead {latestLabel}."
-                        : $"Installs {(status.IsBepInExInstalled ? string.Empty : "BepInEx and ")}the bundled CoopHead build (offline).",
+                        : _isCheckingUpdates
+                            ? "Checking GitHub for the latest CoopHead release..."
+                            : "Connect to the internet to install BepInEx and CoopHead.",
                     releaseTip);
             }
             else if (_isCheckingUpdates)
@@ -453,37 +455,41 @@ namespace CoopHead.Installer
         // ===================== Actions =====================
 
         /// <summary>
-        /// Installs the newest published plugin build. Falls back to the build bundled inside this exe only
-        /// when GitHub is unreachable AND CoopHead is not installed yet (never downgrades an existing install).
+        /// Downloads and installs the newest published CoopHead release (and BepInEx 5.4.23.6 if needed).
         /// </summary>
         private async Task InstallLatestAsync(string dir, bool forceBep)
         {
             Action<int, string> progress = (pct, msg) => Dispatcher.Invoke(() => SetProgress(pct, msg));
-            ModInstallerPayloads bundled = LoadEmbeddedPayloads();
 
             SetProgress(5, "Checking GitHub for the latest CoopHead release...");
             UpdateManifest? manifest = await CheckForUpdatesAsync();
 
             if (manifest == null)
             {
-                if (ModInstaller.Inspect(dir).IsCoopHeadInstalled)
-                {
-                    throw new InvalidOperationException(
-                        "Could not reach GitHub to download the latest CoopHead build: " + _updateCheckError +
-                        "\nYour current installation was left untouched.");
-                }
-                SetProgress(10, "GitHub unreachable, installing the bundled CoopHead build...");
-                await Task.Run(() => ModInstaller.Install(dir, bundled, forceBep, progress));
-                return;
+                string reason = string.IsNullOrWhiteSpace(_updateCheckError) ? "offline" : _updateCheckError;
+                string suffix = ModInstaller.Inspect(dir).IsCoopHeadInstalled
+                    ? "\nYour current installation was left untouched."
+                    : "\nConnect to the internet and try again.";
+                throw new InvalidOperationException(
+                    $"Could not reach GitHub to download the latest CoopHead build: {reason}{suffix}");
+            }
+
+            bool needsBepInEx = !ModInstaller.Inspect(dir).IsBepInExInstalled || forceBep;
+            byte[] bepInExZipBytes = Array.Empty<byte>();
+            if (needsBepInEx)
+            {
+                SetProgress(10, $"Downloading BepInEx {PluginUpdater.BepInExVersion} (x64)...");
+                bepInExZipBytes = await _updater.DownloadAndVerifyBepInExAsync();
             }
 
             int total = Math.Max(1, manifest.Files.Count);
+            int downloadStart = needsBepInEx ? 20 : 10;
             Dictionary<string, byte[]> files = await _updater.DownloadFilesAsync(
                 manifest,
                 // DownloadFilesAsync resumes on thread-pool threads (ConfigureAwait(false)), so marshal to the UI.
-                (i, msg) => Dispatcher.Invoke(() => SetProgress(10 + (50 * i / total), msg)));
+                (i, msg) => Dispatcher.Invoke(() => SetProgress(downloadStart + ((60 - downloadStart) * i / total), msg)));
 
-            await Task.Run(() => ModInstaller.Install(dir, bundled.BepInExZipBytes, files, manifest, forceBep, progress));
+            await Task.Run(() => ModInstaller.Install(dir, bepInExZipBytes, files, manifest, forceBep, progress));
         }
 
         private void Primary_Click(object sender, RoutedEventArgs e)
@@ -676,31 +682,6 @@ namespace CoopHead.Installer
             {
                 SetBanner(BannerKind.Busy, Icons.Dots, _busyTitle, message);
             }
-        }
-
-        // ===================== Embedded payloads =====================
-
-        internal static ModInstallerPayloads LoadEmbeddedPayloads()
-        {
-            return new ModInstallerPayloads
-            {
-                BepInExZipBytes = ReadResource("CoopHead.Installer.Payloads.BepInEx_win_x64_5.4.23.6.zip"),
-                CoopHeadPluginDllBytes = ReadResource("CoopHead.Installer.Payloads.CoopHead.Plugin.dll"),
-                CoopHeadCoreDllBytes = ReadResource("CoopHead.Installer.Payloads.CoopHead.Core.dll")
-            };
-        }
-
-        private static byte[] ReadResource(string resourceName)
-        {
-            Assembly asm = Assembly.GetExecutingAssembly();
-            using Stream? stream = asm.GetManifestResourceStream(resourceName);
-            if (stream == null)
-            {
-                throw new InvalidOperationException("Missing embedded resource: " + resourceName);
-            }
-            using var ms = new MemoryStream();
-            stream.CopyTo(ms);
-            return ms.ToArray();
         }
     }
 }
