@@ -96,10 +96,7 @@ namespace CoopHead.Installer
             UpdateManifest? installed = status.IsCoopHeadInstalled ? status.InstalledManifest : null;
             if (installed != null)
             {
-                string date = installed.PublishedUtc == default
-                    ? string.Empty
-                    : " · " + installed.PublishedUtc.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture);
-                VersionBadgeText.Text = "v" + PluginUpdater.TrimBuildMetadata(installed.Version) + date;
+                VersionBadgeText.Text = "v" + PluginUpdater.FormatBuildLabel(installed);
                 VersionBadge.ToolTip = "Installed CoopHead plugin\n" + Describe(installed) + "\n\nInstaller v" + InstallerVersion;
             }
             else if (status.IsCoopHeadInstalled)
@@ -248,17 +245,17 @@ namespace CoopHead.Installer
                 if (!status.IsValidGameDirectory || !status.IsCoopHeadInstalled)
                 {
                     brush = "TextMuted";
-                    text = $"Latest build: {latest}. Downloaded on install.";
+                    text = $"Latest version: v{latest}. Downloaded on install.";
                 }
                 else if (updateAvailable)
                 {
                     brush = "StatusWarn";
-                    text = $"Update available: {latest}. Applied on Update or Launch.";
+                    text = $"Update available: v{latest}. Applied on Update or Launch.";
                 }
                 else
                 {
                     brush = "StatusGood";
-                    text = $"Up to date ({latest}).";
+                    text = $"Up to date (v{latest}).";
                 }
             }
 

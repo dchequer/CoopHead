@@ -54,8 +54,11 @@ gh pr create --base master
 ## Releasing
 
 1. Merge the PRs that should ship into `master`.
-2. From an up-to-date `master`, run `.\scripts\publish-update.ps1 -Notes "..."`. This publishes a GitHub Release that every installer downloads on Update or Launch.
-3. Only rebuild and redistribute `CoopHeadInstaller.exe` (`.\scripts\build-installer.ps1`) when the installer itself changed (`launcher/` work, or a BepInEx version change).
+2. From an up-to-date `master`, run `.\scripts\publish-update.ps1 -Notes "..."`.
+   - The version bumps by itself from the latest `vX.Y.Z` release: `0.1.0` → `0.1.1` → `0.1.2`. Use `-Version 0.2.0` for bigger jumps.
+   - It publishes **CoopHead X.Y.Z** (tag `vX.Y.Z`) with the plugin DLLs, `coophead-manifest.json` (what installers auto-download on Update or Launch) and **`CoopHead-X.Y.Z.zip`**: `CoopHeadInstaller.exe` plus the double-click two-window test, ready to share with testers.
+   - `-DryRun` builds everything into `dist\update\` without publishing.
+3. Testers download `CoopHead-X.Y.Z.zip` from the Releases page. People who already have the installer get plugin updates automatically. A new installer exe only matters for `launcher/` changes, and it ships inside the zip anyway.
 
 ## Build & test
 

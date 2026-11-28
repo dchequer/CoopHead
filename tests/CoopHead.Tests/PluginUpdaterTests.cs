@@ -121,17 +121,17 @@ namespace CoopHead.Tests
         }
 
         [Fact]
-        public void FormatBuildLabel_DropsMetadataAndShowsDate()
+        public void FormatBuildLabel_ShowsOnlyTheReleaseVersion()
         {
-            var m = new UpdateManifest
+            var legacy = new UpdateManifest
             {
                 Version = "0.1.0+20261128.0057.994da8e",
                 PublishedUtc = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc)
             };
-            string label = PluginUpdater.FormatBuildLabel(m);
-            Assert.StartsWith("0.1.0 · Nov 2", label);
-            Assert.EndsWith(", 2026", label);
-            Assert.DoesNotContain("994da8e", label);
+            Assert.Equal("0.1.0", PluginUpdater.FormatBuildLabel(legacy));
+
+            var release = new UpdateManifest { Version = "0.1.1", PublishedUtc = DateTime.UtcNow };
+            Assert.Equal("0.1.1", PluginUpdater.FormatBuildLabel(release));
 
             Assert.Equal("0.2.0", PluginUpdater.FormatBuildLabel(new UpdateManifest { Version = "0.2.0" }));
             Assert.Equal("1.0.0", PluginUpdater.TrimBuildMetadata("1.0.0"));
