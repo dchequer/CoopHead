@@ -16,7 +16,7 @@ namespace CoopHead.Core.Installer
         public bool IsCoopHeadInstalled { get; set; }
         public bool IsGameRunning { get; set; }
         public string InstalledPluginVersion { get; set; } = string.Empty;
-        /// <summary>Manifest of the release build last installed (null when unknown or the bundled build).</summary>
+        /// <summary>Manifest of the release build last installed (null when unknown or a local build).</summary>
         public UpdateManifest? InstalledManifest { get; set; }
     }
 
@@ -141,7 +141,7 @@ namespace CoopHead.Core.Installer
             }
         }
 
-        /// <summary>Installs BepInEx (if needed) and the plugin build bundled inside the installer exe.</summary>
+        /// <summary>Installs BepInEx (if needed) and the given plugin payload bytes.</summary>
         public static void Install(
             string cupheadDir,
             ModInstallerPayloads payloads,
@@ -150,7 +150,7 @@ namespace CoopHead.Core.Installer
         {
             if (payloads.CoopHeadPluginDllBytes.Length == 0 || payloads.CoopHeadCoreDllBytes.Length == 0)
             {
-                throw new InvalidOperationException("Embedded CoopHead plugin payloads are missing.");
+                throw new InvalidOperationException("CoopHead plugin payloads are missing.");
             }
 
             var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
@@ -201,7 +201,7 @@ namespace CoopHead.Core.Installer
             {
                 if (bepInExZipBytes.Length == 0)
                 {
-                    throw new InvalidOperationException("Embedded BepInEx archive is missing.");
+                    throw new InvalidOperationException("BepInEx archive is missing.");
                 }
 
                 onProgress?.Invoke(20, "Installing BepInEx 5 (x64) mod loader...");
@@ -249,7 +249,7 @@ namespace CoopHead.Core.Installer
             }
             else if (File.Exists(installedManifestPath))
             {
-                // Bundled build installed: the old release record no longer describes these files.
+                // Unmanifested build installed: the old release record no longer describes these files.
                 File.Delete(installedManifestPath);
             }
 

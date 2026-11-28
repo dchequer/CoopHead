@@ -27,4 +27,8 @@
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
+    <InternalsVisibleTo Include="CoopHead.Tests" />
+  </ItemGroup>
 </Project>

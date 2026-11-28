@@ -44,11 +44,12 @@ The macOS game folder contains `Cuphead.app`; `CupheadDir` points to its **paren
 
 The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. The WPF installer and release publishing scripts remain Windows-only workflows (`scripts/windows/`); the macOS path above installs BepInEx directly and builds the same plugin DLLs locally.
 
-### Building the Standalone Installer (Windows)
+### Building the Installer (Windows)
 ```powershell
-.\scripts\windows\build-installer.ps1
+.\scripts\windows\build-installer.ps1             # builds plugin + tests + installer
+.\scripts\windows\build-installer.ps1 -SkipPlugin # builds installer standalone (no Cuphead DLLs needed)
 ```
-Outputs a self-contained single-file `dist\CoopHeadInstaller.exe` with BepInEx `5.4.23.6` (x64) and the CoopHead plugin embedded inside. Your friend can just run `CoopHeadInstaller.exe` and click **Install CoopHead**.
+Outputs a compact framework-dependent single-file `dist\CoopHeadInstaller.exe` (`.NET 9` WPF; Windows automatically prompts to install the `.NET 9 Desktop Runtime` if missing). On **Install CoopHead**, the installer downloads BepInEx `5.4.23.6` (x64) and the latest CoopHead release on demand with SHA-256 verification, caching the BepInEx archive in `%LOCALAPPDATA%\CoopHead\cache` for offline repairs/reinstalls.
 
 ### Shipping Plugin Updates (Windows, no new installer needed)
 ```powershell
@@ -57,7 +58,7 @@ git push
 ```
 Builds the plugin, runs the tests and publishes a GitHub Release (marked *latest*) containing `CoopHead.Plugin.dll`, `CoopHead.Core.dll` and `coophead-manifest.json` (version, tag, SHA-256 per file). Requires the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`). Use `-DryRun` to only build the files into `dist\update\`.
 
-The installer checks `releases/latest` on startup, and both **Install/Update** and **Launch Cuphead** download and apply the newest build (hash-verified) before the game starts. If GitHub is unreachable, a fresh install falls back to the plugin bundled in the exe; an existing installation is never downgraded. A new installer exe is only needed when the installer itself (UI / BepInEx version) changes.
+The installer checks `releases/latest` on startup, and both **Install/Update** and **Launch Cuphead** download and apply the newest build (hash-verified) before the game starts. An internet connection is required for a fresh install or update; if GitHub is unreachable, an existing installation is never modified or downgraded. A new installer exe is only needed when the installer itself (UI / BepInEx version) changes.
 
 ## Playing
 - **Steam P2P:** Launch Cuphead with BepInEx installed, press `F9` to toggle the CoopHead overlay, click **Host Steam P2P Lobby** -> **Invite Friend (Steam Overlay)** (or share the Lobby ID).
