@@ -208,7 +208,9 @@ jobs:
                       "`CoopHeadInstaller.exe` was built standalone, while `CoopHead.Plugin.dll`, "
                       "`CoopHead.Core.dll`, `coophead-manifest.json`, and `CoopHead-" + version + ".zip` "
                       "were skipped because Cuphead `Managed/` assemblies (`CUPHEAD_MANAGED_ZIP_B64` secret "
-                      "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Upload plugin assets before publishing if updating the plugin."
+                      "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Before publishing, run "
+                      "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on a PC with Cuphead: "
+                      "it uploads the plugin files and removes this note. Without them, launchers cannot find updates."
                   )
               else:
                   parts.append(
@@ -216,7 +218,9 @@ jobs:
                       "Cuphead `Managed/` assemblies are not in git, and neither `CUPHEAD_MANAGED_ZIP_B64`, "
                       "`ENABLE_PLUGIN_RELEASE`, nor `PLUGIN_RUNNER` is configured yet. "
                       "Upload `CoopHead.Plugin.dll`, `CoopHead.Core.dll`, `coophead-manifest.json`, "
-                      "`CoopHeadInstaller.exe`, and `CoopHead-" + version + ".zip` manually (or configure `CUPHEAD_MANAGED_ZIP_B64`) before publishing."
+                      "`CoopHeadInstaller.exe`, and `CoopHead-" + version + ".zip` before publishing: run "
+                      "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on a PC with Cuphead "
+                      "(or configure `CUPHEAD_MANAGED_ZIP_B64`). It also removes this note."
                   )
 
           pathlib.Path("release-notes.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
