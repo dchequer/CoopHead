@@ -46,6 +46,26 @@ namespace CoopHead.Plugin.Patches
             }
         }
 
+        // Diagnostics: a guest once reached the house after the tutorial with no players on screen.
+        [HarmonyPatch("CreatePlayers")]
+        [HarmonyPostfix]
+        private static void CreatePlayers_Postfix()
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive)
+            {
+                AbstractPlayerController p1 = PlayerManager.GetPlayer(PlayerId.PlayerOne);
+                AbstractPlayerController p2 = PlayerManager.GetPlayer(PlayerId.PlayerTwo);
+                session.Log?.LogInfo("Players created in " + SceneLoader.SceneName + ": P1=" + Describe(p1) + ", P2=" + Describe(p2)
+                    + ", multiplayer=" + PlayerManager.Multiplayer);
+            }
+        }
+
+        private static string Describe(AbstractPlayerController p)
+        {
+            return p == null ? "missing" : (p.gameObject.activeInHierarchy ? "active" : "inactive");
+        }
+
         [HarmonyPatch("zHack_OnStateChanged")]
         [HarmonyPostfix]
         private static void StateChanged_Postfix()

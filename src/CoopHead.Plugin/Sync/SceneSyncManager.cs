@@ -18,6 +18,8 @@ namespace CoopHead.Plugin.Sync
         private System.Action _pendingExecute;
         private bool _remoteConfirmAny;
         private bool _remoteConfirmAction;
+        private float _remoteConfirmAt = -100f;
+        private const float RemoteConfirmLifetimeSec = 3f;
 
         // Level start barrier: each machine freezes a freshly loaded level (Time.timeScale = 0; the game
         // never touches timeScale itself) until both players have loaded it, then the host starts both.
@@ -28,6 +30,9 @@ namespace CoopHead.Plugin.Sync
         private string _levelBarrierScene = string.Empty;
         private float _levelBarrierStart;
         private string _partnerLevelReadyScene;
+        private string _lastStartedScene;
+        private float _nextReadyResend;
+        private const float ReadyResendSec = 2f;
 
         /// <summary>True while this machine waits for the partner to finish loading the level.</summary>
         public static bool IsWaitingForPartner => Instance != null && Instance._levelBarrierActive;
@@ -143,8 +148,11 @@ namespace CoopHead.Plugin.Sync
             _levelBarrierActive = true;
             _levelBarrierScene = SceneLoader.SceneName ?? string.Empty;
             _levelBarrierStart = Time.realtimeSinceStartup;
+            _nextReadyResend = Time.realtimeSinceStartup + ReadyResendSec;
             Time.timeScale = 0f;
-            _session.Log?.LogInfo("Level " + _levelBarrierScene + " loaded; waiting for partner.");
+            PlayerData data = PlayerData.Data;
+            _session.Log?.LogInfo("Level " + _levelBarrierScene + " loaded; waiting for partner. (tutorialDone="
+                + (data != null && data.IsTutorialCompleted) + ", inGame=" + PlayerData.inGame + ")");
             SendLevelStartSync(LevelSyncReady, _levelBarrierScene);
             TryHostStartLevel();
         }
@@ -165,6 +173,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
             _partnerLevelReadyScene = null;
+            _lastStartedScene = _levelBarrierScene;
             SendLevelStartSync(LevelSyncGo, _levelBarrierScene);
             ReleaseLevelBarrier("both players ready");
         }
@@ -175,6 +184,13 @@ namespace CoopHead.Plugin.Sync
             string scene = reader.ReadString() ?? string.Empty;
             if (kind == LevelSyncReady && _session.IsHost)
             {
+                if (!_levelBarrierActive && string.Equals(scene, _lastStartedScene, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    // We already started this level (e.g. our "go" got lost or we timed out): start the guest too.
+                    _session.Log?.LogInfo("Guest is still waiting in " + scene + "; resending start.");
+                    SendLevelStartSync(LevelSyncGo, scene);
+                    return;
+                }
                 _partnerLevelReadyScene = scene;
                 TryHostStartLevel();
             }
@@ -203,7 +219,17 @@ namespace CoopHead.Plugin.Sync
             {
                 _session.Log?.LogWarning("Partner did not finish loading " + _levelBarrierScene + " in "
                     + LevelBarrierTimeoutSec + " s; starting anyway.");
+                if (_session.IsHost)
+                {
+                    _lastStartedScene = _levelBarrierScene;
+                }
                 ReleaseLevelBarrier("timeout");
+            }
+            else if (_levelBarrierActive && Time.realtimeSinceStartup >= _nextReadyResend && _session != null && _session.IsActive)
+            {
+                // Repeat "ready" in case it crossed a reconnect or the host had already moved on.
+                _nextReadyResend = Time.realtimeSinceStartup + ReadyResendSec;
+                SendLevelStartSync(LevelSyncReady, _levelBarrierScene);
             }
 
             if (_returnGuestToTitle && !SceneLoader.CurrentlyLoading)
@@ -264,6 +290,12 @@ namespace CoopHead.Plugin.Sync
 
                 int seed = UnityEngine.Random.Range(int.MinValue, int.MaxValue);
                 BroadcastAndExecute(kind, sceneName, enumValue, transStart, transEnd, icon, isGauntlet, gauntletComplete, levelMode, seed);
+            }
+            else if (IsMenuScene(SceneLoader.SceneName))
+            {
+                // Only the host starts the game or picks the save; a guest doing it loaded the host into a
+                // half-initialised game. The guest follows the host's transitions instead.
+                _session.Log?.LogInfo("Guest tried to leave " + SceneLoader.SceneName + "; only the host can start the game.");
             }
             else
             {
@@ -420,8 +452,9 @@ namespace CoopHead.Plugin.Sync
             bool gauntletComplete = reader.ReadBool();
             byte levelMode = reader.ReadByte();
 
-            if (SceneLoader.CurrentlyLoading)
+            if (SceneLoader.CurrentlyLoading || IsMenuScene(SceneLoader.SceneName))
             {
+                // Ignore guest requests from the title/save menus (older guests may still send them).
                 return;
             }
 
@@ -463,18 +496,68 @@ namespace CoopHead.Plugin.Sync
             run();
         }
 
+        /// <summary>Title and save-slot menus, where only the host may start the game.</summary>
+        public static bool IsMenuScene(string sceneName)
+        {
+            return string.Equals(sceneName, "scene_title", System.StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sceneName, "scene_slot_select", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The guest is connected and sitting in the menus waiting for the host to start.</summary>
+        public static bool IsGuestWaitingInMenus
+        {
+            get
+            {
+                CoopSessionManager session = CoopSessionManager.Instance;
+                return session != null && session.IsActive && !session.IsHost && IsMenuScene(SceneLoader.SceneName);
+            }
+        }
+
         /// <summary>Win screen: a press by either player counts for both (see AnyPlayerInputPatches).</summary>
         public static bool IsSharedConfirmScene()
         {
             return string.Equals(SceneLoader.SceneName, "scene_win", System.StringComparison.OrdinalIgnoreCase);
         }
 
+        public enum SharedInputMode
+        {
+            /// <summary>Normal input.</summary>
+            None,
+            /// <summary>Win screen: either player's press advances both screens.</summary>
+            Both,
+            /// <summary>Map popups and dialogues: only the host's presses count, mirrored to the guest.</summary>
+            HostOnly
+        }
+
+        /// <summary>True while a map notification (coins, new super, tooltip...) waits for a button.</summary>
+        public static bool IsMapNotificationShowing =>
+            Map.Current != null && MapEventNotification.Current != null && MapEventNotification.Current.showing;
+
+        public static SharedInputMode CurrentSharedInputMode()
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive)
+            {
+                return SharedInputMode.None;
+            }
+            if (IsSharedConfirmScene())
+            {
+                return SharedInputMode.Both;
+            }
+            bool dialogueOpen = Map.Current != null && GameAccess.DialoguerCurrentDialogue?.GetValue(null) != null;
+            return IsMapNotificationShowing || dialogueOpen ? SharedInputMode.HostOnly : SharedInputMode.None;
+        }
+
+        private int _lastConfirmFrame = -1;
+
         public void SendSharedConfirm(SharedConfirmKind kind)
         {
-            if (_session == null || !_session.IsActive)
+            // Several reads of the same press in one frame (a popup checks it per flag) send it once.
+            if (_session == null || !_session.IsActive || _lastConfirmFrame == Time.frameCount)
             {
                 return;
             }
+            _lastConfirmFrame = Time.frameCount;
             PacketWriter w = new PacketWriter(4);
             w.WriteByte((byte)kind);
             w.WriteString(SceneLoader.SceneName ?? string.Empty);
@@ -483,6 +566,13 @@ namespace CoopHead.Plugin.Sync
 
         public bool ConsumeRemoteConfirm(SharedConfirmKind kind)
         {
+            // A press that arrives while nothing here is waiting for it must not close a later popup.
+            if (Time.realtimeSinceStartup - _remoteConfirmAt > RemoteConfirmLifetimeSec)
+            {
+                _remoteConfirmAny = false;
+                _remoteConfirmAction = false;
+                return false;
+            }
             if (kind == SharedConfirmKind.Action && _remoteConfirmAction)
             {
                 _remoteConfirmAction = false;
@@ -511,6 +601,7 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
+            _remoteConfirmAt = Time.realtimeSinceStartup;
             if (kind == SharedConfirmKind.Action)
             {
                 _remoteConfirmAction = true;
@@ -541,6 +632,7 @@ namespace CoopHead.Plugin.Sync
             ClearSharedConfirms();
             // A "ready" from the previous load must not start the next one (e.g. retrying the same boss).
             _partnerLevelReadyScene = null;
+            _lastStartedScene = null;
             ReleaseLevelBarrier("new transition");
 
             if (PauseManager.state == PauseManager.State.Paused)

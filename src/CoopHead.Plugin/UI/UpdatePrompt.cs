@@ -199,6 +199,8 @@ namespace CoopHead.Plugin.UI
             string lobby = !string.IsNullOrEmpty(_lobbyToRejoin) ? _lobbyToRejoin : CoopSessionManager.Instance?.LastJoinedLobbyCode;
             if (!string.IsNullOrEmpty(lobby))
             {
+                // The restarted game picks this up (CoopSessionManager) and rejoins the invite's lobby.
+                CoopSessionManager.WritePendingLobby(lobby);
                 args += " --connect-lobby " + lobby;
             }
             try
