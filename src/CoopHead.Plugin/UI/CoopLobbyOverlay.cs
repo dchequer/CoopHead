@@ -172,7 +172,7 @@ namespace CoopHead.Plugin.UI
             {
                 string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
                 GUIContent wait = new GUIContent(guestInMenus
-                    ? "Connected. Waiting for " + partner + " (host) to start the game..."
+                    ? "Connected. " + partner + " (host) picks the save and starts the game."
                     : "Waiting for " + partner + " to load...");
                 Vector2 size = _pillStyle.CalcSize(wait);
                 GUI.Box(new Rect((Screen.width - size.x) / 2f, Screen.height * 0.75f, size.x, size.y), wait, _pillStyle);

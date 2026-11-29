@@ -177,6 +177,9 @@ namespace CoopHead.Plugin
         public static readonly MethodInfo PlaneStartSuper = AccessTools.Method(typeof(PlanePlayerWeaponManager), "StartSuper");
 
         public static readonly MethodInfo LevelStartParry = AccessTools.Method(typeof(LevelPlayerParryController), "StartParry");
+        // A local parry raises LevelPlayerMotor.OnParryEvent: the parry controller AND the animation (spin) listen to it.
+        public static readonly FieldInfo LevelMotorParryEvent = AccessTools.Field(typeof(LevelPlayerMotor), "OnParryEvent");
+        public static readonly PropertyInfo LevelMotorParrying = AccessTools.Property(typeof(LevelPlayerMotor), "Parrying");
         public static readonly MethodInfo PlaneStartParry = AccessTools.Method(typeof(PlanePlayerParryController), "StartParry");
         public static readonly FieldInfo LevelParryCtrlEffect = AccessTools.Field(typeof(LevelPlayerParryController), "effect");
         public static readonly FieldInfo PlaneParryCtrlEffect = AccessTools.Field(typeof(PlanePlayerParryController), "effect");

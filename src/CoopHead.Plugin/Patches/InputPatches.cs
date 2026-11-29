@@ -105,7 +105,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = !GuestBlockedByHostOnly() && p.GetButton((int)button);
+            __result = p.GetButton((int)button);
             return false;
         }
 
@@ -119,7 +119,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = HostOnlyButton(p.GetButtonDown((int)button));
+            __result = SharedPopupButton(p.GetButtonDown((int)button));
             return false;
         }
 
@@ -133,7 +133,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = !GuestBlockedByHostOnly() && p.GetButtonUp((int)button);
+            __result = p.GetButtonUp((int)button);
             return false;
         }
 
@@ -152,35 +152,16 @@ namespace CoopHead.Plugin.Patches
         }
 
         /// <summary>
-        /// On the win screen a confirm from either player advances both screens: local presses are sent to
-        /// the partner and the partner's presses are replayed here as if pressed locally.
+        /// Win screen and map popups: a press from either player counts on both screens. Local presses are
+        /// sent to the partner and the partner's presses are replayed here as if pressed locally.
         /// </summary>
         private static bool SharePress(bool localPressed, SharedConfirmKind kind)
         {
             SceneSyncManager sync = SceneSyncManager.Instance;
-            SceneSyncManager.SharedInputMode mode = SceneSyncManager.CurrentSharedInputMode();
-            if (sync == null || mode == SceneSyncManager.SharedInputMode.None)
+            if (sync == null || SceneSyncManager.CurrentSharedInputMode() == SceneSyncManager.SharedInputMode.None)
             {
                 return localPressed;
             }
-
-            bool isHost = CoopSessionManager.Instance.IsHost;
-            if (mode == SceneSyncManager.SharedInputMode.HostOnly)
-            {
-                if (!isHost)
-                {
-                    // Map popups/dialogues: the guest's own presses are ignored; the host's are replayed here.
-                    // Dialogue lines already follow the host via DialogueAction, so only popups consume presses.
-                    return SceneSyncManager.IsMapNotificationShowing && sync.ConsumeRemoteConfirm(kind);
-                }
-                if (localPressed && SceneSyncManager.IsMapNotificationShowing)
-                {
-                    sync.SendSharedConfirm(kind);
-                }
-                return localPressed;
-            }
-
-            // Win screen: either player's press counts for both.
             if (localPressed)
             {
                 sync.SendSharedConfirm(kind);
@@ -189,22 +170,16 @@ namespace CoopHead.Plugin.Patches
             return sync.ConsumeRemoteConfirm(kind);
         }
 
-        private static bool GuestBlockedByHostOnly()
+        /// <summary>Single-button reads (Accept, EquipMenu...) are shared only while a map popup is open.</summary>
+        private static bool SharedPopupButton(bool localPressed)
         {
-            CoopSessionManager session = CoopSessionManager.Instance;
-            return session != null && session.IsActive && !session.IsHost
-                && SceneSyncManager.CurrentSharedInputMode() == SceneSyncManager.SharedInputMode.HostOnly;
-        }
-
-        /// <summary>Single-button reads (Accept, Cancel, EquipMenu...) during host-only map popups/dialogues.</summary>
-        private static bool HostOnlyButton(bool localPressed)
-        {
-            if (SceneSyncManager.CurrentSharedInputMode() != SceneSyncManager.SharedInputMode.HostOnly)
+            if (!SceneSyncManager.IsMapNotificationShowing)
             {
                 return localPressed;
             }
             return SharePress(localPressed, SharedConfirmKind.AnyButton);
         }
+
 
         [HarmonyPatch("GetAnyButtonDown")]
         [HarmonyPrefix]

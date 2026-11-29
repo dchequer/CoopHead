@@ -128,14 +128,6 @@ namespace CoopHead.Plugin.Patches
     [HarmonyPatch(typeof(SlotSelectScreen))]
     internal static class SlotSelectScreenPatches
     {
-        // The connected guest can't navigate the main/save menus: only the host starts the game or picks a
-        // save, and the guest is brought along by the host's transition (overlay shows "Waiting for host").
-        [HarmonyPatch("Update")]
-        [HarmonyPrefix]
-        private static bool Update_Prefix()
-        {
-            return !Sync.SceneSyncManager.IsGuestWaitingInMenus;
-        }
 
         [HarmonyPatch("EnterGame")]
         [HarmonyPostfix]

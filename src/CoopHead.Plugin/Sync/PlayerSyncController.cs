@@ -921,8 +921,20 @@ namespace CoopHead.Plugin.Sync
                 case PlayerActionKind.StartParry:
                     if (lc.parryController != null)
                     {
-                        Instance?.HoldRemoteAnimForParry(0.24f);
-                        GameAccess.LevelStartParry?.Invoke(lc.parryController, null);
+                        // Keep snapshots from overriding the spin while it plays.
+                        Instance?.HoldRemoteAnimForParry(0.35f);
+                        // Raise the motor's parry event like a local jump-parry does, so the parry controller
+                        // AND the animation controller (OnParryStart → "OnParry" spin trigger) both react.
+                        // Calling the parry controller alone started the parry without its spin animation.
+                        if (GameAccess.LevelMotorParryEvent?.GetValue(lc.motor) is System.Action parryEvent)
+                        {
+                            GameAccess.LevelMotorParrying?.SetValue(lc.motor, true, null);
+                            parryEvent();
+                        }
+                        else
+                        {
+                            GameAccess.LevelStartParry?.Invoke(lc.parryController, null);
+                        }
                     }
                     break;
             }
@@ -1097,26 +1109,33 @@ namespace CoopHead.Plugin.Sync
                 IsApplyingRemoteAction = true;
                 try
                 {
+                    // Each step on its own: one failing (it runs game code on a remote-driven player) used to
+                    // abort the rest, leaving the animator disabled until the 1 s watchdog revived it.
                     if (effect != null)
                     {
-                        GameAccess.ParryEffectOnSuccess?.Invoke(effect, null);
-                    }
-
-                    if (effect != null)
-                    {
-                        GameAccess.ParryEffectOnUnpaused?.Invoke(effect, null);
-                        GameAccess.ParryEffectOnEnd?.Invoke(effect, null);
-                        effect.transform.SetParent(null);
-                        Collider2D col = effect.GetComponent<Collider2D>();
-                        if (col != null)
+                        SafeStep("parry success", () => GameAccess.ParryEffectOnSuccess?.Invoke(effect, null));
+                        SafeStep("parry unpause", () => GameAccess.ParryEffectOnUnpaused?.Invoke(effect, null));
+                        SafeStep("parry end", () => GameAccess.ParryEffectOnEnd?.Invoke(effect, null));
+                        SafeStep("parry detach", () =>
                         {
-                            col.enabled = false;
-                        }
+                            effect.transform.SetParent(null);
+                            Collider2D col = effect.GetComponent<Collider2D>();
+                            if (col != null)
+                            {
+                                col.enabled = false;
+                            }
+                        });
                     }
 
                     if (postPauseSwitch != null && !hitEnemy && remote != null)
                     {
-                        postPauseSwitch.OnParryPostPause(remote);
+                        SafeStep("parry switch", () => postPauseSwitch.OnParryPostPause(remote));
+                    }
+
+                    // Whatever happened above, the partner must not stay frozen in the parry pose.
+                    if (remote is LevelPlayerController resumed && !resumed.IsDead && resumed.animationController != null)
+                    {
+                        SafeStep("parry resume", () => resumed.animationController.ResumeNormanAnim());
                     }
                 }
                 finally
@@ -1124,6 +1143,19 @@ namespace CoopHead.Plugin.Sync
                     IsApplyingRemoteAction = false;
                     HoldRemoteAnimForParry(0.08f);
                 }
+            }
+        }
+
+        private void SafeStep(string what, System.Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (System.Exception ex)
+            {
+                System.Exception inner = ex is System.Reflection.TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex;
+                _session?.Log?.LogWarning("Remote " + what + " failed: " + inner.GetType().Name + ": " + inner.Message);
             }
         }
 
