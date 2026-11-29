@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -10,6 +11,7 @@ using System.Globalization;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Controls;
 using CoopHead.Core.Installer;
 using Microsoft.Win32;
 
@@ -26,12 +28,18 @@ namespace CoopHead.Installer
         private string _busyTitle = "WORKING...";
         private bool _isCheckingUpdates;
         private UpdateManifest? _latestRelease;
+        private UpdateManifest? _selectedRelease;
+        private string _selectedReleaseTag = LoadSelectedReleaseTag();
+        private IReadOnlyList<string> _availableReleaseTags = Array.Empty<string>();
+        private bool _releaseTagsLoaded;
+        private bool _updatingReleasePicker;
         private string? _updateCheckError;
         private bool _primaryInstalls;
 
         public MainWindow()
         {
             InitializeComponent();
+            RefreshReleasePicker();
             Loaded += async (_, __) =>
             {
                 AutoDetectCuphead();
@@ -49,44 +57,147 @@ namespace CoopHead.Installer
         /// <summary>Set from "--connect-lobby ID": the Steam lobby to rejoin after updating.</summary>
         public string? AutoLaunchLobby { get; set; }
 
-        /// <summary>Asks GitHub Releases for the newest published plugin build (no exe rebuild needed).</summary>
-        private async Task<UpdateManifest?> CheckForUpdatesAsync()
+        private static string SelectionFilePath => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CoopHead", "selected-release.txt");
+
+        private static string LoadSelectedReleaseTag()
+        {
+            try
+            {
+                string tag = File.ReadAllText(SelectionFilePath).Trim();
+                return PluginUpdater.IsPublishedVersionTag(tag) ? tag : string.Empty;
+            }
+            catch (IOException) { return string.Empty; }
+            catch (UnauthorizedAccessException) { return string.Empty; }
+        }
+
+        private void RefreshReleasePicker()
+        {
+            _updatingReleasePicker = true;
+            ReleasePicker.Items.Clear();
+            ReleasePicker.Items.Add(new ComboBoxItem { Content = "Latest (automatic)", Tag = string.Empty });
+            foreach (string tag in _availableReleaseTags)
+            {
+                ReleasePicker.Items.Add(new ComboBoxItem { Content = tag, Tag = tag });
+            }
+            if (!string.IsNullOrEmpty(_selectedReleaseTag) && !_availableReleaseTags.Contains(_selectedReleaseTag))
+            {
+                ReleasePicker.Items.Add(new ComboBoxItem { Content = _selectedReleaseTag + " (saved)", Tag = _selectedReleaseTag });
+            }
+            foreach (ComboBoxItem item in ReleasePicker.Items)
+            {
+                if ((string)item.Tag == _selectedReleaseTag)
+                {
+                    ReleasePicker.SelectedItem = item;
+                    break;
+                }
+            }
+            _updatingReleasePicker = false;
+        }
+
+        private async void ReleasePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_updatingReleasePicker || ReleasePicker.SelectedItem is not ComboBoxItem item)
+            {
+                return;
+            }
+            string tag = (string)item.Tag;
+            if (tag == _selectedReleaseTag) return;
+            _selectedReleaseTag = tag;
+            _selectedRelease = null;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(SelectionFilePath)!);
+                File.WriteAllText(SelectionFilePath, tag);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(this, "Could not save the version choice: " + ex.Message,
+                    "CoopHead", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            await CheckForUpdatesAsync();
+        }
+
+        /// <summary>Checks the latest release and the selected installation target.</summary>
+        private async Task<UpdateManifest?> CheckForUpdatesAsync(bool refreshVersions = false)
         {
             _isCheckingUpdates = true;
             RefreshStatus();
             try
             {
-                _latestRelease = await _updater.FetchLatestManifestAsync();
-                _updateCheckError = null;
-            }
-            catch (Exception ex)
-            {
-                _latestRelease = null;
-                _updateCheckError = ex.Message;
+                try
+                {
+                    _latestRelease = await _updater.FetchLatestManifestAsync();
+                    _updateCheckError = null;
+                }
+                catch (Exception ex)
+                {
+                    _latestRelease = null;
+                    _updateCheckError = ex.Message;
+                }
+                if (refreshVersions || !_releaseTagsLoaded)
+                {
+                    try
+                    {
+                        _availableReleaseTags = await _updater.ListPublishedVersionTagsAsync();
+                        _releaseTagsLoaded = true;
+                        RefreshReleasePicker();
+                    }
+                    catch
+                    {
+                        // A saved version remains usable if GitHub's release-list API is unavailable.
+                    }
+                }
+                if (string.IsNullOrEmpty(_selectedReleaseTag))
+                {
+                    _selectedRelease = _latestRelease;
+                }
+                else
+                {
+                    try
+                    {
+                        _selectedRelease = await _updater.FetchManifestForTagAsync(_selectedReleaseTag);
+                    }
+                    catch (Exception ex)
+                    {
+                        _selectedRelease = null;
+                        _updateCheckError = ex.Message;
+                    }
+                }
             }
             finally
             {
                 _isCheckingUpdates = false;
                 RefreshStatus();
             }
-            return _latestRelease;
+            return _selectedRelease;
         }
 
         private bool IsUpdateAvailable(InstallStatus status)
         {
-            if (_latestRelease == null || !status.IsCoopHeadInstalled)
+            if (_selectedRelease == null || !status.IsCoopHeadInstalled)
             {
                 return false;
             }
             try
             {
-                return !PluginUpdater.IsInstalledUpToDate(GamePathBox.Text.Trim(), _latestRelease);
+                return !IsSelectedReleaseInstalled(GamePathBox.Text.Trim(), status, _selectedRelease);
             }
             catch
             {
                 return true;
             }
         }
+
+        private static bool IsSelectedReleaseInstalled(string dir, InstallStatus status, UpdateManifest selected) =>
+            string.Equals(status.InstalledManifest?.Tag, selected.Tag, StringComparison.Ordinal) &&
+            PluginUpdater.IsInstalledUpToDate(dir, selected);
+
+        private bool IsPinnedBehindLatest => !string.IsNullOrEmpty(_selectedReleaseTag) &&
+            _latestRelease != null && PluginUpdater.IsPublishedVersionTag(_latestRelease.Tag) &&
+            Version.Parse(_latestRelease.Tag.Substring(1)).CompareTo(
+                Version.Parse(_selectedReleaseTag.Substring(1))) > 0;
 
         // ===================== Window chrome: hit-testing, drag, min/close =====================
 
@@ -345,7 +456,9 @@ namespace CoopHead.Installer
             InstallStatus status = ModInstaller.Inspect(dir);
             bool updateAvailable = status.IsValidGameDirectory && IsUpdateAvailable(status);
             string? latestLabel = _latestRelease != null ? "v" + PluginUpdater.FormatBuildLabel(_latestRelease) : null;
-            string? releaseTip = _latestRelease != null ? "Latest release\n" + Describe(_latestRelease) : _updateCheckError;
+            string? selectedLabel = _selectedRelease != null ? "v" + PluginUpdater.FormatBuildLabel(_selectedRelease)
+                : string.IsNullOrEmpty(_selectedReleaseTag) ? null : _selectedReleaseTag;
+            string? releaseTip = _selectedRelease != null ? "Selected release\n" + Describe(_selectedRelease) : _updateCheckError;
 
             RefreshVersionBadge(status);
 
@@ -387,11 +500,13 @@ namespace CoopHead.Installer
                     ? PluginUpdater.FormatBuildLabel(status.InstalledManifest)
                     : PluginUpdater.TrimBuildMetadata(status.InstalledPluginVersion));
                 if (!status.IsCoopHeadInstalled)
-                    SetComponent(ModIcon, ModStatusText, latestLabel != null ? $"Not installed · {latestLabel} available" : "Not installed", "StatusWarn", SmallArrow);
+                    SetComponent(ModIcon, ModStatusText, selectedLabel != null ? $"Not installed · {selectedLabel} selected" : "Not installed", "StatusWarn", SmallArrow);
                 else if (updateAvailable)
-                    SetComponent(ModIcon, ModStatusText, $"{installed} · update to {latestLabel}", "StatusWarn", SmallArrow);
-                else if (_latestRelease != null)
-                    SetComponent(ModIcon, ModStatusText, $"{installed} · latest", "StatusGood", SmallCheck);
+                    SetComponent(ModIcon, ModStatusText, $"{installed} → {selectedLabel}", "StatusWarn", SmallArrow);
+                else if (IsPinnedBehindLatest)
+                    SetComponent(ModIcon, ModStatusText, $"{installed} · pinned; {latestLabel} available", "StatusWarn", SmallDot);
+                else if (_selectedRelease != null)
+                    SetComponent(ModIcon, ModStatusText, $"{installed} · {(string.IsNullOrEmpty(_selectedReleaseTag) ? "latest" : "pinned")}", "StatusGood", SmallCheck);
                 else
                     SetComponent(ModIcon, ModStatusText, installed, "StatusGood", SmallCheck);
                 ModStatusText.ToolTip = status.InstalledManifest != null ? "Installed plugin\n" + Describe(status.InstalledManifest) : null;
@@ -415,30 +530,46 @@ namespace CoopHead.Installer
             else if (!status.IsCoopHeadInstalled)
             {
                 SetBanner(BannerKind.Warn, Icons.Download, "READY TO INSTALL",
-                    latestLabel != null
-                        ? $"Installs {(status.IsBepInExInstalled ? string.Empty : "BepInEx and ")}CoopHead {latestLabel}."
+                    _selectedRelease != null
+                        ? IsPinnedBehindLatest
+                            ? $"Installs {selectedLabel}; newer {latestLabel} is available. Choose Latest to update."
+                            : $"Installs {(status.IsBepInExInstalled ? string.Empty : "BepInEx and ")}CoopHead {selectedLabel}."
                         : _isCheckingUpdates
-                            ? "Checking GitHub for the latest CoopHead release..."
-                            : "Connect to the internet to install BepInEx and CoopHead.",
+                            ? "Checking GitHub for CoopHead releases..."
+                            : $"Connect to GitHub to install CoopHead {selectedLabel ?? "Latest"}.",
                     releaseTip);
             }
             else if (_isCheckingUpdates)
             {
-                SetBanner(BannerKind.Busy, Icons.Dots, "CHECKING FOR UPDATES", "Looking for the latest CoopHead release...");
+                SetBanner(BannerKind.Busy, Icons.Dots, "CHECKING FOR UPDATES", "Looking for CoopHead releases...");
             }
             else if (updateAvailable)
             {
-                SetBanner(BannerKind.Warn, Icons.Download, "UPDATE AVAILABLE",
-                    $"CoopHead {latestLabel} installs when you launch, or press Update now.", releaseTip);
+                SetBanner(BannerKind.Warn, Icons.Download,
+                    string.IsNullOrEmpty(_selectedReleaseTag) ? "UPDATE AVAILABLE" : "VERSION CHANGE AVAILABLE",
+                    IsPinnedBehindLatest
+                        ? $"{selectedLabel} installs when you launch. {latestLabel} is newer and stays optional."
+                        : $"CoopHead {selectedLabel} installs when you launch, or press Update now.", releaseTip);
             }
-            else if (_latestRelease == null)
+            else if (_selectedRelease == null && !string.IsNullOrEmpty(_selectedReleaseTag))
+            {
+                SetBanner(BannerKind.Warn, Icons.Alert, "PINNED RELEASE UNAVAILABLE",
+                    $"Could not check {_selectedReleaseTag}. The installed version will be used.", releaseTip);
+            }
+            else if (_selectedRelease == null)
             {
                 SetBanner(BannerKind.Good, Icons.Check, "READY TO PLAY",
                     "Couldn't check for updates, so the installed version will be used.", releaseTip);
             }
+            else if (IsPinnedBehindLatest)
+            {
+                SetBanner(BannerKind.Warn, Icons.Alert, "NEWER RELEASE AVAILABLE",
+                    $"Pinned to {selectedLabel}; {latestLabel} is available. Choose Latest to update.", releaseTip);
+            }
             else
             {
-                SetBanner(BannerKind.Good, Icons.Check, "READY TO PLAY", "Everything is installed and up to date.", releaseTip);
+                SetBanner(BannerKind.Good, Icons.Check, "READY TO PLAY",
+                    string.IsNullOrEmpty(_selectedReleaseTag) ? "Everything is installed and up to date." : $"CoopHead {selectedLabel} is pinned and installed.", releaseTip);
             }
 
             PrimaryButtonText.Text = _primaryInstalls ? "INSTALL COOPHEAD" : "LAUNCH CUPHEAD";
@@ -451,28 +582,32 @@ namespace CoopHead.Installer
             PrimaryButton.IsEnabled = !_isBusy && status.IsValidGameDirectory && (!_primaryInstalls || !status.IsGameRunning);
             RepairButton.IsEnabled = canModify && status.IsCoopHeadInstalled;
             UpdateButton.IsEnabled = canModify && status.IsCoopHeadInstalled && !_isCheckingUpdates;
-            UpdateButtonText.Text = updateAvailable ? "UPDATE NOW" : "UPDATE";
+            UpdateButtonText.Text = updateAvailable && !string.IsNullOrEmpty(_selectedReleaseTag) ? "SWITCH VERSION"
+                : updateAvailable ? "UPDATE NOW" : "UPDATE";
             UpdateButton.ToolTip = updateAvailable
-                ? $"Install CoopHead {latestLabel} now, without launching the game"
-                : "Check GitHub for a newer CoopHead plugin and install it, without launching the game";
+                ? $"Install CoopHead {selectedLabel} now, without launching the game"
+                : "Check the selected CoopHead version without launching the game";
             UninstallButton.IsEnabled = canModify && (status.IsCoopHeadInstalled || status.IsBepInExInstalled);
             CheckUpdatesLink.IsEnabled = !_isBusy && !_isCheckingUpdates;
-            UpdateStatusText.Text = _latestRelease != null
-                ? $"Latest release: {Describe(_latestRelease).Replace("\n", " · ")}. Launcher v{InstallerVersion}."
-                : $"Update check failed: {_updateCheckError ?? "offline"}. Launcher v{InstallerVersion}.";
+            ReleasePicker.IsEnabled = !_isBusy && !_isCheckingUpdates;
+            UpdateStatusText.Text = $"Selected: {(string.IsNullOrEmpty(_selectedReleaseTag) ? "Latest" : _selectedReleaseTag)}. " +
+                (!string.IsNullOrEmpty(_selectedReleaseTag) && _selectedRelease == null
+                    ? $"Selected release check failed: {_updateCheckError ?? "offline"}. " : string.Empty) +
+                (_latestRelease != null ? $"Latest: {Describe(_latestRelease).Replace("\n", " · ")}. "
+                    : $"Latest check: {_updateCheckError ?? "offline"}. ") + $"Launcher v{InstallerVersion}.";
         }
 
         // ===================== Actions =====================
 
         /// <summary>
-        /// Downloads and installs the newest published CoopHead release (and BepInEx 5.4.23.6 if needed).
+        /// Downloads and installs the selected CoopHead release (and BepInEx 5.4.23.6 if needed).
         /// </summary>
-        private async Task InstallLatestAsync(string dir, bool forceBep)
+        private async Task InstallSelectedAsync(string dir, bool forceBep, UpdateManifest? selected = null)
         {
             Action<int, string> progress = (pct, msg) => Dispatcher.Invoke(() => SetProgress(pct, msg));
 
-            SetProgress(5, "Checking GitHub for the latest CoopHead release...");
-            UpdateManifest? manifest = await CheckForUpdatesAsync();
+            SetProgress(5, "Checking GitHub for the selected CoopHead release...");
+            UpdateManifest? manifest = selected ?? await CheckForUpdatesAsync();
 
             if (manifest == null)
             {
@@ -481,7 +616,7 @@ namespace CoopHead.Installer
                     ? "\nYour current installation was left untouched."
                     : "\nConnect to the internet and try again.";
                 throw new InvalidOperationException(
-                    $"Could not reach GitHub to download the latest CoopHead build: {reason}{suffix}");
+                    $"Could not reach GitHub to download the selected CoopHead build: {reason}{suffix}");
             }
 
             bool needsBepInEx = !ModInstaller.Inspect(dir).IsBepInExInstalled || forceBep;
@@ -522,7 +657,7 @@ namespace CoopHead.Installer
             SetBusy(true, ModInstaller.Inspect(dir).IsCoopHeadInstalled ? "REPAIRING..." : "INSTALLING...", 5, "Preparing CoopHead...");
             try
             {
-                await InstallLatestAsync(dir, forceBep);
+                await InstallSelectedAsync(dir, forceBep);
             }
             catch (Exception ex)
             {
@@ -534,29 +669,29 @@ namespace CoopHead.Installer
             }
         }
 
-        /// <summary>Standalone update: fetch the newest release and install it if needed, without launching.</summary>
+        /// <summary>Install the selected release if needed, without launching.</summary>
         private async void Update_Click(object sender, RoutedEventArgs e)
         {
             string dir = GamePathBox.Text.Trim();
-            SetBusy(true, "CHECKING FOR UPDATES...", 5, "Asking GitHub for the latest CoopHead release...");
+            SetBusy(true, "CHECKING FOR UPDATES...", 5, "Asking GitHub for the selected CoopHead release...");
             string? result = null;
             try
             {
-                UpdateManifest? latest = await CheckForUpdatesAsync();
-                if (latest == null)
+                UpdateManifest? selected = await CheckForUpdatesAsync();
+                if (selected == null)
                 {
                     throw new InvalidOperationException("Could not reach GitHub: " + (_updateCheckError ?? "offline") +
                         "\nYour current installation was left untouched.");
                 }
-                if (PluginUpdater.IsInstalledUpToDate(dir, latest))
+                if (IsSelectedReleaseInstalled(dir, ModInstaller.Inspect(dir), selected))
                 {
-                    result = $"CoopHead v{PluginUpdater.FormatBuildLabel(latest)} is already the latest version.";
+                    result = $"CoopHead v{PluginUpdater.FormatBuildLabel(selected)} is already installed.";
                 }
                 else
                 {
                     _busyTitle = "UPDATING...";
-                    await InstallLatestAsync(dir, forceBep: false);
-                    result = $"CoopHead updated to v{PluginUpdater.FormatBuildLabel(latest)}.";
+                    await InstallSelectedAsync(dir, forceBep: false, selected: selected);
+                    result = $"CoopHead switched to v{PluginUpdater.FormatBuildLabel(selected)}.";
                 }
             }
             catch (Exception ex)
@@ -633,11 +768,15 @@ namespace CoopHead.Installer
                 SetBusy(true, "GETTING READY...", 5, "Checking for CoopHead updates...");
                 try
                 {
-                    UpdateManifest? latest = await CheckForUpdatesAsync();
-                    if (latest != null && !PluginUpdater.IsInstalledUpToDate(dir, latest))
+                    UpdateManifest? selected = await CheckForUpdatesAsync();
+                    if (selected == null && !string.IsNullOrEmpty(_selectedReleaseTag))
+                    {
+                        throw new InvalidOperationException("Pinned release " + _selectedReleaseTag + " is unavailable: " + (_updateCheckError ?? "offline"));
+                    }
+                    if (selected != null && !IsSelectedReleaseInstalled(dir, status, selected))
                     {
                         _busyTitle = "UPDATING...";
-                        await InstallLatestAsync(dir, forceBep: false);
+                        await InstallSelectedAsync(dir, forceBep: false, selected: selected);
                     }
                     SetProgress(100, "Launching Cuphead...");
                 }
@@ -680,7 +819,7 @@ namespace CoopHead.Installer
             AdvancedToggleText.Text = show ? "Advanced options ▾" : "Advanced options ▸";
         }
 
-        private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync();
+        private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync(refreshVersions: true);
 
         private void GitHub_Click(object sender, RoutedEventArgs e)
         {
@@ -700,6 +839,7 @@ namespace CoopHead.Installer
         {
             _isBusy = busy;
             GamePathBox.IsEnabled = !busy;
+            ReleasePicker.IsEnabled = !busy;
             ForceBepCheck.IsEnabled = !busy;
             RemoveBepCheck.IsEnabled = !busy;
             ProgressPanel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;

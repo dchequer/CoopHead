@@ -155,7 +155,7 @@
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock x:Name="StatusTitle" Text="CHECKING..." FontFamily="{StaticResource CondensedFont}" FontSize="27"
                                            Foreground="{StaticResource TextPrimary}" />
-                                <TextBlock x:Name="StatusSubtitle" Text="Looking for Cuphead and the latest CoopHead release."
+                                <TextBlock x:Name="StatusSubtitle" Text="Looking for Cuphead and CoopHead releases."
                                            FontSize="14" Foreground="#D8CDB6" TextWrapping="Wrap" Margin="0,1,0,0" />
                             </StackPanel>
 
@@ -322,7 +322,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Button x:Name="UpdateButton" Grid.Column="0" Style="{StaticResource GhostButton}" Margin="0,0,10,0" Click="Update_Click"
-                                ToolTip="Download and install the latest CoopHead plugin without launching the game">
+                                ToolTip="Download and install the selected CoopHead version without launching the game">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="M7,0 L7,11 M2,6.5 L7,11.5 L12,6.5 M0,14.5 L14,14.5" Stroke="{StaticResource TextPrimary}"
                                       StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -331,7 +331,7 @@
                             </StackPanel>
                         </Button>
                         <Button x:Name="RepairButton" Grid.Column="1" Style="{StaticResource GhostButton}" Click="Install_Click"
-                                ToolTip="Re-download the latest CoopHead plugin and reinstall it">
+                                ToolTip="Re-download and reinstall the selected CoopHead version">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="M12.5,4.5 A6,6 0 1 0 13.5,10 M12.5,0.5 L12.5,4.5 L8.5,4.5" Stroke="{StaticResource TextPrimary}"
                                       StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -350,6 +350,19 @@
                     <!-- Advanced options -->
                     <Border x:Name="AdvancedPanel" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Visibility="Collapsed">
                         <StackPanel>
+                            <TextBlock Text="PLUGIN VERSION" Style="{StaticResource SectionLabel}" Margin="0,0,0,5" />
+                            <ComboBox x:Name="ReleasePicker" Height="30" Margin="0,0,0,5" Padding="7,3"
+                                      Background="{StaticResource BgInset}" Foreground="{StaticResource TextPrimary}"
+                                      BorderBrush="{StaticResource BorderCard}" SelectionChanged="ReleasePicker_SelectionChanged">
+                                <ComboBox.ItemContainerStyle>
+                                    <Style TargetType="ComboBoxItem">
+                                        <Setter Property="Background" Value="{StaticResource BgCard}" />
+                                        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                                    </Style>
+                                </ComboBox.ItemContainerStyle>
+                            </ComboBox>
+                            <TextBlock Text="Latest updates on launch. A chosen version stays pinned until you change it."
+                                       FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="0,0,0,12" />
                             <CheckBox x:Name="ForceBepCheck" Content="Reinstall the BepInEx loader on Repair (keeps your config)" Margin="0,0,0,8" />
                             <CheckBox x:Name="RemoveBepCheck" Content="Also remove BepInEx when uninstalling" />
                             <TextBlock x:Name="UpdateStatusText" Margin="0,10,0,0" FontSize="12.5" TextWrapping="Wrap"

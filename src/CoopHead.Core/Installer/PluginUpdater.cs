@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -34,13 +35,14 @@ namespace CoopHead.Core.Installer
     }
 
     /// <summary>
-    /// Fetches the latest plugin build from GitHub Releases so the installer exe does not
+    /// Fetches published plugin builds from GitHub Releases so the installer exe does not
     /// need to be rebuilt every time the plugin changes.
     /// </summary>
     public sealed class PluginUpdater
     {
         public const string ManifestFileName = "coophead-manifest.json";
         public const string DefaultReleasesBaseUrl = "https://github.com/dchequer/CoopHead/releases";
+        public const string DefaultReleasesApiUrl = "https://api.github.com/repos/dchequer/CoopHead/releases";
 
         public const string BepInExVersion = "5.4.23.6";
         public const string BepInExWinX64ArchiveName = "BepInEx_win_x64_5.4.23.6.zip";
@@ -59,11 +61,14 @@ namespace CoopHead.Core.Installer
 
         private readonly HttpClient _http;
         private readonly string _releasesBaseUrl;
+        private readonly string _releasesApiUrl;
 
-        public PluginUpdater(HttpClient http, string releasesBaseUrl = DefaultReleasesBaseUrl)
+        public PluginUpdater(HttpClient http, string releasesBaseUrl = DefaultReleasesBaseUrl,
+            string releasesApiUrl = DefaultReleasesApiUrl)
         {
             _http = http;
             _releasesBaseUrl = releasesBaseUrl.TrimEnd('/');
+            _releasesApiUrl = releasesApiUrl.TrimEnd('/');
         }
 
         public static HttpClient CreateDefaultHttpClient()
@@ -86,6 +91,73 @@ namespace CoopHead.Core.Installer
             UpdateManifest manifest = ParseManifest(json);
             return manifest;
         }
+
+        /// <summary>Fetches the manifest for one published vX.Y.Z release.</summary>
+        public async Task<UpdateManifest> FetchManifestForTagAsync(string tag, CancellationToken ct = default)
+        {
+            if (!IsPublishedVersionTag(tag))
+            {
+                throw new ArgumentException("Release tag must look like v0.1.5.", nameof(tag));
+            }
+            string url = _releasesBaseUrl + "/download/" + Uri.EscapeDataString(tag) + "/" + ManifestFileName;
+            using HttpResponseMessage response = await _http.GetAsync(url, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException($"CoopHead {tag} is not available ({(int)response.StatusCode}).");
+            }
+            UpdateManifest manifest = ParseManifest(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            if (!string.Equals(manifest.Tag, tag, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Release {tag} contains a manifest for {manifest.Tag}.");
+            }
+            return manifest;
+        }
+
+        /// <summary>Lists published, non-prerelease versions with a complete plugin payload.</summary>
+        public async Task<IReadOnlyList<string>> ListPublishedVersionTagsAsync(CancellationToken ct = default)
+        {
+            var tags = new HashSet<string>(StringComparer.Ordinal);
+            for (int page = 1; page <= 10; page++)
+            {
+                string url = $"{_releasesApiUrl}?per_page=100&page={page}";
+                using HttpResponseMessage response = await _http.GetAsync(url, ct).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                JsonElement releases = document.RootElement;
+                if (releases.ValueKind != JsonValueKind.Array)
+                {
+                    throw new InvalidDataException("GitHub returned an invalid release list.");
+                }
+                foreach (JsonElement release in releases.EnumerateArray())
+                {
+                    if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean())
+                    {
+                        continue;
+                    }
+                    string? tag = release.GetProperty("tag_name").GetString();
+                    if (tag == null || !IsPublishedVersionTag(tag))
+                    {
+                        continue;
+                    }
+                    var assetNames = release.GetProperty("assets").EnumerateArray()
+                        .Select(asset => asset.GetProperty("name").GetString())
+                        .ToHashSet(StringComparer.Ordinal);
+                    if (assetNames.Contains(ManifestFileName) && RequiredFiles.All(assetNames.Contains))
+                    {
+                        tags.Add(tag);
+                    }
+                }
+                if (releases.GetArrayLength() < 100)
+                {
+                    break;
+                }
+            }
+            return tags.OrderByDescending(tag => Version.Parse(tag.Substring(1))).ToArray();
+        }
+
+        public static bool IsPublishedVersionTag(string tag) =>
+            Regex.IsMatch(tag, @"^v[0-9]+\.[0-9]+\.[0-9]+$", RegexOptions.CultureInvariant) &&
+            Version.TryParse(tag.Substring(1), out _);
 
         /// <summary>Downloads every file listed in the manifest and verifies size + SHA-256.</summary>
         public async Task<Dictionary<string, byte[]>> DownloadFilesAsync(

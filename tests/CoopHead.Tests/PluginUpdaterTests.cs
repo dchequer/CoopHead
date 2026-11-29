@@ -8,6 +8,7 @@ namespace CoopHead.Tests
     public class PluginUpdaterTests
     {
         private const string Base = "https://example.test/owner/repo/releases";
+        private const string Api = "https://example.test/api/releases";
 
         private sealed class FakeHandler : HttpMessageHandler
         {
@@ -79,6 +80,42 @@ namespace CoopHead.Tests
         {
             var updater = new PluginUpdater(new HttpClient(new FakeHandler()), Base);
             await Assert.ThrowsAsync<InvalidOperationException>(() => updater.FetchLatestManifestAsync());
+        }
+
+        [Fact]
+        public async Task ListPublishedVersions_OnlyShowsInstallableStableReleasesInVersionOrder()
+        {
+            var handler = new FakeHandler();
+            handler.Routes[Api + "?per_page=100&page=1"] = Encoding.UTF8.GetBytes("""
+                [
+                  {"tag_name":"v0.1.5","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.1.10","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.1.6","draft":true,"prerelease":false,"assets":[{"name":"coophead-manifest.json"}]},
+                  {"tag_name":"v0.2.0","draft":false,"prerelease":true,"assets":[{"name":"coophead-manifest.json"}]},
+                  {"tag_name":"v0.1.7","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"}]},
+                  {"tag_name":"v0.1.4","draft":false,"prerelease":false,"assets":[{"name":"CoopHead.app.zip"}]},
+                  {"tag_name":"plugin-v0.1.0","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"}]}
+                ]
+                """);
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            Assert.Equal(new[] { "v0.1.10", "v0.1.5" }, await updater.ListPublishedVersionTagsAsync());
+        }
+
+        [Fact]
+        public async Task FetchSpecificVersion_UsesTagAndRejectsMismatchedManifest()
+        {
+            var (handler, manifest) = BuildRelease("v0.1.4", Encoding.UTF8.GetBytes("p"), Encoding.UTF8.GetBytes("c"));
+            string url = Base + "/download/v0.1.4/coophead-manifest.json";
+            handler.Routes[url] = Encoding.UTF8.GetBytes(PluginUpdater.SerializeManifest(manifest));
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            Assert.Equal("v0.1.4", (await updater.FetchManifestForTagAsync("v0.1.4")).Tag);
+            Assert.Contains(url, handler.Requested);
+            manifest.Tag = "v0.1.5";
+            handler.Routes[url] = Encoding.UTF8.GetBytes(PluginUpdater.SerializeManifest(manifest));
+            await Assert.ThrowsAsync<InvalidDataException>(() => updater.FetchManifestForTagAsync("v0.1.4"));
+            await Assert.ThrowsAsync<ArgumentException>(() => updater.FetchManifestForTagAsync("../evil"));
         }
 
         [Theory]
