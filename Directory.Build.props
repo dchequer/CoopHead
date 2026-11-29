@@ -42,7 +42,13 @@
     <BepInExPluginsDir>$(CupheadDir)/BepInEx/plugins/CoopHead</BepInExPluginsDir>
     <LangVersion>latest</LangVersion>
     <!-- Local/dev builds only. Release scripts stamp plugin builds with -p:Version=X.Y.Z. -->
+    <!-- Keep 0.1.0: the plugin treats an unstamped 0.1.0 build as a dev build (ModVersion.DevBuildVersion). -->
     <Version>0.1.0</Version>
+    <!-- Release line. The next release is max(latest published + 1 patch, CoopHeadBaseVersion). -->
+    <CoopHeadBaseVersion>0.2.0</CoopHeadBaseVersion>
+    <!-- beta: releases are published as GitHub pre-releases (launcher "Include beta releases" channel).
+         stable: normal releases that become "Latest". Switch back to stable when v0.2 is promoted. -->
+    <CoopHeadChannel>beta</CoopHeadChannel>
     <!-- Keep the product version clean ("0.1.1", not "0.1.1+<commit sha>"). -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Deterministic>true</Deterministic>

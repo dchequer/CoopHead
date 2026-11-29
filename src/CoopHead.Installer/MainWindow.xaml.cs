@@ -36,9 +36,13 @@ namespace CoopHead.Installer
         private string? _updateCheckError;
         private bool _primaryInstalls;
 
+        /// <summary>Beta channel: follow GitHub pre-releases too (shared with the in-game update check).</summary>
+        private bool IncludeBeta => BetaChannelCheck.IsChecked == true;
+
         public MainWindow()
         {
             InitializeComponent();
+            BetaChannelCheck.IsChecked = ReleaseChannel.IncludeBeta();
             RefreshReleasePicker();
             Loaded += async (_, __) =>
             {
@@ -76,7 +80,7 @@ namespace CoopHead.Installer
         {
             _updatingReleasePicker = true;
             ReleasePicker.Items.Clear();
-            ReleasePicker.Items.Add(new ComboBoxItem { Content = "Latest (automatic)", Tag = string.Empty });
+            ReleasePicker.Items.Add(new ComboBoxItem { Content = IncludeBeta ? "Latest beta (automatic)" : "Latest (automatic)", Tag = string.Empty });
             foreach (string tag in _availableReleaseTags)
             {
                 ReleasePicker.Items.Add(new ComboBoxItem { Content = tag, Tag = tag });
@@ -94,6 +98,21 @@ namespace CoopHead.Installer
                 }
             }
             _updatingReleasePicker = false;
+        }
+
+        private async void BetaChannelCheck_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                ReleaseChannel.SetIncludeBeta(IncludeBeta);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(this, "Could not save the beta setting: " + ex.Message,
+                    "CoopHead", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            // The list of installable versions and "latest" both depend on the channel.
+            await CheckForUpdatesAsync(refreshVersions: true);
         }
 
         private async void ReleasePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -128,7 +147,7 @@ namespace CoopHead.Installer
             {
                 try
                 {
-                    _latestRelease = await _updater.FetchLatestManifestAsync();
+                    _latestRelease = await _updater.FetchLatestManifestAsync(IncludeBeta);
                     _updateCheckError = null;
                 }
                 catch (Exception ex)
@@ -140,7 +159,7 @@ namespace CoopHead.Installer
                 {
                     try
                     {
-                        _availableReleaseTags = await _updater.ListPublishedVersionTagsAsync();
+                        _availableReleaseTags = await _updater.ListPublishedVersionTagsAsync(IncludeBeta);
                         _releaseTagsLoaded = true;
                         RefreshReleasePicker();
                     }
@@ -730,7 +749,7 @@ namespace CoopHead.Installer
             PluginUpdater.InstallerAsset? latest;
             try
             {
-                latest = await _updater.FetchLatestInstallerAsync();
+                latest = await _updater.FetchLatestInstallerAsync(IncludeBeta);
             }
             catch
             {
@@ -994,6 +1013,7 @@ namespace CoopHead.Installer
             GamePathBox.IsEnabled = !busy;
             ReleasePicker.IsEnabled = !busy;
             ForceBepCheck.IsEnabled = !busy;
+            BetaChannelCheck.IsEnabled = !busy;
             RemoveBepCheck.IsEnabled = !busy;
             ProgressPanel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             if (busy)

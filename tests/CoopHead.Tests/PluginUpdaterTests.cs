@@ -83,6 +83,64 @@ namespace CoopHead.Tests
         }
 
         [Fact]
+        public async Task ListPublishedVersions_BetaChannelIncludesPrereleasesButNotDrafts()
+        {
+            var handler = new FakeHandler();
+            handler.Routes[Api + "?per_page=100&page=1"] = Encoding.UTF8.GetBytes("""
+                [
+                  {"tag_name":"v0.2.1","draft":true,"prerelease":true,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.2.0","draft":false,"prerelease":true,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.1.9","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]}
+                ]
+                """);
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            Assert.Equal(new[] { "v0.1.9" }, await updater.ListPublishedVersionTagsAsync());
+            Assert.Equal(new[] { "v0.2.0", "v0.1.9" }, await updater.ListPublishedVersionTagsAsync(includePrereleases: true));
+        }
+
+        [Fact]
+        public async Task LatestManifest_BetaChannelPicksNewestPrerelease()
+        {
+            var handler = new FakeHandler();
+            handler.Routes[Api + "?per_page=100&page=1"] = Encoding.UTF8.GetBytes("""
+                [
+                  {"tag_name":"v0.2.0","draft":false,"prerelease":true,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.1.9","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]}
+                ]
+                """);
+            (FakeHandler beta, UpdateManifest betaManifest) = BuildRelease("v0.2.0", new byte[] { 1 }, new byte[] { 2 });
+            handler.Routes[Base + "/download/v0.2.0/" + PluginUpdater.ManifestFileName] =
+                Encoding.UTF8.GetBytes(PluginUpdater.SerializeManifest(betaManifest));
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            UpdateManifest manifest = await updater.FetchLatestManifestAsync(includePrereleases: true);
+
+            Assert.Equal("v0.2.0", manifest.Tag);
+        }
+
+        [Fact]
+        public async Task LatestInstaller_BetaChannelPicksNewestPublishedRelease()
+        {
+            byte[] exe = Encoding.UTF8.GetBytes("beta launcher");
+            string sha = PluginUpdater.ComputeSha256(exe);
+            var handler = new FakeHandler();
+            handler.Routes[Api + "?per_page=30"] = Encoding.UTF8.GetBytes(
+                "[" +
+                "{\"tag_name\":\"v0.2.1\",\"draft\":true,\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + new string('b', 64) + "\",\"browser_download_url\":\"https://dl.test/draft\"}]}," +
+                "{\"tag_name\":\"v0.2.0\",\"draft\":false,\"prerelease\":true,\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + sha + "\",\"browser_download_url\":\"https://dl.test/beta\"}]}," +
+                "{\"tag_name\":\"v0.1.9\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + new string('c', 64) + "\",\"browser_download_url\":\"https://dl.test/stable\"}]}" +
+                "]");
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            PluginUpdater.InstallerAsset? asset = await updater.FetchLatestInstallerAsync(includePrereleases: true);
+
+            Assert.NotNull(asset);
+            Assert.Equal("v0.2.0", asset!.Tag);
+            Assert.Equal("https://dl.test/beta", asset.DownloadUrl);
+        }
+
+        [Fact]
         public async Task LatestInstaller_ReadsDigestAndDownloadVerifiesIt()
         {
             byte[] exe = Encoding.UTF8.GetBytes("new launcher bytes");

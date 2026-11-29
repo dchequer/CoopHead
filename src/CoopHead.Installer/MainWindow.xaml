@@ -362,7 +362,12 @@
                                 </ComboBox.ItemContainerStyle>
                             </ComboBox>
                             <TextBlock Text="Latest updates on launch. A chosen version stays pinned until you change it."
-                                       FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="0,0,0,12" />
+                                       FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <CheckBox x:Name="BetaChannelCheck" Content="Include beta releases" Margin="0,0,0,2"
+                                      Click="BetaChannelCheck_Click"
+                                      ToolTip="Also install GitHub pre-releases (v0.2 betas). Both players need the same version to play together." />
+                            <TextBlock Text="Betas are test builds. Both players must use the same version."
+                                       FontSize="12" Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="22,0,0,12" />
                             <CheckBox x:Name="ForceBepCheck" Content="Reinstall the BepInEx loader on Repair (keeps your config)" Margin="0,0,0,8" />
                             <CheckBox x:Name="RemoveBepCheck" Content="Also remove BepInEx when uninstalling" />
                             <TextBlock x:Name="UpdateStatusText" Margin="0,10,0,0" FontSize="12.5" TextWrapping="Wrap"

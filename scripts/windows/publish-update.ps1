@@ -73,15 +73,30 @@ try {
     }
     $commit = (git rev-parse --short HEAD).Trim()
 
+    # Release line from Directory.Build.props (docs/SYNC_CONTRACT.md D2): a minimum version and a channel.
+    [xml]$props = Get-Content (Join-Path $repoRoot "Directory.Build.props")
+    $groups = @($props.Project.PropertyGroup)
+    $baseVersion = ($groups | Where-Object { $_.CoopHeadBaseVersion } | Select-Object -First 1).CoopHeadBaseVersion
+    $channel = ($groups | Where-Object { $_.CoopHeadChannel } | Select-Object -First 1).CoopHeadChannel
+    $isPrerelease = "$channel".Trim().ToLowerInvariant() -eq "beta"
+
     $existing = @(Get-ReleaseVersions)
     if ($Version) {
         if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 0.1.1" }
-    } elseif ($existing.Count -gt 0) {
-        $latest = ($existing | Sort-Object -Descending)[0]
-        $Version = "{0}.{1}.{2}" -f $latest.Major, $latest.Minor, ($latest.Build + 1)
     } else {
-        [xml]$props = Get-Content (Join-Path $repoRoot "Directory.Build.props")
-        $Version = ($props.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
+        if ($existing.Count -gt 0) {
+            $latest = ($existing | Sort-Object -Descending)[0]
+            $Version = "{0}.{1}.{2}" -f $latest.Major, $latest.Minor, ($latest.Build + 1)
+        } else {
+            $Version = ($groups | Where-Object { $_.Version } | Select-Object -First 1).Version
+        }
+        # Automatic bumps never go below the release line's base (0.1.9 + patch -> 0.2.0).
+        if ("$baseVersion" -match '^\d+\.\d+\.\d+$' -and [version]$Version -lt [version]$baseVersion) {
+            $Version = "$baseVersion"
+        }
+    }
+    if ($isPrerelease) {
+        Write-Host "Channel 'beta' (Directory.Build.props): publishing as a GitHub pre-release."
     }
     $tag = "v$Version"
     $releaseExists = [bool]($existing | Where-Object { $_.ToString() -eq $Version })
@@ -186,7 +201,10 @@ CoopHead $Version
         $newBody = (($kept -join "`n") -replace "(`n){3,}", "`n`n").TrimEnd() + "`n"
         $notesFile = Join-Path $updateDir "release-notes.md"
         [System.IO.File]::WriteAllText($notesFile, $newBody, (New-Object System.Text.UTF8Encoding($false)))
-        gh release edit $tag --notes-file $notesFile
+        # Keep the release flagged as a pre-release on the beta channel (workflow drafts already are).
+        $editArgs = @("--notes-file", $notesFile)
+        if ($isPrerelease) { $editArgs += "--prerelease" }
+        gh release edit $tag @editArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         Write-Host "Done! $tag now has the plugin files and no Draft Note."
@@ -207,7 +225,9 @@ CoopHead $Version
     # The installer exe is also attached on its own, for people who just want to install.
     $installerExe = Join-Path $repoRoot "dist\CoopHeadInstaller.exe"
     $assets = @($manifestPath, $zipPath, $installerExe) + ($files | ForEach-Object { Join-Path $updateDir $_ })
-    gh release create $tag @assets --title "CoopHead $Version" --notes $Notes --target $fullCommit --latest
+    # beta: pre-release (only visible with the launcher's "Include beta releases"); stable: becomes "Latest".
+    $channelArgs = if ($isPrerelease) { @("--prerelease") } else { @("--latest") }
+    gh release create $tag @assets --title "CoopHead $Version" --notes $Notes --target $fullCommit @channelArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "Done! Released CoopHead $Version. Installers download it on Install/Update or Launch."

@@ -53,6 +53,18 @@ gh pr create --base master
 
 ## Releasing
 
+### Release line and beta channel
+
+`Directory.Build.props` defines the release line (`docs/SYNC_CONTRACT.md` D2):
+
+- `CoopHeadBaseVersion` is the minimum next version. Automatic bumps never go below it, so `0.1.9` + 1 becomes `0.2.0`.
+- `CoopHeadChannel` decides how releases are published:
+  - `beta`: the Draft Release workflow creates drafts as **GitHub pre-releases**, and `publish-update.ps1` (new or `-AttachToRelease`) keeps them as pre-releases. Pre-releases never become "Latest", so the stable `v0.1.9` stays the default.
+  - `stable`: releases become "Latest". Switch back with a PR when v0.2 is promoted.
+- `<Version>` stays `0.1.0` on purpose: an unstamped `0.1.0` plugin counts as a dev build.
+
+To install betas, turn on **Advanced options → Include beta releases** in the Windows launcher. The setting lives in `%LOCALAPPDATA%\CoopHead\channel.txt`. With it on, Launch, UPDATE (plugin and launcher), the version picker and the in-game update window follow the newest release, pre-releases included. The macOS launcher stays on stable until the first non-beta release.
+
 ### With the Draft Release workflow (default)
 
 Every merge to `master` (or Actions → Draft Release → Run workflow) creates or refreshes the draft `vX.Y.Z`:
