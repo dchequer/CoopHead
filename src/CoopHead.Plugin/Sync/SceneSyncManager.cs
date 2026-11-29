@@ -523,16 +523,19 @@ namespace CoopHead.Plugin.Sync
         {
             /// <summary>Normal input.</summary>
             None,
-            /// <summary>Win screen: either player's press advances both screens.</summary>
-            Both,
-            /// <summary>Map popups and dialogues: only the host's presses count, mirrored to the guest.</summary>
-            HostOnly
+            /// <summary>Win screen and map popups: either player's press counts on both screens.</summary>
+            Both
         }
 
         /// <summary>True while a map notification (coins, new super, tooltip...) waits for a button.</summary>
         public static bool IsMapNotificationShowing =>
             Map.Current != null && MapEventNotification.Current != null && MapEventNotification.Current.showing;
 
+        /// <summary>
+        /// Win screen and map popups are closed by whichever player presses first, on both screens.
+        /// (A host-only version left the guest stuck when the host had already closed its own popup.)
+        /// Dialogue lines are synced separately through DialogueAction, so speech bubbles stay normal.
+        /// </summary>
         public static SharedInputMode CurrentSharedInputMode()
         {
             CoopSessionManager session = CoopSessionManager.Instance;
@@ -540,12 +543,7 @@ namespace CoopHead.Plugin.Sync
             {
                 return SharedInputMode.None;
             }
-            if (IsSharedConfirmScene())
-            {
-                return SharedInputMode.Both;
-            }
-            bool dialogueOpen = Map.Current != null && GameAccess.DialoguerCurrentDialogue?.GetValue(null) != null;
-            return IsMapNotificationShowing || dialogueOpen ? SharedInputMode.HostOnly : SharedInputMode.None;
+            return IsSharedConfirmScene() || IsMapNotificationShowing ? SharedInputMode.Both : SharedInputMode.None;
         }
 
         private int _lastConfirmFrame = -1;
