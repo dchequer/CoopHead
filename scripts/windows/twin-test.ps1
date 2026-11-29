@@ -19,10 +19,14 @@
 
 .PARAMETER SwapRoles
     Put the Guest on the left (gamepad) and the Host on the right (keyboard).
+
+.PARAMETER DevDebug
+    Start both windows with the developer sync debug view enabled (press F10 in game).
 #>
 param(
     [string]$CupheadDir = "",
     [switch]$SwapRoles,
+    [switch]$DevDebug,
     [int]$HostPort = 27055,
     [int]$GuestPort = 27056
 )
@@ -121,6 +125,7 @@ try {
             "--coop-window=$x,$y,$w,$h",
             "-popupwindow", "-screen-fullscreen", "0", "-screen-width", "$w", "-screen-height", "$h"
         )
+        if ($DevDebug) { $gameArgs += "--coop-debug" }
         Start-Process -FilePath $exe -WorkingDirectory $CupheadDir -ArgumentList $gameArgs -PassThru
     }
 

@@ -92,3 +92,13 @@ dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release
 ```
 
 On macOS, use `./scripts/macos/dev.sh install-bepinex`, `./scripts/macos/dev.sh build`, and `./scripts/macos/dev.sh twin` for local in-game testing. The Cuphead folder is detected automatically from Steam. See README for overrides. Building the Windows installer or creating a new release uses the Windows PowerShell workflow above; macOS can attach assets to an existing release.
+
+## Dev sync debug view
+
+A developer-only in-game table that compares both PCs side by side. It is not in the launcher or the F9 panel.
+
+- Turn it on by setting `DevOverlay = true` under `[Debug]` in `Cuphead\BepInEx\config\com.coophead.mod.cfg` (the file appears after the first run), or start the twin test with `.\scripts\windows\twin-test.ps1 -DevDebug`.
+- In game, **F10** shows or hides it and **Ctrl+F10** writes the current table to `BepInEx\LogOutput.log`.
+- Only one of the two players needs it on: the partner's plugin always answers.
+- Rows in red differ between the PCs: level clock (ms ahead or behind after ping), frames, FPS, boss phase and HP, `Random` state, projectile and enemy-hitbox counts, and how far each PC draws the other player from where they really are.
+- The first time the boss phase differs, a `[DevDebug] Boss phase differs` warning is logged with the level time.

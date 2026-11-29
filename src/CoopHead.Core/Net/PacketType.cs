@@ -54,7 +54,10 @@ namespace CoopHead.Core.Net
         BossPhaseSync = 43,
         BossTargetSelected = 44,
         ObjectParried = 45,
-        LevelOutcome = 46
+        LevelOutcome = 46,
+
+        // Dev-only: debug view samples (optional; peers without a handler ignore it).
+        DebugStats = 60
     }
 
     public enum CoopPlayerMode : byte

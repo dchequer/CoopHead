@@ -332,6 +332,12 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
+        /// <summary>Boss phase and HP of the current level, for the dev debug view.</summary>
+        public static bool TryGetBossState(out int stateIndex, out float currentHealth)
+        {
+            return TryGetBossProps(out object _, out BossPropsDescriptor _, out stateIndex, out currentHealth);
+        }
+
         private static bool TryGetBossProps(out object propsObj, out BossPropsDescriptor desc, out int stateIndex, out float currentHealth)
         {
             propsObj = null;
