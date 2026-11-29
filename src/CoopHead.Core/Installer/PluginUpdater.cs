@@ -113,6 +113,68 @@ namespace CoopHead.Core.Installer
             return manifest;
         }
 
+        public const string InstallerFileName = "CoopHeadInstaller.exe";
+
+        /// <summary>The launcher exe attached to the latest release: where to get it and its SHA-256.</summary>
+        public sealed class InstallerAsset
+        {
+            public string Tag { get; set; } = string.Empty;
+            public string Sha256 { get; set; } = string.Empty;
+            public string DownloadUrl { get; set; } = string.Empty;
+        }
+
+        /// <summary>
+        /// Finds CoopHeadInstaller.exe on the latest release (GitHub API). Releases re-attach the previous
+        /// launcher byte-for-byte when it didn't change, so comparing SHA-256 (not version numbers) tells
+        /// whether the running launcher is outdated. Returns null when the release has no launcher or digest.
+        /// </summary>
+        public async Task<InstallerAsset?> FetchLatestInstallerAsync(CancellationToken ct = default)
+        {
+            using HttpResponseMessage response = await _http.GetAsync(_releasesApiUrl + "/latest", ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            JsonElement release = document.RootElement;
+            string tag = release.TryGetProperty("tag_name", out JsonElement t) ? t.GetString() ?? string.Empty : string.Empty;
+            if (!release.TryGetProperty("assets", out JsonElement assets) || assets.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+            foreach (JsonElement asset in assets.EnumerateArray())
+            {
+                if (asset.GetProperty("name").GetString() != InstallerFileName)
+                {
+                    continue;
+                }
+                string digest = asset.TryGetProperty("digest", out JsonElement d) && d.ValueKind == JsonValueKind.String ? d.GetString() ?? string.Empty : string.Empty;
+                if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+                return new InstallerAsset
+                {
+                    Tag = tag,
+                    Sha256 = digest.Substring("sha256:".Length).ToLowerInvariant(),
+                    DownloadUrl = asset.GetProperty("browser_download_url").GetString() ?? string.Empty
+                };
+            }
+            return null;
+        }
+
+        /// <summary>Downloads the launcher exe and checks it against the release digest.</summary>
+        public async Task<byte[]> DownloadInstallerAsync(InstallerAsset asset, CancellationToken ct = default)
+        {
+            byte[] bytes = await _http.GetByteArrayAsync(asset.DownloadUrl, ct).ConfigureAwait(false);
+            string actual = ComputeSha256(bytes);
+            if (!string.Equals(actual, asset.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("Downloaded launcher failed its SHA-256 check.");
+            }
+            return bytes;
+        }
+
         /// <summary>Lists published, non-prerelease versions with a complete plugin payload.</summary>
         public async Task<IReadOnlyList<string>> ListPublishedVersionTagsAsync(CancellationToken ct = default)
         {

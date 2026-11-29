@@ -83,6 +83,52 @@ namespace CoopHead.Tests
         }
 
         [Fact]
+        public async Task LatestInstaller_ReadsDigestAndDownloadVerifiesIt()
+        {
+            byte[] exe = Encoding.UTF8.GetBytes("new launcher bytes");
+            string sha = PluginUpdater.ComputeSha256(exe);
+            var handler = new FakeHandler();
+            handler.Routes[Api + "/latest"] = Encoding.UTF8.GetBytes(
+                "{\"tag_name\":\"v0.1.8\",\"assets\":[" +
+                "{\"name\":\"coophead-manifest.json\",\"digest\":\"sha256:00\",\"browser_download_url\":\"https://dl.test/m\"}," +
+                "{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + sha.ToUpperInvariant() + "\",\"browser_download_url\":\"https://dl.test/exe\"}]}");
+            handler.Routes["https://dl.test/exe"] = exe;
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            PluginUpdater.InstallerAsset? asset = await updater.FetchLatestInstallerAsync();
+
+            Assert.NotNull(asset);
+            Assert.Equal("v0.1.8", asset!.Tag);
+            Assert.Equal(sha, asset.Sha256);
+            Assert.Equal(exe, await updater.DownloadInstallerAsync(asset));
+        }
+
+        [Fact]
+        public async Task LatestInstaller_RejectsTamperedDownload()
+        {
+            var handler = new FakeHandler();
+            handler.Routes[Api + "/latest"] = Encoding.UTF8.GetBytes(
+                "{\"tag_name\":\"v0.1.8\",\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + new string('a', 64)
+                + "\",\"browser_download_url\":\"https://dl.test/exe\"}]}");
+            handler.Routes["https://dl.test/exe"] = Encoding.UTF8.GetBytes("something else");
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            PluginUpdater.InstallerAsset? asset = await updater.FetchLatestInstallerAsync();
+            await Assert.ThrowsAsync<InvalidDataException>(() => updater.DownloadInstallerAsync(asset!));
+        }
+
+        [Fact]
+        public async Task LatestInstaller_IsNullWithoutDigest()
+        {
+            var handler = new FakeHandler();
+            handler.Routes[Api + "/latest"] = Encoding.UTF8.GetBytes(
+                "{\"tag_name\":\"v0.1.8\",\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"browser_download_url\":\"https://dl.test/exe\"}]}");
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            Assert.Null(await updater.FetchLatestInstallerAsync());
+        }
+
+        [Fact]
         public async Task ListPublishedVersions_OnlyShowsInstallableStableReleasesInVersionOrder()
         {
             var handler = new FakeHandler();

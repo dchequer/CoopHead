@@ -154,8 +154,41 @@ namespace CoopHead.Plugin.Session
             _transport.Send(type, payload, mode);
         }
 
+        // Cuphead sets Application.targetFrameRate = 60, but with V-Sync on Unity ignores it and follows the
+        // monitor: a 240 Hz guest ran ~4x more frames than a 60 Hz host. Per-frame logic and the shared
+        // Random state then drift apart, so the bosses diverge. While a session is active both run at 60 FPS.
+        private const int CoopFrameRate = 60;
+        private int _savedVSyncCount = -1;
+
+        private void EnforceCoopFrameRate()
+        {
+            if (IsActive)
+            {
+                if (QualitySettings.vSyncCount != 0)
+                {
+                    if (_savedVSyncCount < 0)
+                    {
+                        _savedVSyncCount = QualitySettings.vSyncCount;
+                        Log?.LogInfo("Co-op: V-Sync off and frame rate locked to " + CoopFrameRate + " FPS for the session.");
+                    }
+                    QualitySettings.vSyncCount = 0;
+                }
+                if (Application.targetFrameRate != CoopFrameRate)
+                {
+                    Application.targetFrameRate = CoopFrameRate;
+                }
+            }
+            else if (_savedVSyncCount >= 0)
+            {
+                QualitySettings.vSyncCount = _savedVSyncCount;
+                _savedVSyncCount = -1;
+            }
+        }
+
         private void Update()
         {
+            EnforceCoopFrameRate();
+
             // Keep Steam callbacks alive for incoming lobby invites even while idle.
             if (GameAccess.IsSteamInitialized())
             {
@@ -408,6 +441,44 @@ namespace CoopHead.Plugin.Session
             }
         }
 
+        private static string PendingLobbyFile => System.IO.Path.Combine(
+            System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoopHead"),
+            "pending-lobby.txt");
+
+        /// <summary>Saved by "Update now" so the game, restarted by the launcher, rejoins the same invite.</summary>
+        public static void WritePendingLobby(string lobby)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PendingLobbyFile));
+                System.IO.File.WriteAllText(PendingLobbyFile, lobby);
+            }
+            catch
+            {
+                // Best effort: the player can accept the invite again.
+            }
+        }
+
+        /// <summary>Reads and deletes the pending lobby, ignoring ones older than 10 minutes.</summary>
+        private static string TakePendingLobby()
+        {
+            try
+            {
+                if (!System.IO.File.Exists(PendingLobbyFile))
+                {
+                    return string.Empty;
+                }
+                bool fresh = (DateTime.Now - System.IO.File.GetLastWriteTime(PendingLobbyFile)).TotalMinutes < 10;
+                string lobby = System.IO.File.ReadAllText(PendingLobbyFile).Trim();
+                System.IO.File.Delete(PendingLobbyFile);
+                return fresh ? lobby : string.Empty;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
         private void TryAutoLaunchFromArgs()
         {
             string[] args = Environment.GetCommandLineArgs();
@@ -433,6 +504,15 @@ namespace CoopHead.Plugin.Session
                 else if (string.Equals(arg, "+connect_lobby", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     _pendingConnectLobbyId = args[i + 1];
+                }
+            }
+
+            if (string.IsNullOrEmpty(_pendingConnectLobbyId))
+            {
+                _pendingConnectLobbyId = TakePendingLobby();
+                if (!string.IsNullOrEmpty(_pendingConnectLobbyId))
+                {
+                    Log?.LogInfo("Rejoining lobby " + _pendingConnectLobbyId + " after the update restart.");
                 }
             }
 

@@ -677,7 +677,8 @@ namespace CoopHead.Installer
             string? result = null;
             try
             {
-                UpdateManifest? selected = await CheckForUpdatesAsync();
+                // Refresh the version list too, so a release published while the launcher was open shows up.
+                UpdateManifest? selected = await CheckForUpdatesAsync(refreshVersions: true);
                 if (selected == null)
                 {
                     throw new InvalidOperationException("Could not reach GitHub: " + (_updateCheckError ?? "offline") +
@@ -702,9 +703,99 @@ namespace CoopHead.Installer
             {
                 SetBusy(false);
             }
+
+            // The launcher itself only gets a new exe when its code changes; offer it when it did.
+            if (await OfferLauncherUpdateAsync())
+            {
+                return;
+            }
             if (result != null)
             {
                 MessageBox.Show(this, result, "CoopHead", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+
+        /// <summary>
+        /// Compares the running launcher with CoopHeadInstaller.exe on the latest release (by SHA-256, because
+        /// unchanged launchers are re-attached as-is). If it differs, offers to download it and restart.
+        /// Returns true when the launcher is restarting.
+        /// </summary>
+        private async Task<bool> OfferLauncherUpdateAsync()
+        {
+            string? exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+            {
+                return false;
+            }
+            PluginUpdater.InstallerAsset? latest;
+            try
+            {
+                latest = await _updater.FetchLatestInstallerAsync();
+            }
+            catch
+            {
+                return false;
+            }
+            if (latest == null)
+            {
+                return false;
+            }
+            string current = PluginUpdater.ComputeSha256(await File.ReadAllBytesAsync(exe));
+            if (string.Equals(current, latest.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            MessageBoxResult choice = MessageBox.Show(this,
+                $"A new CoopHead launcher is available ({latest.Tag}).\n\nDownload it and restart the launcher now?",
+                "CoopHead", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (choice != MessageBoxResult.Yes)
+            {
+                return false;
+            }
+
+            SetBusy(true, "UPDATING LAUNCHER...", 30, "Downloading the new launcher...");
+            try
+            {
+                byte[] bytes = await _updater.DownloadInstallerAsync(latest);
+                string staged = exe + ".new";
+                await File.WriteAllBytesAsync(staged, bytes);
+
+                // The running exe can't overwrite itself: a short script swaps it once we exit and restarts it.
+                string script = Path.Combine(Path.GetTempPath(), "coophead-launcher-update.cmd");
+                File.WriteAllText(script,
+                    "@echo off\r\n" +
+                    "ping 127.0.0.1 -n 3 > nul\r\n" +
+                    $"move /y \"{staged}\" \"{exe}\" > nul\r\n" +
+                    $"start \"\" \"{exe}\"\r\n" +
+                    "del \"%~f0\"\r\n");
+                Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + script + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+                Application.Current.Shutdown();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SetBusy(false);
+                MessageBoxResult open = MessageBox.Show(this,
+                    "Could not update the launcher automatically:\n" + ex.Message + "\n\nOpen the download page instead?",
+                    "CoopHead", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (open == MessageBoxResult.Yes)
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(PluginUpdater.DefaultReleasesBaseUrl + "/latest") { UseShellExecute = true });
+                    }
+                    catch
+                    {
+                        // Nothing else to try.
+                    }
+                }
+                return false;
             }
         }
 
@@ -753,9 +844,71 @@ namespace CoopHead.Installer
                     "CoopHead", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            if (await LaunchAsync(lobbyToJoin))
+            // Steam keeps the game marked as running for a few seconds after the process exits, and ignores
+            // a launch request until then; the old flow launched immediately, so the game never came back.
+            SetBusy(true, "WAITING FOR STEAM...", 10, "Letting Steam notice that Cuphead closed...");
+            await Task.Delay(4000);
+            SetBusy(false);
+
+            // Rejoining the invite: the plugin reads %LOCALAPPDATA%\CoopHead\pending-lobby.txt on startup.
+            // (Passing +connect_lobby through steam://run makes Steam ask for confirmation, or drop it.)
+            if (!string.IsNullOrEmpty(lobbyToJoin))
+            {
+                WritePendingLobby(lobbyToJoin);
+            }
+
+            if (!await LaunchAsync(lobbyToJoin: null))
+            {
+                return;
+            }
+
+            SetBusy(true, "STARTING CUPHEAD...", 95, "Waiting for Cuphead to start...");
+            bool started = false;
+            for (int i = 0; i < 60 && !started; i++)
+            {
+                await Task.Delay(500);
+                started = ModInstaller.Inspect(dir).IsGameRunning;
+                if (!started && i == 30)
+                {
+                    StartCupheadThroughSteam(); // one retry after 15 s
+                }
+            }
+            SetBusy(false);
+            if (started)
             {
                 Close();
+            }
+            else
+            {
+                MessageBox.Show(this, "CoopHead is updated, but Cuphead did not start. Press Launch Cuphead to try again.",
+                    "CoopHead", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private static void WritePendingLobby(string lobby)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoopHead");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "pending-lobby.txt"), lobby);
+            }
+            catch
+            {
+                // Best effort: the player can accept the invite again.
+            }
+        }
+
+        private static bool StartCupheadThroughSteam()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("steam://rungameid/" + SteamLibraryLocator.CupheadAppId) { UseShellExecute = true });
+                return true;
+            }
+            catch
+            {
+                return false;
             }
         }
 

@@ -167,10 +167,13 @@ namespace CoopHead.Plugin.UI
                 _panelOpen = !_panelOpen;
             }
 
-            if (CoopHead.Plugin.Sync.SceneSyncManager.IsWaitingForPartner)
+            bool guestInMenus = CoopHead.Plugin.Sync.SceneSyncManager.IsGuestWaitingInMenus;
+            if (CoopHead.Plugin.Sync.SceneSyncManager.IsWaitingForPartner || guestInMenus)
             {
                 string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
-                GUIContent wait = new GUIContent("Waiting for " + partner + " to load...");
+                GUIContent wait = new GUIContent(guestInMenus
+                    ? "Connected. Waiting for " + partner + " (host) to start the game..."
+                    : "Waiting for " + partner + " to load...");
                 Vector2 size = _pillStyle.CalcSize(wait);
                 GUI.Box(new Rect((Screen.width - size.x) / 2f, Screen.height * 0.75f, size.x, size.y), wait, _pillStyle);
             }

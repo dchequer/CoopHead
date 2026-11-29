@@ -105,7 +105,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = p.GetButton((int)button);
+            __result = !GuestBlockedByHostOnly() && p.GetButton((int)button);
             return false;
         }
 
@@ -119,7 +119,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = p.GetButtonDown((int)button);
+            __result = HostOnlyButton(p.GetButtonDown((int)button));
             return false;
         }
 
@@ -133,7 +133,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = p.GetButtonUp((int)button);
+            __result = !GuestBlockedByHostOnly() && p.GetButtonUp((int)button);
             return false;
         }
 
@@ -158,16 +158,52 @@ namespace CoopHead.Plugin.Patches
         private static bool SharePress(bool localPressed, SharedConfirmKind kind)
         {
             SceneSyncManager sync = SceneSyncManager.Instance;
-            if (sync == null || !SceneSyncManager.IsSharedConfirmScene())
+            SceneSyncManager.SharedInputMode mode = SceneSyncManager.CurrentSharedInputMode();
+            if (sync == null || mode == SceneSyncManager.SharedInputMode.None)
             {
                 return localPressed;
             }
+
+            bool isHost = CoopSessionManager.Instance.IsHost;
+            if (mode == SceneSyncManager.SharedInputMode.HostOnly)
+            {
+                if (!isHost)
+                {
+                    // Map popups/dialogues: the guest's own presses are ignored; the host's are replayed here.
+                    // Dialogue lines already follow the host via DialogueAction, so only popups consume presses.
+                    return SceneSyncManager.IsMapNotificationShowing && sync.ConsumeRemoteConfirm(kind);
+                }
+                if (localPressed && SceneSyncManager.IsMapNotificationShowing)
+                {
+                    sync.SendSharedConfirm(kind);
+                }
+                return localPressed;
+            }
+
+            // Win screen: either player's press counts for both.
             if (localPressed)
             {
                 sync.SendSharedConfirm(kind);
                 return true;
             }
             return sync.ConsumeRemoteConfirm(kind);
+        }
+
+        private static bool GuestBlockedByHostOnly()
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            return session != null && session.IsActive && !session.IsHost
+                && SceneSyncManager.CurrentSharedInputMode() == SceneSyncManager.SharedInputMode.HostOnly;
+        }
+
+        /// <summary>Single-button reads (Accept, Cancel, EquipMenu...) during host-only map popups/dialogues.</summary>
+        private static bool HostOnlyButton(bool localPressed)
+        {
+            if (SceneSyncManager.CurrentSharedInputMode() != SceneSyncManager.SharedInputMode.HostOnly)
+            {
+                return localPressed;
+            }
+            return SharePress(localPressed, SharedConfirmKind.AnyButton);
         }
 
         [HarmonyPatch("GetAnyButtonDown")]
