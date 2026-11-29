@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using System;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Session;
@@ -13,7 +14,7 @@ namespace CoopHead.Plugin.Patches
         private static bool ShouldIntercept()
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            return session != null && session.IsActive && !SceneCoordinator.IsApplyingRemoteSceneCommand;
+            return session != null && session.IsActive && !SyncScope.IsActive(SyncDomain.Scene);
         }
 
         [HarmonyPatch("LoadScene", new[] { typeof(string), typeof(SceneLoader.Transition), typeof(SceneLoader.Transition), typeof(SceneLoader.Icon), typeof(SceneLoader.Context) })]
@@ -81,7 +82,7 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void Pause_Postfix(AbstractPauseGUI __instance)
         {
-            if (SceneCoordinator.IsApplyingRemotePauseCommand)
+            if (SyncScope.IsActive(SyncDomain.Pause))
             {
                 return;
             }
@@ -97,7 +98,7 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void Unpause_Postfix(AbstractPauseGUI __instance)
         {
-            if (SceneCoordinator.IsApplyingRemotePauseCommand)
+            if (SyncScope.IsActive(SyncDomain.Pause))
             {
                 return;
             }
@@ -151,7 +152,7 @@ namespace CoopHead.Plugin.Patches
         private static void Activate_Postfix(AbstractMapInteractiveEntity __instance, MapPlayerController player)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || MapSyncController.IsApplyingRemoteMapEvent || __instance == null || player == null)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.MapUI) || __instance == null || player == null)
             {
                 return;
             }
@@ -166,7 +167,7 @@ namespace CoopHead.Plugin.Patches
         private static void Update_Postfix(AbstractMapInteractiveEntity __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || MapSyncController.IsApplyingRemoteMapEvent || __instance == null)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.MapUI) || __instance == null)
             {
                 return;
             }
@@ -328,7 +329,7 @@ namespace CoopHead.Plugin.Patches
         private static void Exit_Postfix(ShopScenePlayer __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }
@@ -358,7 +359,7 @@ namespace CoopHead.Plugin.Patches
         private static void SendLocalShopAction(ShopScenePlayer shopPlayer, ShopSelectionAction action)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || Save.SaveSyncManager.IsApplyingRemoteSaveMutation)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.SaveMutation))
             {
                 return;
             }
@@ -434,7 +435,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             // Presses made inside HandleInput are already replayed on the partner's copy of this card
             // (EquipInputReplay); sending the ready state as well would apply Close/RotateToFront twice.
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction || card == null
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction) || card == null
                 || EquipInputReplay.InLocalHandleInput)
             {
                 return;

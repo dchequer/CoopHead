@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using System.Collections.Generic;
 using CoopHead.Plugin.Session;
 using CoopHead.Plugin.Sync;
@@ -91,7 +92,7 @@ namespace CoopHead.Plugin.Patches
                 LevelSyncController.Instance?.BroadcastLevelOutcome(true);
                 return true;
             }
-            return LevelSyncController.IsApplyingAuthoritativeOutcome;
+            return SyncScope.IsActive(SyncDomain.AuthoritativeOutcome);
         }
 
         [HarmonyPatch("_OnLose")]
@@ -108,7 +109,7 @@ namespace CoopHead.Plugin.Patches
                 LevelSyncController.Instance?.BroadcastLevelOutcome(false);
                 return true;
             }
-            return LevelSyncController.IsApplyingAuthoritativeOutcome;
+            return SyncScope.IsActive(SyncDomain.AuthoritativeOutcome);
         }
     }
 
@@ -131,7 +132,7 @@ namespace CoopHead.Plugin.Patches
         private static bool TakeDamage_Prefix(DamageReceiver __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || session.IsHost || LevelSyncController.IsApplyingAuthoritativeDamage)
+            if (session == null || !session.IsActive || session.IsHost || SyncScope.IsActive(SyncDomain.AuthoritativeDamage))
             {
                 return true;
             }
@@ -170,7 +171,7 @@ namespace CoopHead.Plugin.Patches
         private static bool DealDamage_Prefix(DamageDealer __instance, GameObject hit, ref float __result)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || LevelSyncController.IsApplyingAuthoritativeDamage)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.AuthoritativeDamage))
             {
                 return true;
             }
@@ -401,7 +402,7 @@ namespace CoopHead.Plugin.Patches
         {
             // Suppress duplicate local hit-stop if ParryEffectSyncPatches is handling the parry hit.
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session != null && session.IsActive && !LevelSyncController.IsApplyingAuthoritativeOutcome && player != null && player.id == session.LocalPlayerId)
+            if (session != null && session.IsActive && !SyncScope.IsActive(SyncDomain.AuthoritativeOutcome) && player != null && player.id == session.LocalPlayerId)
             {
                 LevelSyncController.Instance?.BroadcastObjectParried(__instance.name, __instance.transform.position, player.id);
             }

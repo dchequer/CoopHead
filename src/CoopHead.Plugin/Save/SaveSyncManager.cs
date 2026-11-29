@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -17,7 +18,6 @@ namespace CoopHead.Plugin.Save
         private int _transferId = 1;
 
         public static SaveSyncManager Instance { get; private set; }
-        public static bool IsApplyingRemoteSaveMutation { get; internal set; }
 
         public PlayerData GuestMirrorData { get; private set; }
         public bool HasReceivedHostSave => _session != null && (_session.IsHost ? PlayerData.inGame : GuestMirrorData != null);
@@ -328,7 +328,7 @@ namespace CoopHead.Plugin.Save
             int itemId = reader.ReadInt32();
             reader.ReadInt32(); // cost (PlayerData.Buy derives it from the item)
 
-            IsApplyingRemoteSaveMutation = true;
+            SyncScope.Handle saveScope = SyncScope.Enter(SyncDomain.SaveMutation);
             try
             {
                 ShopScenePlayer shopPlayer = GetShopPlayer(buyer);
@@ -353,7 +353,7 @@ namespace CoopHead.Plugin.Save
             }
             finally
             {
-                IsApplyingRemoteSaveMutation = false;
+                saveScope.Dispose();
             }
         }
 
@@ -370,7 +370,7 @@ namespace CoopHead.Plugin.Save
                 return;
             }
 
-            IsApplyingRemoteSaveMutation = true;
+            SyncScope.Handle saveScope = SyncScope.Enter(SyncDomain.SaveMutation);
             try
             {
                 if (action == ShopSelectionAction.Select)
@@ -391,7 +391,7 @@ namespace CoopHead.Plugin.Save
             }
             finally
             {
-                IsApplyingRemoteSaveMutation = false;
+                saveScope.Dispose();
             }
         }
 
@@ -401,7 +401,7 @@ namespace CoopHead.Plugin.Save
             reader.ReadBool(); // collected
             PlayerId collector = (PlayerId)reader.ReadByte();
 
-            IsApplyingRemoteSaveMutation = true;
+            SyncScope.Handle saveScope = SyncScope.Enter(SyncDomain.SaveMutation);
             try
             {
                 LevelCoin[] coins = FindObjectsOfType<LevelCoin>();
@@ -416,7 +416,7 @@ namespace CoopHead.Plugin.Save
             }
             finally
             {
-                IsApplyingRemoteSaveMutation = false;
+                saveScope.Dispose();
             }
         }
 

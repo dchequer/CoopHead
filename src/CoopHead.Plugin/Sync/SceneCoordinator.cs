@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Save;
 using CoopHead.Plugin.Session;
@@ -39,8 +40,6 @@ namespace CoopHead.Plugin.Sync
         public static bool IsWaitingForPartner => Instance != null && Instance._levelBarrierActive;
 
         public static SceneCoordinator Instance { get; private set; }
-        public static bool IsApplyingRemoteSceneCommand { get; internal set; }
-        public static bool IsApplyingRemotePauseCommand { get; internal set; }
         public static int CurrentLevelSeed { get; private set; } = 12345;
 
         public void Initialize(CoopSessionManager session)
@@ -66,13 +65,13 @@ namespace CoopHead.Plugin.Sync
         {
             bool wasRemotePause = _remotelyOpenedPause;
             _remotelyOpenedPause = false;
-            IsApplyingRemoteSceneCommand = false;
-            IsApplyingRemotePauseCommand = false;
+            // Scopes left open by an interrupted coroutine must not swallow the next session's broadcasts.
+            SyncScope.ResetAll();
 
             AbstractEquipUI equipUi = FindEquipUI();
             if (equipUi != null && equipUi.state == AbstractPauseGUI.State.Paused)
             {
-                IsApplyingRemotePauseCommand = true;
+                SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
                 try
                 {
                     Map.Current?.OnCloseEquipMenu();
@@ -80,7 +79,7 @@ namespace CoopHead.Plugin.Sync
                 }
                 finally
                 {
-                    IsApplyingRemotePauseCommand = false;
+                    pauseScope.Dispose();
                 }
             }
             else if (wasRemotePause && PauseManager.state == PauseManager.State.Paused)
@@ -312,7 +311,7 @@ namespace CoopHead.Plugin.Sync
             {
                 _remotelyOpenedPause = false;
             }
-            if (_session == null || !_session.IsActive || IsApplyingRemotePauseCommand)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.Pause))
             {
                 return;
             }
@@ -323,7 +322,7 @@ namespace CoopHead.Plugin.Sync
 
         public void BroadcastEquipState(bool open)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemotePauseCommand)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.Pause))
             {
                 return;
             }
@@ -583,7 +582,7 @@ namespace CoopHead.Plugin.Sync
 
             Level.SetCurrentMode(levelMode);
 
-            IsApplyingRemoteSceneCommand = true;
+            SyncScope.Handle sceneScope = SyncScope.Enter(SyncDomain.Scene);
             try
             {
                 switch (kind)
@@ -607,7 +606,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteSceneCommand = false;
+                sceneScope.Dispose();
             }
         }
 
@@ -619,7 +618,7 @@ namespace CoopHead.Plugin.Sync
 
         private void ApplyRemotePause(bool paused)
         {
-            IsApplyingRemotePauseCommand = true;
+            SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
             try
             {
                 if (paused)
@@ -649,7 +648,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemotePauseCommand = false;
+                pauseScope.Dispose();
             }
         }
 
@@ -676,7 +675,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemotePauseCommand = true;
+            SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
             try
             {
                 if (open)
@@ -697,7 +696,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemotePauseCommand = false;
+                pauseScope.Dispose();
             }
         }
 
