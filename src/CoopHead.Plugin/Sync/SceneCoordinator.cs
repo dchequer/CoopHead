@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Save;
 using CoopHead.Plugin.Session;
@@ -5,14 +6,15 @@ using UnityEngine;
 
 namespace CoopHead.Plugin.Sync
 {
-    public sealed class SceneSyncManager : MonoBehaviour
+    /// <summary>
+    /// Scene and session lifecycle owner (docs/SYNC_CONTRACT.md section 4). The host starts every transition
+    /// with a new transitionId (CoopSessionManager.Fence) and broadcasts SceneTransitionExecute; the guest only
+    /// requests transitions in game. After a level loads, one barrier holds it (Time.timeScale = 0) until both
+    /// peers sent SceneReady (packet 22), then the host sends SceneGo (packet 29) and both re-seed Random.
+    /// </summary>
+    public sealed class SceneCoordinator : MonoBehaviour
     {
-        private const float BarrierTimeoutSec = 8.0f;
-
         private CoopSessionManager _session;
-        private bool _waitingForPartnerReady;
-        private float _barrierStartRealtime;
-        private bool _partnerSceneReady;
         private bool _remotelyOpenedPause;
         private bool _returnGuestToTitle;
         private System.Action _pendingExecute;
@@ -21,26 +23,23 @@ namespace CoopHead.Plugin.Sync
         private float _remoteConfirmAt = -100f;
         private const float RemoteConfirmLifetimeSec = 3f;
 
-        // Level start barrier: each machine freezes a freshly loaded level (Time.timeScale = 0; the game
+        // The single scene barrier: each machine freezes a freshly loaded level (Time.timeScale = 0; the game
         // never touches timeScale itself) until both players have loaded it, then the host starts both.
-        private const byte LevelSyncReady = 0;
-        private const byte LevelSyncGo = 1;
+        // SceneReady/SceneGo are fenced by transitionId in the router, so a "ready" from a previous attempt of
+        // the same level can't start this one.
         private const float LevelBarrierTimeoutSec = 30f;
+        private const float ReadyResendSec = 2f;
         private bool _levelBarrierActive;
         private string _levelBarrierScene = string.Empty;
         private float _levelBarrierStart;
-        private string _partnerLevelReadyScene;
-        private string _lastStartedScene;
         private float _nextReadyResend;
-        private const float ReadyResendSec = 2f;
+        private bool _partnerReadyThisTransition; // host: guest sent SceneReady for the current transition
+        private bool _startedThisTransition;      // host: SceneGo already sent for the current transition
 
         /// <summary>True while this machine waits for the partner to finish loading the level.</summary>
         public static bool IsWaitingForPartner => Instance != null && Instance._levelBarrierActive;
 
-        public static SceneSyncManager Instance { get; private set; }
-        public static bool IsApplyingRemoteSceneCommand { get; internal set; }
-        public static bool IsApplyingRemotePauseCommand { get; internal set; }
-        public static bool AllowLocalOutExecution { get; internal set; }
+        public static SceneCoordinator Instance { get; private set; }
         public static int CurrentLevelSeed { get; private set; } = 12345;
 
         public void Initialize(CoopSessionManager session)
@@ -49,34 +48,30 @@ namespace CoopHead.Plugin.Sync
             _session = session;
             _session.RegisterHandler(PacketType.SceneTransitionRequest, OnSceneTransitionRequest);
             _session.RegisterHandler(PacketType.SceneTransitionExecute, OnSceneTransitionExecute);
-            _session.RegisterHandler(PacketType.SceneLoadedReady, OnSceneLoadedReady);
+            _session.RegisterHandler(PacketType.SceneLoadedReady, OnSceneReady);
             _session.RegisterHandler(PacketType.PauseStateChanged, OnPauseStateChanged);
             _session.RegisterHandler(PacketType.EquipStateChanged, OnEquipStateChanged);
             _session.RegisterHandler(PacketType.SharedConfirm, OnSharedConfirm);
-            _session.RegisterHandler(PacketType.LevelStartSync, OnLevelStartSync);
+            _session.RegisterHandler(PacketType.LevelStartSync, OnSceneGo);
             _session.OnSessionEnded += OnSessionEnded;
         }
 
+        /// <summary>
+        /// The single teardown path (docs/SYNC_CONTRACT.md 4.4) for a disconnect: unfreeze the level, close
+        /// shared menus, restore single-player input, forget pending transitions, and send a guest that was
+        /// playing back to the title screen.
+        /// </summary>
         private void OnSessionEnded(string reason)
         {
-            bool wasWaiting = _waitingForPartnerReady;
             bool wasRemotePause = _remotelyOpenedPause;
-            _waitingForPartnerReady = false;
-            _partnerSceneReady = false;
             _remotelyOpenedPause = false;
-            IsApplyingRemoteSceneCommand = false;
-            IsApplyingRemotePauseCommand = false;
-            AllowLocalOutExecution = false;
-
-            if (wasWaiting)
-            {
-                ReleaseSceneOut();
-            }
+            // Scopes left open by an interrupted coroutine must not swallow the next session's broadcasts.
+            SyncScope.ResetAll();
 
             AbstractEquipUI equipUi = FindEquipUI();
             if (equipUi != null && equipUi.state == AbstractPauseGUI.State.Paused)
             {
-                IsApplyingRemotePauseCommand = true;
+                SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
                 try
                 {
                     Map.Current?.OnCloseEquipMenu();
@@ -84,7 +79,7 @@ namespace CoopHead.Plugin.Sync
                 }
                 finally
                 {
-                    IsApplyingRemotePauseCommand = false;
+                    pauseScope.Dispose();
                 }
             }
             else if (wasRemotePause && PauseManager.state == PauseManager.State.Paused)
@@ -96,7 +91,8 @@ namespace CoopHead.Plugin.Sync
 
             _pendingExecute = null;
             ClearSharedConfirms();
-            _partnerLevelReadyScene = null;
+            _partnerReadyThisTransition = false;
+            _startedThisTransition = false;
             ReleaseLevelBarrier("session ended");
 
             // The guest plays inside the host's world: once the host is gone there is nothing left to sync
@@ -151,57 +147,61 @@ namespace CoopHead.Plugin.Sync
             _nextReadyResend = Time.realtimeSinceStartup + ReadyResendSec;
             Time.timeScale = 0f;
             PlayerData data = PlayerData.Data;
-            _session.Log?.LogInfo("Level " + _levelBarrierScene + " loaded; waiting for partner. (tutorialDone="
-                + (data != null && data.IsTutorialCompleted) + ", inGame=" + PlayerData.inGame + ")");
-            SendLevelStartSync(LevelSyncReady, _levelBarrierScene);
+            _session.Log?.LogInfo("Level " + _levelBarrierScene + " loaded (transition " + _session.Fence.Current
+                + "); waiting for partner. (tutorialDone=" + (data != null && data.IsTutorialCompleted) + ", inGame=" + PlayerData.inGame + ")");
+            SendSceneBarrier(PacketType.SceneLoadedReady);
             TryHostStartLevel();
         }
 
-        private void SendLevelStartSync(byte kind, string scene)
+        /// <summary>SceneReady (22) or SceneGo (29); the router stamps and checks the transitionId.</summary>
+        private void SendSceneBarrier(PacketType type)
         {
             PacketWriter w = new PacketWriter(32);
-            w.WriteByte(kind);
-            w.WriteString(scene ?? string.Empty);
-            _session.Send(PacketType.LevelStartSync, w, SendMode.Reliable);
+            w.WriteString(SceneLoader.SceneName ?? string.Empty);
+            _session.Send(type, w, SendMode.Reliable);
         }
 
         private void TryHostStartLevel()
         {
-            if (!_session.IsHost || !_levelBarrierActive
-                || !string.Equals(_partnerLevelReadyScene, _levelBarrierScene, System.StringComparison.OrdinalIgnoreCase))
+            if (!_session.IsHost || !_levelBarrierActive || !_partnerReadyThisTransition)
             {
                 return;
             }
-            _partnerLevelReadyScene = null;
-            _lastStartedScene = _levelBarrierScene;
-            SendLevelStartSync(LevelSyncGo, _levelBarrierScene);
-            ReleaseLevelBarrier("both players ready");
+            _startedThisTransition = true;
+            SendSceneBarrier(PacketType.LevelStartSync);
+            ReleaseLevelBarrier("both players ready", started: true);
         }
 
-        private void OnLevelStartSync(PacketReader reader)
+        /// <summary>SceneReady from the partner (already fenced to the current transition by the router).</summary>
+        private void OnSceneReady(PacketReader reader)
         {
-            byte kind = reader.ReadByte();
             string scene = reader.ReadString() ?? string.Empty;
-            if (kind == LevelSyncReady && _session.IsHost)
+            if (!_session.IsHost)
             {
-                if (!_levelBarrierActive && string.Equals(scene, _lastStartedScene, System.StringComparison.OrdinalIgnoreCase))
-                {
-                    // We already started this level (e.g. our "go" got lost or we timed out): start the guest too.
-                    _session.Log?.LogInfo("Guest is still waiting in " + scene + "; resending start.");
-                    SendLevelStartSync(LevelSyncGo, scene);
-                    return;
-                }
-                _partnerLevelReadyScene = scene;
-                TryHostStartLevel();
+                return;
             }
-            else if (kind == LevelSyncGo && !_session.IsHost && _levelBarrierActive
-                && string.Equals(scene, _levelBarrierScene, System.StringComparison.OrdinalIgnoreCase))
+            if (_startedThisTransition)
             {
-                ReleaseLevelBarrier("host started the level");
+                // We already started this level (our "go" got lost, or we timed out): start the guest too.
+                _session.Log?.LogInfo("Guest is still waiting in " + scene + "; resending start.");
+                SendSceneBarrier(PacketType.LevelStartSync);
+                return;
+            }
+            _partnerReadyThisTransition = true;
+            TryHostStartLevel();
+        }
+
+        /// <summary>SceneGo from the host.</summary>
+        private void OnSceneGo(PacketReader reader)
+        {
+            reader.ReadString();
+            if (!_session.IsHost && _levelBarrierActive)
+            {
+                ReleaseLevelBarrier("host started the level", started: true);
             }
         }
 
-        private void ReleaseLevelBarrier(string why)
+        private void ReleaseLevelBarrier(string why, bool started = false)
         {
             if (!_levelBarrierActive)
             {
@@ -209,6 +209,11 @@ namespace CoopHead.Plugin.Sync
             }
             _levelBarrierActive = false;
             Time.timeScale = 1f;
+            if (started)
+            {
+                // Both PCs leave the barrier with the same Random state (docs/SYNC_CONTRACT.md 4.2).
+                UnityEngine.Random.InitState(CurrentLevelSeed ^ 0x5EED);
+            }
             _session?.Log?.LogInfo("Level start barrier released (" + why + ") after "
                 + (Time.realtimeSinceStartup - _levelBarrierStart).ToString("F1") + " s.");
         }
@@ -221,15 +226,15 @@ namespace CoopHead.Plugin.Sync
                     + LevelBarrierTimeoutSec + " s; starting anyway.");
                 if (_session.IsHost)
                 {
-                    _lastStartedScene = _levelBarrierScene;
+                    _startedThisTransition = true;
                 }
                 ReleaseLevelBarrier("timeout");
             }
-            else if (_levelBarrierActive && Time.realtimeSinceStartup >= _nextReadyResend && _session != null && _session.IsActive)
+            else if (_levelBarrierActive && !_session.IsHost && Time.realtimeSinceStartup >= _nextReadyResend && _session.IsActive)
             {
-                // Repeat "ready" in case it crossed a reconnect or the host had already moved on.
+                // Repeat "ready" in case the host timed out and already started; it answers with SceneGo.
                 _nextReadyResend = Time.realtimeSinceStartup + ReadyResendSec;
-                SendLevelStartSync(LevelSyncReady, _levelBarrierScene);
+                SendSceneBarrier(PacketType.SceneLoadedReady);
             }
 
             if (_returnGuestToTitle && !SceneLoader.CurrentlyLoading)
@@ -245,19 +250,6 @@ namespace CoopHead.Plugin.Sync
                 System.Action run = _pendingExecute;
                 _pendingExecute = null;
                 run();
-            }
-
-            if (_waitingForPartnerReady)
-            {
-                bool timedOut = Time.realtimeSinceStartup - _barrierStartRealtime >= BarrierTimeoutSec;
-                if (_partnerSceneReady || timedOut)
-                {
-                    if (timedOut)
-                    {
-                        _session.Log?.LogWarning("SceneLoadedReady barrier timed out; opening iris.");
-                    }
-                    ReleaseSceneOut();
-                }
             }
         }
 
@@ -285,7 +277,7 @@ namespace CoopHead.Plugin.Sync
                 // Note: SlotSelectScreen.EnterGame() sets PlayerData.inGame = true AFTER SceneLoader.LoadScene(), so pass forceInGame: true.
                 if (SceneLoader.SceneName == "scene_slot_select" || SceneLoader.SceneName == "scene_title")
                 {
-                    SaveSyncManager.Instance?.SendFullSaveToGuest(includeSceneLoad: false, forceInGame: true);
+                    SaveSyncManager.Instance?.SendFullSaveToGuest(forceInGame: true);
                 }
 
                 int seed = UnityEngine.Random.Range(int.MinValue, int.MaxValue);
@@ -313,55 +305,13 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
-        public void ExecuteRemoteSceneName(string sceneName, int seed)
-        {
-            CurrentLevelSeed = seed;
-            UnityEngine.Random.InitState(seed);
-            _partnerSceneReady = false;
-            _waitingForPartnerReady = false;
-
-            IsApplyingRemoteSceneCommand = true;
-            try
-            {
-                SceneLoader.LoadScene(
-                    sceneName,
-                    SceneLoader.Transition.Iris,
-                    SceneLoader.Transition.Iris,
-                    SceneLoader.Icon.Hourglass,
-                    null);
-            }
-            finally
-            {
-                IsApplyingRemoteSceneCommand = false;
-            }
-        }
-
-        public bool HandleLocalOutAttempt()
-        {
-            if (_session == null || !_session.IsActive || AllowLocalOutExecution)
-            {
-                return true;
-            }
-
-            SendSceneLoadedReady();
-            if (_partnerSceneReady)
-            {
-                _partnerSceneReady = false;
-                return true;
-            }
-
-            _waitingForPartnerReady = true;
-            _barrierStartRealtime = Time.realtimeSinceStartup;
-            return false;
-        }
-
         public void BroadcastPauseState(bool paused)
         {
             if (!paused)
             {
                 _remotelyOpenedPause = false;
             }
-            if (_session == null || !_session.IsActive || IsApplyingRemotePauseCommand)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.Pause))
             {
                 return;
             }
@@ -372,38 +322,13 @@ namespace CoopHead.Plugin.Sync
 
         public void BroadcastEquipState(bool open)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemotePauseCommand)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.Pause))
             {
                 return;
             }
             PacketWriter w = new PacketWriter(4);
             w.WriteBool(open);
             _session.Send(PacketType.EquipStateChanged, w, SendMode.Reliable);
-        }
-
-        private void SendSceneLoadedReady()
-        {
-            PacketWriter w = new PacketWriter(16);
-            w.WriteString(SceneLoader.SceneName ?? string.Empty);
-            _session.Send(PacketType.SceneLoadedReady, w, SendMode.Reliable);
-        }
-
-        private void ReleaseSceneOut()
-        {
-            _waitingForPartnerReady = false;
-            _partnerSceneReady = false;
-            if (SceneLoader.Exists && SceneLoader.instance != null)
-            {
-                AllowLocalOutExecution = true;
-                try
-                {
-                    GameAccess.SceneLoaderOut?.Invoke(SceneLoader.instance, null);
-                }
-                finally
-                {
-                    AllowLocalOutExecution = false;
-                }
-            }
         }
 
         private void BroadcastAndExecute(
@@ -429,6 +354,12 @@ namespace CoopHead.Plugin.Sync
             w.WriteBool(gauntletComplete);
             w.WriteByte(levelMode);
             w.WriteInt32(seed);
+
+            // A save made in this same frame must reach the guest before the new scene (it reads the mirror).
+            SaveSyncManager.Instance?.FlushPendingSave();
+            // New scene epoch: the Execute and everything after it carry the new transitionId.
+            uint transitionId = _session.Fence.Next();
+            _session.Log?.LogInfo("Transition " + transitionId + ": " + kind + " " + sceneName + (kind == SceneTransitionKind.Level ? " " + (Levels)enumValue : string.Empty));
             _session.Send(PacketType.SceneTransitionExecute, w, SendMode.Reliable);
 
             SceneLoader.Context ctx = isGauntlet ? new GauntletContext(gauntletComplete) : null;
@@ -482,15 +413,14 @@ namespace CoopHead.Plugin.Sync
 
             SceneLoader.Context ctx = isGauntlet ? new GauntletContext(gauntletComplete) : null;
             System.Action run = () => ExecuteTransitionLocally(kind, sceneName, enumValue, transStart, transEnd, icon, ctx, (Level.Mode)levelMode, seed);
+            _session.Log?.LogInfo("Transition " + _session.Fence.Current + ": " + kind + " " + sceneName + (kind == SceneTransitionKind.Level ? " " + (Levels)enumValue : string.Empty));
             if (SceneLoader.CurrentlyLoading)
             {
-                _session.Log?.LogInfo("Host transition " + kind + " " + sceneName + " queued until the current load finishes.");
+                // SceneLoader ignores LoadScene while loading: keep only the newest host transition and run it
+                // when this load finishes (the router already moved us to its transitionId).
+                _session.Log?.LogInfo("Transition " + _session.Fence.Current + " queued until the current load finishes.");
                 _pendingExecute = run;
-                if (_waitingForPartnerReady)
-                {
-                    // We are parked at the iris barrier; the host has already moved on, so open it now.
-                    ReleaseSceneOut();
-                }
+                ReleaseLevelBarrier("host moved on");
                 return;
             }
             run();
@@ -623,14 +553,12 @@ namespace CoopHead.Plugin.Sync
         {
             CurrentLevelSeed = seed;
             UnityEngine.Random.InitState(seed);
-            _partnerSceneReady = false;
-            _waitingForPartnerReady = false;
             _remotelyOpenedPause = false;
             _pendingExecute = null;
             ClearSharedConfirms();
-            // A "ready" from the previous load must not start the next one (e.g. retrying the same boss).
-            _partnerLevelReadyScene = null;
-            _lastStartedScene = null;
+            // Barrier state belongs to one transition (the router also drops older SceneReady/SceneGo).
+            _partnerReadyThisTransition = false;
+            _startedThisTransition = false;
             ReleaseLevelBarrier("new transition");
 
             if (PauseManager.state == PauseManager.State.Paused)
@@ -654,7 +582,7 @@ namespace CoopHead.Plugin.Sync
 
             Level.SetCurrentMode(levelMode);
 
-            IsApplyingRemoteSceneCommand = true;
+            SyncScope.Handle sceneScope = SyncScope.Enter(SyncDomain.Scene);
             try
             {
                 switch (kind)
@@ -678,14 +606,8 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteSceneCommand = false;
+                sceneScope.Dispose();
             }
-        }
-
-        private void OnSceneLoadedReady(PacketReader reader)
-        {
-            reader.ReadString();
-            _partnerSceneReady = true;
         }
 
         private void OnPauseStateChanged(PacketReader reader)
@@ -696,7 +618,7 @@ namespace CoopHead.Plugin.Sync
 
         private void ApplyRemotePause(bool paused)
         {
-            IsApplyingRemotePauseCommand = true;
+            SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
             try
             {
                 if (paused)
@@ -726,7 +648,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemotePauseCommand = false;
+                pauseScope.Dispose();
             }
         }
 
@@ -753,7 +675,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemotePauseCommand = true;
+            SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
             try
             {
                 if (open)
@@ -774,7 +696,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemotePauseCommand = false;
+                pauseScope.Dispose();
             }
         }
 

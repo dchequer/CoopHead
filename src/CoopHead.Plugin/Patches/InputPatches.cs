@@ -157,8 +157,8 @@ namespace CoopHead.Plugin.Patches
         /// </summary>
         private static bool SharePress(bool localPressed, SharedConfirmKind kind)
         {
-            SceneSyncManager sync = SceneSyncManager.Instance;
-            if (sync == null || SceneSyncManager.CurrentSharedInputMode() == SceneSyncManager.SharedInputMode.None)
+            SceneCoordinator sync = SceneCoordinator.Instance;
+            if (sync == null || SceneCoordinator.CurrentSharedInputMode() == SceneCoordinator.SharedInputMode.None)
             {
                 return localPressed;
             }
@@ -173,7 +173,7 @@ namespace CoopHead.Plugin.Patches
         /// <summary>Single-button reads (Accept, EquipMenu...) are shared only while a map popup is open.</summary>
         private static bool SharedPopupButton(bool localPressed)
         {
-            if (!SceneSyncManager.IsMapNotificationShowing)
+            if (!SceneCoordinator.IsMapNotificationShowing)
             {
                 return localPressed;
             }

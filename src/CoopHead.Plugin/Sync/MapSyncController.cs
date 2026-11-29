@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using System;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Session;
@@ -21,8 +22,6 @@ namespace CoopHead.Plugin.Sync
         private int _lastSpeechChoiceIndex = -1;
 
         public static MapSyncController Instance { get; private set; }
-        public static bool IsApplyingRemoteMapEvent { get; internal set; }
-        public static bool IsApplyingRemoteDialogue { get; internal set; }
         public static int LastSpeechChoiceCount { get; set; }
 
         public void Initialize(CoopSessionManager session)
@@ -37,8 +36,6 @@ namespace CoopHead.Plugin.Sync
 
         private void OnSessionEnded(string reason)
         {
-            IsApplyingRemoteMapEvent = false;
-            IsApplyingRemoteDialogue = false;
             _dialogueLine = 0;
             _lastSpeechChoiceIndex = -1;
             LastSpeechChoiceCount = 0;
@@ -65,7 +62,7 @@ namespace CoopHead.Plugin.Sync
 
         public void SendMapInteractiveActivated(AbstractMapInteractiveEntity entity, PlayerId activatorId)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteMapEvent || entity == null || activatorId != _session.LocalPlayerId)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.MapUI) || entity == null || activatorId != _session.LocalPlayerId)
             {
                 return;
             }
@@ -83,7 +80,7 @@ namespace CoopHead.Plugin.Sync
 
         public void SendStartUINext(int direction, Level.Mode currentMode)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteMapEvent)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.MapUI))
             {
                 return;
             }
@@ -96,7 +93,7 @@ namespace CoopHead.Plugin.Sync
 
         public void SendStartUIOut()
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteMapEvent)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.MapUI))
             {
                 return;
             }
@@ -133,7 +130,7 @@ namespace CoopHead.Plugin.Sync
         {
             int fromLine = _dialogueLine;
             _dialogueLine++;
-            if (!IsApplyingRemoteDialogue)
+            if (!SyncScope.IsActive(SyncDomain.Dialogue))
             {
                 SendDialoguePacket(kind, intArg, fromLine);
             }
@@ -147,7 +144,7 @@ namespace CoopHead.Plugin.Sync
 
         public void CheckLocalSpeechChoiceChanged(SpeechBubble bubble)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteDialogue || IsApplyingRemoteMapEvent || bubble == null)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.Dialogue) || SyncScope.IsActive(SyncDomain.MapUI) || bubble == null)
             {
                 return;
             }
@@ -167,7 +164,7 @@ namespace CoopHead.Plugin.Sync
 
         private void SendDialoguePacket(byte kind, int intArg, int fromLine = -1)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteDialogue || IsApplyingRemoteMapEvent)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.Dialogue) || SyncScope.IsActive(SyncDomain.MapUI))
             {
                 return;
             }
@@ -207,7 +204,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemoteMapEvent = true;
+            SyncScope.Handle mapScope = SyncScope.Enter(SyncDomain.MapUI);
             try
             {
                 // Pre-align Level.CurrentMode before MapDifficultySelectStartUI.In initializes the cursor/text highlight.
@@ -240,7 +237,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteMapEvent = false;
+                mapScope.Dispose();
             }
         }
 
@@ -250,7 +247,7 @@ namespace CoopHead.Plugin.Sync
             int direction = reader.ReadInt32();
             Level.Mode mode = (Level.Mode)reader.ReadByte();
 
-            IsApplyingRemoteMapEvent = true;
+            SyncScope.Handle mapScope = SyncScope.Enter(SyncDomain.MapUI);
             try
             {
                 if (kind == StartUIActionNext)
@@ -276,7 +273,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteMapEvent = false;
+                mapScope.Dispose();
             }
         }
 
@@ -293,7 +290,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemoteDialogue = true;
+            SyncScope.Handle dialogueScope = SyncScope.Enter(SyncDomain.Dialogue);
             try
             {
                 switch (kind)
@@ -317,7 +314,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteDialogue = false;
+                dialogueScope.Dispose();
             }
         }
 

@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using System.Collections.Generic;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Session;
@@ -22,7 +23,6 @@ namespace CoopHead.Plugin.Sync
         private int _activeRemoteParryHitPauses;
 
         public static PlayerSyncController Instance { get; private set; }
-        public static bool IsApplyingRemoteAction { get; internal set; }
         public bool IsInRemoteParryHitPause => _activeRemoteParryHitPauses > 0;
 
         public void Initialize(CoopSessionManager session)
@@ -212,14 +212,14 @@ namespace CoopHead.Plugin.Sync
             if (freshSnapshots && _lastRemoteSnapshotRecv - _remoteDeadSince >= AliveSnapshotGraceSec)
             {
                 _session.Log?.LogWarning("Partner is alive on their PC but dead here; forcing the revive locally.");
-                IsApplyingRemoteAction = true;
+                SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
                 try
                 {
                     ForceCompletePlayerRevive(remote, remote.transform.position, triggerAnim: false);
                 }
                 finally
                 {
-                    IsApplyingRemoteAction = false;
+                    actionScope.Dispose();
                 }
                 _hasRemoteGhostPos = false;
                 _lastAppliedAnimHash = 0;
@@ -265,6 +265,7 @@ namespace CoopHead.Plugin.Sync
 
             PlayerSnapshotData snap = new PlayerSnapshotData
             {
+                TransitionId = _session.Fence.Current,
                 Sequence = _outboundSeq++,
                 PosX = pos.x,
                 PosY = pos.y,
@@ -369,6 +370,7 @@ namespace CoopHead.Plugin.Sync
 
             PlayerSnapshotData snap = new PlayerSnapshotData
             {
+                TransitionId = _session.Fence.Current,
                 Sequence = _outboundSeq++,
                 Mode = CoopPlayerMode.Map,
                 PosX = pos.x,
@@ -561,7 +563,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemoteAction = true;
+            SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
                 bool weaponMismatch = snap.WeaponId != 0 && GameAccess.LevelWeaponCurrent?.GetValue(lc.weaponManager) is Weapon current && (int)current != snap.WeaponId;
@@ -593,7 +595,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteAction = false;
+                actionScope.Dispose();
             }
         }
 
@@ -604,7 +606,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemoteAction = true;
+            SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
                 bool weaponMismatch = snap.WeaponId != 0 && GameAccess.PlaneWeaponCurrent?.GetValue(pc.weaponManager) is Weapon current && (int)current != snap.WeaponId;
@@ -627,7 +629,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteAction = false;
+                actionScope.Dispose();
             }
         }
 
@@ -690,7 +692,7 @@ namespace CoopHead.Plugin.Sync
 
         public void SendAction(PlayerActionKind kind, int intArg = 0)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteAction)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }
@@ -712,7 +714,7 @@ namespace CoopHead.Plugin.Sync
 
         public void SendEquipCardInput(PlayerId player, int buttonMask)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteAction)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }
@@ -779,7 +781,7 @@ namespace CoopHead.Plugin.Sync
 
         public void SendPlayerRevived(PlayerId revivedPlayer, Vector3 pos, bool isSteal)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteAction)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }
@@ -815,7 +817,7 @@ namespace CoopHead.Plugin.Sync
             byte rawKind = reader.ReadByte();
             int intArg = reader.ReadInt32();
 
-            IsApplyingRemoteAction = true;
+            SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
                 if (rawKind == 200 && ShopScene.Current != null)
@@ -883,7 +885,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteAction = false;
+                actionScope.Dispose();
             }
         }
 
@@ -977,7 +979,7 @@ namespace CoopHead.Plugin.Sync
 
         public void SendParryHit(AbstractPlayerController actor, bool hitEnemy, Vector2 sparkPos, byte targetKind, string targetName, Vector2 targetPos)
         {
-            if (_session == null || !_session.IsActive || IsApplyingRemoteAction || actor == null || actor.id != _session.LocalPlayerId)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction) || actor == null || actor.id != _session.LocalPlayerId)
             {
                 return;
             }
@@ -1010,8 +1012,8 @@ namespace CoopHead.Plugin.Sync
             }
 
             ParrySwitch postPauseSwitch = null;
-            IsApplyingRemoteAction = true;
-            LevelSyncController.IsApplyingAuthoritativeOutcome = true;
+            SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
+            SyncScope.Handle outcomeScope = SyncScope.Enter(SyncDomain.AuthoritativeOutcome);
             try
             {
                 if (targetKind == 1)
@@ -1036,8 +1038,8 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                LevelSyncController.IsApplyingAuthoritativeOutcome = false;
-                IsApplyingRemoteAction = false;
+                outcomeScope.Dispose();
+                actionScope.Dispose();
             }
 
             StartCoroutine(RemoteParryHitRoutine(remote, hitEnemy, sparkPos, postPauseSwitch));
@@ -1056,7 +1058,7 @@ namespace CoopHead.Plugin.Sync
             AbstractParryEffect effect = FindOrCreateParryEffect(remote);
             _activeRemoteParryHitPauses++;
 
-            IsApplyingRemoteAction = true;
+            SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
                 if (effect != null)
@@ -1087,7 +1089,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteAction = false;
+                actionScope.Dispose();
             }
 
             float elapsed = 0f;
@@ -1106,7 +1108,7 @@ namespace CoopHead.Plugin.Sync
             finally
             {
                 _activeRemoteParryHitPauses = Mathf.Max(0, _activeRemoteParryHitPauses - 1);
-                IsApplyingRemoteAction = true;
+                SyncScope.Handle cleanupScope = SyncScope.Enter(SyncDomain.PlayerAction);
                 try
                 {
                     // Each step on its own: one failing (it runs game code on a remote-driven player) used to
@@ -1140,7 +1142,7 @@ namespace CoopHead.Plugin.Sync
                 }
                 finally
                 {
-                    IsApplyingRemoteAction = false;
+                    cleanupScope.Dispose();
                     HoldRemoteAnimForParry(0.08f);
                 }
             }
@@ -1258,7 +1260,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemoteAction = true;
+            SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
                 // Capture prior death state BEFORE SetHealth(0) marks remote.IsDead == true!
@@ -1328,7 +1330,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingRemoteAction = false;
+                actionScope.Dispose();
             }
         }
 
@@ -1345,7 +1347,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
-            IsApplyingRemoteAction = true;
+            SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
                 _hasRemoteGhostPos = false;
@@ -1376,13 +1378,13 @@ namespace CoopHead.Plugin.Sync
                 if (revivedId == _session.LocalPlayerId && player.stats != null)
                 {
                     // Ensure our living state immediately propagates back after OnPreRevive sets Health=1.
-                    IsApplyingRemoteAction = false;
+                    actionScope.Dispose();
                     SendLocalHealthState(player);
                 }
             }
             finally
             {
-                IsApplyingRemoteAction = false;
+                actionScope.Dispose();
             }
         }
 

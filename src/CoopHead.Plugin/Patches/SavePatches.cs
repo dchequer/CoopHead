@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Save;
 using CoopHead.Plugin.Session;
@@ -68,7 +69,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive && session.IsHost)
             {
-                SaveSyncManager.Instance?.SendFullSaveToGuest();
+                SaveSyncManager.Instance?.QueueSaveForGuest();
             }
         }
 
@@ -97,7 +98,7 @@ namespace CoopHead.Plugin.Patches
 
         private static void SendLocalPurchase(bool bought, PlayerId player, ShopItemKind kind, int itemId, int cost)
         {
-            if (!bought || SaveSyncManager.IsApplyingRemoteSaveMutation)
+            if (!bought || SyncScope.IsActive(SyncDomain.SaveMutation))
             {
                 return;
             }
@@ -113,7 +114,7 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void SetLevelCoinCollected_Postfix(LevelCoin coin, bool collected, PlayerId player)
         {
-            if (SaveSyncManager.IsApplyingRemoteSaveMutation || coin == null)
+            if (SyncScope.IsActive(SyncDomain.SaveMutation) || coin == null)
             {
                 return;
             }
@@ -136,7 +137,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive && session.IsHost && !SceneLoader.CurrentlyLoading)
             {
-                SaveSyncManager.Instance?.SendFullSaveToGuest(includeSceneLoad: false, forceInGame: true);
+                SaveSyncManager.Instance?.SendFullSaveToGuest(forceInGame: true);
             }
         }
     }

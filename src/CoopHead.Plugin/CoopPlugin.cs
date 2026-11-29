@@ -27,7 +27,7 @@ namespace CoopHead.Plugin
             SaveSyncManager saveSync = root.AddComponent<SaveSyncManager>();
             saveSync.Initialize(session);
 
-            SceneSyncManager sceneSync = root.AddComponent<SceneSyncManager>();
+            SceneCoordinator sceneSync = root.AddComponent<SceneCoordinator>();
             sceneSync.Initialize(session);
 
             MapSyncController mapSync = root.AddComponent<MapSyncController>();

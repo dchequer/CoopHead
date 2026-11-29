@@ -45,6 +45,8 @@ namespace CoopHead.Plugin.UI
                         Flash("Session ended: " + (string.IsNullOrEmpty(reason) ? "host left" : reason), 8f);
                     }
                 };
+                // Joins are only accepted while the host is on the title/slot select (D10): tell both players.
+                CoopSessionManager.Instance.OnJoinRejected += message => Flash(message, 10f);
             }
         }
 
@@ -167,8 +169,8 @@ namespace CoopHead.Plugin.UI
                 _panelOpen = !_panelOpen;
             }
 
-            bool guestInMenus = CoopHead.Plugin.Sync.SceneSyncManager.IsGuestWaitingInMenus;
-            if (CoopHead.Plugin.Sync.SceneSyncManager.IsWaitingForPartner || guestInMenus)
+            bool guestInMenus = CoopHead.Plugin.Sync.SceneCoordinator.IsGuestWaitingInMenus;
+            if (CoopHead.Plugin.Sync.SceneCoordinator.IsWaitingForPartner || guestInMenus)
             {
                 string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
                 GUIContent wait = new GUIContent(guestInMenus

@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -17,7 +18,6 @@ namespace CoopHead.Plugin.Save
         private int _transferId = 1;
 
         public static SaveSyncManager Instance { get; private set; }
-        public static bool IsApplyingRemoteSaveMutation { get; internal set; }
 
         public PlayerData GuestMirrorData { get; private set; }
         public bool HasReceivedHostSave => _session != null && (_session.IsHost ? PlayerData.inGame : GuestMirrorData != null);
@@ -39,21 +39,46 @@ namespace CoopHead.Plugin.Save
 
         private void HandleHandshakeCompleted()
         {
-            if (_session.IsHost && PlayerData.inGame)
-            {
-                if (Map.Current != null && !PlayerManager.DoesPlayerExist(PlayerId.PlayerTwo))
-                {
-                    PlayerManager.Multiplayer = true;
-                    GameAccess.MapOnPlayerJoined?.Invoke(Map.Current, new object[] { PlayerId.PlayerTwo });
-                }
-                SendFullSaveToGuest(includeSceneLoad: true);
-            }
+            // Guests only join while the host is in the menus (D10), so there is no in-game state to push here.
+            // The save goes out when the host enters the game (SceneCoordinator) and after every host save.
+            _savePending = false;
         }
 
         private void HandleSessionEnded(string reason)
         {
             GuestMirrorData = null;
+            _savePending = false;
             _chunkAssembler.Reset(-1, -1);
+        }
+
+        // ---- Coalesced save sync (docs/SYNC_CONTRACT.md 4.3) ----
+        // PlayerData.Save() runs several times in a row around transitions; v0.1 sent a full snapshot for each
+        // (5-6 back to back in the logs). Saves now mark the snapshot dirty and one goes out at the end of
+        // the frame, or earlier when a transition flushes it so the guest has it before the new scene.
+        private bool _savePending;
+
+        /// <summary>Host: send the save at the end of this frame (repeated calls in one frame send once).</summary>
+        public void QueueSaveForGuest()
+        {
+            if (_session != null && _session.IsActive && _session.IsHost)
+            {
+                _savePending = true;
+            }
+        }
+
+        /// <summary>Host: send a queued save now (before a SceneTransitionExecute, so it arrives first).</summary>
+        public void FlushPendingSave()
+        {
+            if (_savePending)
+            {
+                _savePending = false;
+                SendFullSaveToGuest();
+            }
+        }
+
+        private void LateUpdate()
+        {
+            FlushPendingSave();
         }
 
         public string GetGuestMirrorFilePath()
@@ -94,7 +119,8 @@ namespace CoopHead.Plugin.Save
             }
         }
 
-        public void SendFullSaveToGuest(bool includeSceneLoad = true, bool forceInGame = false)
+        /// <summary>Host: send the whole save now. Prefer QueueSaveForGuest for saves made during play.</summary>
+        public void SendFullSaveToGuest(bool forceInGame = false)
         {
             if (_session == null || !_session.IsActive || !_session.IsHost)
             {
@@ -129,10 +155,9 @@ namespace CoopHead.Plugin.Save
             done.WriteInt32(PlayerData.CurrentSaveFileIndex);
             done.WriteBool(PlayerManager.player1IsMugman);
             done.WriteBool(inGameFlag);
-            done.WriteString(includeSceneLoad ? (SceneLoader.SceneName ?? string.Empty) : string.Empty);
             done.WriteInt32((int)active.CurrentMap);
             _session.Send(PacketType.SaveSnapshotComplete, done, SendMode.Reliable);
-            _session.Log?.LogInfo("Sent full save snapshot to Guest (inGame=" + inGameFlag + ", includeSceneLoad=" + includeSceneLoad + ")");
+            _session.Log?.LogInfo("Sent full save snapshot to Guest (inGame=" + inGameFlag + ")");
         }
 
         public void SendLocalLoadout(PlayerId id)
@@ -244,22 +269,14 @@ namespace CoopHead.Plugin.Save
             int hostSlot = reader.ReadInt32();
             bool hostP1IsMugman = reader.ReadBool();
             bool hostInGame = reader.ReadBool();
-            string hostSceneName = reader.ReadString();
             reader.ReadInt32(); // hostMap
 
+            // Mirror only. Scenes are loaded exclusively by SceneCoordinator (SceneTransitionExecute); v0.1 also
+            // loaded the host's scene from here with a locally rolled seed (join-in-progress, removed by D10).
             PlayerData.CurrentSaveFileIndex = hostSlot;
             PlayerManager.player1IsMugman = hostP1IsMugman;
             PlayerData.inGame = hostInGame;
             PlayerManager.Multiplayer = true;
-
-            if (hostInGame && !string.IsNullOrEmpty(hostSceneName) && SceneLoader.SceneName != hostSceneName)
-            {
-                SceneSyncManager.Instance?.ExecuteRemoteSceneName(hostSceneName, UnityEngine.Random.Range(int.MinValue, int.MaxValue));
-            }
-            else if (hostInGame && Map.Current != null && !PlayerManager.DoesPlayerExist(PlayerId.PlayerTwo))
-            {
-                GameAccess.MapOnPlayerJoined?.Invoke(Map.Current, new object[] { PlayerId.PlayerTwo });
-            }
         }
 
         private void OnRemoteLoadoutChanged(PacketReader reader)
@@ -311,7 +328,7 @@ namespace CoopHead.Plugin.Save
             int itemId = reader.ReadInt32();
             reader.ReadInt32(); // cost (PlayerData.Buy derives it from the item)
 
-            IsApplyingRemoteSaveMutation = true;
+            SyncScope.Handle saveScope = SyncScope.Enter(SyncDomain.SaveMutation);
             try
             {
                 ShopScenePlayer shopPlayer = GetShopPlayer(buyer);
@@ -336,7 +353,7 @@ namespace CoopHead.Plugin.Save
             }
             finally
             {
-                IsApplyingRemoteSaveMutation = false;
+                saveScope.Dispose();
             }
         }
 
@@ -353,7 +370,7 @@ namespace CoopHead.Plugin.Save
                 return;
             }
 
-            IsApplyingRemoteSaveMutation = true;
+            SyncScope.Handle saveScope = SyncScope.Enter(SyncDomain.SaveMutation);
             try
             {
                 if (action == ShopSelectionAction.Select)
@@ -374,7 +391,7 @@ namespace CoopHead.Plugin.Save
             }
             finally
             {
-                IsApplyingRemoteSaveMutation = false;
+                saveScope.Dispose();
             }
         }
 
@@ -384,7 +401,7 @@ namespace CoopHead.Plugin.Save
             reader.ReadBool(); // collected
             PlayerId collector = (PlayerId)reader.ReadByte();
 
-            IsApplyingRemoteSaveMutation = true;
+            SyncScope.Handle saveScope = SyncScope.Enter(SyncDomain.SaveMutation);
             try
             {
                 LevelCoin[] coins = FindObjectsOfType<LevelCoin>();
@@ -399,7 +416,7 @@ namespace CoopHead.Plugin.Save
             }
             finally
             {
-                IsApplyingRemoteSaveMutation = false;
+                saveScope.Dispose();
             }
         }
 

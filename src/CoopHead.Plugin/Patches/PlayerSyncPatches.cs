@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Session;
 using CoopHead.Plugin.Sync;
@@ -84,7 +85,7 @@ namespace CoopHead.Plugin.Patches
         private static bool ShouldEmit(LevelPlayerWeaponManager mgr)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            return session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && mgr != null && mgr.player != null && mgr.player.id == session.LocalPlayerId;
+            return session != null && session.IsActive && !SyncScope.IsActive(SyncDomain.PlayerAction) && mgr != null && mgr.player != null && mgr.player.id == session.LocalPlayerId;
         }
 
         [HarmonyPatch("HandleWeaponFiring")]
@@ -164,7 +165,7 @@ namespace CoopHead.Plugin.Patches
         private static bool ShouldEmit(PlanePlayerWeaponManager mgr)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            return session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && mgr != null && mgr.player != null && mgr.player.id == session.LocalPlayerId;
+            return session != null && session.IsActive && !SyncScope.IsActive(SyncDomain.PlayerAction) && mgr != null && mgr.player != null && mgr.player.id == session.LocalPlayerId;
         }
 
         [HarmonyPatch("CheckBasic")]
@@ -223,7 +224,7 @@ namespace CoopHead.Plugin.Patches
         private static void StartParry_Postfix(LevelPlayerParryController __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && __instance.player != null && __instance.player.id == session.LocalPlayerId)
+            if (session != null && session.IsActive && !SyncScope.IsActive(SyncDomain.PlayerAction) && __instance.player != null && __instance.player.id == session.LocalPlayerId)
             {
                 PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartParry);
             }
@@ -238,7 +239,7 @@ namespace CoopHead.Plugin.Patches
         private static void StartParry_Postfix(PlanePlayerParryController __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && __instance.player != null && __instance.player.id == session.LocalPlayerId)
+            if (session != null && session.IsActive && !SyncScope.IsActive(SyncDomain.PlayerAction) && __instance.player != null && __instance.player.id == session.LocalPlayerId)
             {
                 PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartParry);
             }
@@ -253,7 +254,7 @@ namespace CoopHead.Plugin.Patches
         private static bool OnCollision_Prefix(AbstractParryEffect __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return true;
             }
@@ -271,7 +272,7 @@ namespace CoopHead.Plugin.Patches
         private static void OnPaused_Postfix(AbstractParryEffect __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }
@@ -324,7 +325,7 @@ namespace CoopHead.Plugin.Patches
         private static bool TakeDamage_Prefix(PlayerDamageReceiver __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return true;
             }
@@ -341,7 +342,7 @@ namespace CoopHead.Plugin.Patches
         private static void TakeDamage_Postfix(PlayerDamageReceiver __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }
@@ -359,7 +360,7 @@ namespace CoopHead.Plugin.Patches
         private static void EmitLocalHealth(PlayerStatsManager stats)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session != null && session.IsActive && !PlayerSyncController.IsApplyingRemoteAction && stats != null && stats.basePlayer != null && stats.basePlayer.id == session.LocalPlayerId)
+            if (session != null && session.IsActive && !SyncScope.IsActive(SyncDomain.PlayerAction) && stats != null && stats.basePlayer != null && stats.basePlayer.id == session.LocalPlayerId)
             {
                 PlayerSyncController.Instance?.SendLocalHealthState(stats.basePlayer);
             }
@@ -379,7 +380,7 @@ namespace CoopHead.Plugin.Patches
         private static void OnSuperChanged_Postfix(PlayerStatsManager __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction || __instance == null
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction) || __instance == null
                 || __instance.basePlayer == null || __instance.basePlayer.id != session.LocalPlayerId)
             {
                 return;
@@ -444,7 +445,7 @@ namespace CoopHead.Plugin.Patches
         private static void OnParrySwitch_Postfix(PlayerDeathEffect __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }
@@ -457,7 +458,7 @@ namespace CoopHead.Plugin.Patches
         private static bool ReviveOutOfFrame_Prefix(PlayerDeathEffect __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return true;
             }
@@ -471,7 +472,7 @@ namespace CoopHead.Plugin.Patches
         private static void ReviveOutOfFrame_Postfix(PlayerDeathEffect __instance)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || PlayerSyncController.IsApplyingRemoteAction)
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return;
             }

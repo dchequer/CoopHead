@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
 using CoopHead.Core.Net;
+using CoopHead.Core.Sync;
 using CoopHead.Plugin.Net;
 using Steamworks;
 using UnityEngine;
@@ -138,11 +139,7 @@ namespace CoopHead.Plugin.Session
 
         public void Send(PacketType type, PacketWriter writer, SendMode mode = SendMode.Reliable)
         {
-            if (!IsTransportConnected)
-            {
-                return;
-            }
-            _transport.Send(type, writer != null ? writer.ToArray() : null, mode);
+            SendBytes(type, writer != null ? writer.ToArray() : null, mode);
         }
 
         public void SendBytes(PacketType type, byte[] payload, SendMode mode = SendMode.Reliable)
@@ -151,7 +148,51 @@ namespace CoopHead.Plugin.Session
             {
                 return;
             }
+            if (IsSceneScoped(type))
+            {
+                payload = PrefixTransitionId(Fence.Current, payload);
+            }
             _transport.Send(type, payload, mode);
+        }
+
+        // ---- Transition fencing (docs/SYNC_CONTRACT.md 4.1) ----
+        // Every scene/gameplay packet (IDs 20-49) starts with the sender's transitionId. The router drops
+        // packets from another scene here, so no controller ever applies a late "ready", pause, confirm or
+        // hit from the previous scene. The host starts a new id per SceneTransitionExecute; the guest adopts it.
+
+        /// <summary>Scene epoch shared with SceneCoordinator.</summary>
+        public TransitionFence Fence { get; } = new TransitionFence();
+
+        public static bool IsSceneScoped(PacketType type) => SceneFraming.IsSceneScoped(type);
+
+        private static byte[] PrefixTransitionId(uint transitionId, byte[] payload) => SceneFraming.Prefix(transitionId, payload);
+
+        private int _droppedLoggedFor = -1;
+
+        /// <summary>Reads the transitionId header and decides whether the packet belongs to this scene.</summary>
+        private bool PassesFence(PacketType type, PacketReader reader)
+        {
+            if (!IsSceneScoped(type))
+            {
+                return true;
+            }
+            uint transitionId = reader.ReadUInt32();
+            if (type == PacketType.SceneTransitionExecute && !IsHost)
+            {
+                // The host's new scene: from now on only packets of this transition are current.
+                Fence.Adopt(transitionId);
+                return true;
+            }
+            if (Fence.Accept(transitionId))
+            {
+                return true;
+            }
+            if (_droppedLoggedFor != (int)Fence.Current)
+            {
+                _droppedLoggedFor = (int)Fence.Current;
+                Log?.LogInfo("Dropping " + type + " from transition " + transitionId + " (current " + Fence.Current + ").");
+            }
+            return false;
         }
 
         // Cuphead sets Application.targetFrameRate = 60, but with V-Sync on Unity ignores it and follows the
@@ -283,9 +324,15 @@ namespace CoopHead.Plugin.Session
                 return;
             }
 
+            if (IsHost && !HostAcceptsGuests())
+            {
+                RejectJoin(string.Empty);
+                return;
+            }
+
             _sentHandshake = true;
             _nextHandshakeRetryTime = Time.realtimeSinceStartup + 0.75f;
-            string myName = GameAccess.IsSteamInitialized() ? SteamFriends.GetPersonaName() : (IsHost ? "LocalHost" : "LocalGuest");
+            string myName = LocalName;
             PacketWriter w = new PacketWriter(64);
             w.WriteUInt16(CoopProtocol.Version);
             w.WriteBool(IsHost);
@@ -295,8 +342,42 @@ namespace CoopHead.Plugin.Session
             _transport.Send(PacketType.Handshake, w.ToArray(), SendMode.Reliable);
         }
 
+        private string LocalName => GameAccess.IsSteamInitialized() ? SteamFriends.GetPersonaName() : (IsHost ? "LocalHost" : "LocalGuest");
+
+        // ---- Joining only from the host's menus (docs/SYNC_CONTRACT.md D10) ----
+
+        /// <summary>(message) when a join was refused: on the guest, why; on the host, that someone tried.</summary>
+        public event Action<string> OnJoinRejected;
+
+        /// <summary>A guest can only join while the host is on the title screen or slot select (no join-in-progress).</summary>
+        private static bool HostAcceptsGuests()
+        {
+            return Sync.SceneCoordinator.IsMenuScene(SceneLoader.SceneName) && !SceneLoader.CurrentlyLoading;
+        }
+
+        private const string HostInGameMessage = "The host is already playing. Ask them to go back to the title screen, then join again.";
+
+        private void RejectJoin(string guestName)
+        {
+            Log?.LogInfo("Refusing " + (string.IsNullOrEmpty(guestName) ? "a guest" : guestName) + ": host is in " + SceneLoader.SceneName + " (joins only from the title/slot select).");
+            PacketWriter ack = new PacketWriter(64);
+            ack.WriteUInt16(CoopProtocol.Version);
+            ack.WriteString(LocalName);
+            ack.WriteString(LocalModVersion);
+            ack.WriteByte((byte)HandshakeRejectReason.HostInGame);
+            _transport.Send(PacketType.HandshakeAck, ack.ToArray(), SendMode.Reliable);
+            OnJoinRejected?.Invoke((string.IsNullOrEmpty(guestName) ? "A friend" : guestName)
+                + " tried to join. Go back to the title screen to play together.");
+            // The Disconnect reason carries the same message in case the Ack doesn't make it before the close.
+            Disconnect(HostInGameMessage);
+        }
+
         private void DispatchPacket(PacketType type, PacketReader reader)
         {
+            if (!PassesFence(type, reader))
+            {
+                return;
+            }
             if (_handlers.TryGetValue(type, out Action<PacketReader> handler))
             {
                 try
@@ -333,12 +414,18 @@ namespace CoopHead.Plugin.Session
             {
                 return;
             }
+            if (IsHost && !HostAcceptsGuests())
+            {
+                RejectJoin(remoteName);
+                return;
+            }
 
             PartnerName = remoteName;
             PacketWriter ack = new PacketWriter(64);
             ack.WriteUInt16(CoopProtocol.Version);
-            ack.WriteString(GameAccess.IsSteamInitialized() ? SteamFriends.GetPersonaName() : (IsHost ? "LocalHost" : "LocalGuest"));
+            ack.WriteString(LocalName);
             ack.WriteString(LocalModVersion);
+            ack.WriteByte((byte)HandshakeRejectReason.None);
             Send(PacketType.HandshakeAck, ack, SendMode.Reliable);
 
             CompleteHandshake();
@@ -354,6 +441,14 @@ namespace CoopHead.Plugin.Session
                 return;
             }
             string remoteMod = reader.Remaining > 0 ? reader.ReadString() : string.Empty;
+            HandshakeRejectReason rejected = reader.Remaining > 0 ? (HandshakeRejectReason)reader.ReadByte() : HandshakeRejectReason.None;
+            if (rejected == HandshakeRejectReason.HostInGame)
+            {
+                Log?.LogInfo(remoteName + " refused the join: the host is already in a game.");
+                OnJoinRejected?.Invoke(HostInGameMessage);
+                HandleTransportDisconnect(HostInGameMessage);
+                return;
+            }
             if (!CheckModVersion(remoteName, remoteMod))
             {
                 return;
@@ -391,6 +486,7 @@ namespace CoopHead.Plugin.Session
                 return;
             }
             _handshakeComplete = true;
+            Fence.Reset(); // sessions start in the menus, before the first transition (D10)
             _lastBannerMessage = "Connected (" + LocalPlayerId + ") with " + PartnerName;
             Log?.LogInfo("CoopHead handshake complete: " + _lastBannerMessage);
             OnHandshakeCompleted?.Invoke();
@@ -433,6 +529,7 @@ namespace CoopHead.Plugin.Session
             PingMs = 0;
             PartnerName = string.Empty;
             _lastBannerMessage = reason ?? string.Empty;
+            Fence.Reset();
 
             if (!onlyIfActive || wasActive)
             {

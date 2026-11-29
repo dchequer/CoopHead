@@ -1,3 +1,4 @@
+using CoopHead.Core.Sync;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -32,8 +33,6 @@ namespace CoopHead.Plugin.Sync
         private CoopSessionManager _session;
 
         public static LevelSyncController Instance { get; private set; }
-        public static bool IsApplyingAuthoritativeDamage { get; internal set; }
-        public static bool IsApplyingAuthoritativeOutcome { get; internal set; }
         public static bool HasPendingTargetOverride { get; private set; }
         public static PlayerId PendingTargetOverride { get; private set; }
 
@@ -229,7 +228,7 @@ namespace CoopHead.Plugin.Sync
 
         public void BroadcastObjectParried(string key, Vector2 pos, PlayerId parrier)
         {
-            if (_session == null || !_session.IsActive || IsApplyingAuthoritativeOutcome)
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.AuthoritativeOutcome))
             {
                 return;
             }
@@ -289,14 +288,14 @@ namespace CoopHead.Plugin.Sync
                     }
                 }
 
-                IsApplyingAuthoritativeDamage = true;
+                SyncScope.Handle damageScope = SyncScope.Enter(SyncDomain.AuthoritativeDamage);
                 try
                 {
                     receiver.TakeDamage(info);
                 }
                 finally
                 {
-                    IsApplyingAuthoritativeDamage = false;
+                    damageScope.Dispose();
                 }
             }
 
@@ -572,14 +571,14 @@ namespace CoopHead.Plugin.Sync
 
             if (best != null)
             {
-                IsApplyingAuthoritativeOutcome = true;
+                SyncScope.Handle outcomeScope = SyncScope.Enter(SyncDomain.AuthoritativeOutcome);
                 try
                 {
                     best.OnParry(parrier);
                 }
                 finally
                 {
-                    IsApplyingAuthoritativeOutcome = false;
+                    outcomeScope.Dispose();
                 }
             }
         }
@@ -592,7 +591,7 @@ namespace CoopHead.Plugin.Sync
             }
 
             bool won = reader.ReadBool();
-            IsApplyingAuthoritativeOutcome = true;
+            SyncScope.Handle outcomeScope = SyncScope.Enter(SyncDomain.AuthoritativeOutcome);
             try
             {
                 if (won)
@@ -606,7 +605,7 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                IsApplyingAuthoritativeOutcome = false;
+                outcomeScope.Dispose();
             }
         }
     }
