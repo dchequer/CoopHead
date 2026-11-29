@@ -78,9 +78,22 @@ namespace CoopHead.Core.Installer
             return client;
         }
 
-        /// <summary>Downloads and validates the manifest of the latest published release.</summary>
-        public async Task<UpdateManifest> FetchLatestManifestAsync(CancellationToken ct = default)
+        /// <summary>
+        /// Downloads and validates the manifest of the latest published release. With
+        /// <paramref name="includePrereleases"/> (beta channel) it is the newest installable release, GitHub
+        /// pre-releases included; GitHub's "latest" never points at a pre-release.
+        /// </summary>
+        public async Task<UpdateManifest> FetchLatestManifestAsync(bool includePrereleases = false, CancellationToken ct = default)
         {
+            if (includePrereleases)
+            {
+                IReadOnlyList<string> tags = await ListPublishedVersionTagsAsync(includePrereleases: true, ct).ConfigureAwait(false);
+                if (tags.Count > 0)
+                {
+                    return await FetchManifestForTagAsync(tags[0], ct).ConfigureAwait(false);
+                }
+            }
+
             string url = _releasesBaseUrl + "/latest/download/" + ManifestFileName;
             using HttpResponseMessage response = await _http.GetAsync(url, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -128,15 +141,54 @@ namespace CoopHead.Core.Installer
         /// launcher byte-for-byte when it didn't change, so comparing SHA-256 (not version numbers) tells
         /// whether the running launcher is outdated. Returns null when the release has no launcher or digest.
         /// </summary>
-        public async Task<InstallerAsset?> FetchLatestInstallerAsync(CancellationToken ct = default)
+        public async Task<InstallerAsset?> FetchLatestInstallerAsync(bool includePrereleases = false, CancellationToken ct = default)
         {
+            if (includePrereleases)
+            {
+                // Beta channel: the newest published release (pre-releases included) that carries a launcher.
+                using HttpResponseMessage listResponse = await _http.GetAsync(_releasesApiUrl + "?per_page=30", ct).ConfigureAwait(false);
+                if (!listResponse.IsSuccessStatusCode)
+                {
+                    return null;
+                }
+                using JsonDocument list = JsonDocument.Parse(await listResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                if (list.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    return null;
+                }
+                InstallerAsset? best = null;
+                Version bestVersion = new Version(0, 0, 0);
+                foreach (JsonElement candidate in list.RootElement.EnumerateArray())
+                {
+                    if (candidate.TryGetProperty("draft", out JsonElement draft) && draft.GetBoolean())
+                    {
+                        continue;
+                    }
+                    InstallerAsset? asset = ParseInstallerAsset(candidate);
+                    if (asset != null && IsPublishedVersionTag(asset.Tag))
+                    {
+                        Version v = Version.Parse(asset.Tag.Substring(1));
+                        if (best == null || v > bestVersion)
+                        {
+                            best = asset;
+                            bestVersion = v;
+                        }
+                    }
+                }
+                return best;
+            }
+
             using HttpResponseMessage response = await _http.GetAsync(_releasesApiUrl + "/latest", ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
             }
             using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            JsonElement release = document.RootElement;
+            return ParseInstallerAsset(document.RootElement);
+        }
+
+        private static InstallerAsset? ParseInstallerAsset(JsonElement release)
+        {
             string tag = release.TryGetProperty("tag_name", out JsonElement t) ? t.GetString() ?? string.Empty : string.Empty;
             if (!release.TryGetProperty("assets", out JsonElement assets) || assets.ValueKind != JsonValueKind.Array)
             {
@@ -175,8 +227,11 @@ namespace CoopHead.Core.Installer
             return bytes;
         }
 
-        /// <summary>Lists published, non-prerelease versions with a complete plugin payload.</summary>
-        public async Task<IReadOnlyList<string>> ListPublishedVersionTagsAsync(CancellationToken ct = default)
+        /// <summary>
+        /// Lists published versions with a complete plugin payload, newest first. Pre-releases (beta
+        /// channel) are only included with <paramref name="includePrereleases"/>; drafts never are.
+        /// </summary>
+        public async Task<IReadOnlyList<string>> ListPublishedVersionTagsAsync(bool includePrereleases = false, CancellationToken ct = default)
         {
             var tags = new HashSet<string>(StringComparer.Ordinal);
             for (int page = 1; page <= 10; page++)
@@ -192,7 +247,7 @@ namespace CoopHead.Core.Installer
                 }
                 foreach (JsonElement release in releases.EnumerateArray())
                 {
-                    if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean())
+                    if (release.GetProperty("draft").GetBoolean() || (!includePrereleases && release.GetProperty("prerelease").GetBoolean()))
                     {
                         continue;
                     }

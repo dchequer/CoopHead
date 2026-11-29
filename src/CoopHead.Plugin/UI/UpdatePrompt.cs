@@ -22,6 +22,7 @@ namespace CoopHead.Plugin.UI
     {
         private const string ManifestUrl = "https://github.com/dchequer/CoopHead/releases/latest/download/coophead-manifest.json";
         private const string ReleasesUrl = "https://github.com/dchequer/CoopHead/releases/latest";
+        private const string ReleasesApiUrl = "https://api.github.com/repos/dchequer/CoopHead/releases";
 
         private enum Kind
         {
@@ -69,6 +70,12 @@ namespace CoopHead.Plugin.UI
 
         private IEnumerator CheckLatestRelease()
         {
+            if (CoopHead.Core.Installer.ReleaseChannel.IncludeBeta())
+            {
+                yield return CheckLatestBetaRelease();
+                yield break;
+            }
+
             using (UnityWebRequest req = UnityWebRequest.Get(ManifestUrl))
             {
                 req.timeout = 10;
@@ -87,6 +94,48 @@ namespace CoopHead.Plugin.UI
                 string latest = ModVersion.Normalize(m.Groups[1].Value);
                 string local = CoopSessionManager.LocalModVersion;
                 CoopSessionManager.Instance?.Log?.LogInfo("CoopHead " + local + " installed, latest release " + latest + ".");
+                if (ModVersion.Compare(latest, local) > 0 && ReadSkippedVersion() != latest && _kind == Kind.None)
+                {
+                    _kind = Kind.NewRelease;
+                    _otherVersion = latest;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Beta channel (launcher "Include beta releases"): GitHub's "latest" skips pre-releases, so read the
+        /// release list instead. The public API only lists published releases (no drafts); take the highest tag.
+        /// </summary>
+        private IEnumerator CheckLatestBetaRelease()
+        {
+            using (UnityWebRequest req = UnityWebRequest.Get(ReleasesApiUrl + "?per_page=30"))
+            {
+                req.timeout = 10;
+                req.SetRequestHeader("User-Agent", "CoopHead");
+                req.SetRequestHeader("Accept", "application/vnd.github+json");
+                yield return req.SendWebRequest();
+                if (req.isNetworkError || req.isHttpError)
+                {
+                    CoopSessionManager.Instance?.Log?.LogWarning("Beta update check failed: " + req.error);
+                    yield break;
+                }
+
+                string latest = string.Empty;
+                foreach (Match m in Regex.Matches(req.downloadHandler.text ?? string.Empty, "\"tag_name\"\\s*:\\s*\"v(\\d+\\.\\d+\\.\\d+)\""))
+                {
+                    string v = m.Groups[1].Value;
+                    if (latest.Length == 0 || ModVersion.Compare(v, latest) > 0)
+                    {
+                        latest = v;
+                    }
+                }
+                if (latest.Length == 0)
+                {
+                    yield break;
+                }
+
+                string local = CoopSessionManager.LocalModVersion;
+                CoopSessionManager.Instance?.Log?.LogInfo("CoopHead " + local + " installed, latest release (beta channel) " + latest + ".");
                 if (ModVersion.Compare(latest, local) > 0 && ReadSkippedVersion() != latest && _kind == Kind.None)
                 {
                     _kind = Kind.NewRelease;

@@ -1,0 +1,45 @@
+using System;
+using System.IO;
+
+namespace CoopHead.Core.Installer
+{
+    /// <summary>
+    /// Which releases this PC follows: stable (GitHub "Latest") or beta (newest release including
+    /// pre-releases). Stored in %LOCALAPPDATA%\CoopHead\channel.txt so the launcher and the in-game
+    /// update check agree. See docs/SYNC_CONTRACT.md (D2, Phase 0).
+    /// </summary>
+    public static class ReleaseChannel
+    {
+        public const string Beta = "beta";
+        public const string Stable = "stable";
+
+        public static string DataDirectory =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoopHead");
+
+        public static string FilePath => Path.Combine(DataDirectory, "channel.txt");
+
+        /// <summary>True when this PC opted into beta releases (GitHub pre-releases).</summary>
+        public static bool IncludeBeta()
+        {
+            try
+            {
+                return File.Exists(FilePath)
+                    && string.Equals(File.ReadAllText(FilePath).Trim(), Beta, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        public static void SetIncludeBeta(bool includeBeta)
+        {
+            Directory.CreateDirectory(DataDirectory);
+            File.WriteAllText(FilePath, includeBeta ? Beta : Stable);
+        }
+    }
+}
