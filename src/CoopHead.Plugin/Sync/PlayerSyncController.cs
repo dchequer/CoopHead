@@ -265,6 +265,7 @@ namespace CoopHead.Plugin.Sync
 
             PlayerSnapshotData snap = new PlayerSnapshotData
             {
+                TransitionId = _session.Fence.Current,
                 Sequence = _outboundSeq++,
                 PosX = pos.x,
                 PosY = pos.y,
@@ -369,6 +370,7 @@ namespace CoopHead.Plugin.Sync
 
             PlayerSnapshotData snap = new PlayerSnapshotData
             {
+                TransitionId = _session.Fence.Current,
                 Sequence = _outboundSeq++,
                 Mode = CoopPlayerMode.Map,
                 PosX = pos.x,

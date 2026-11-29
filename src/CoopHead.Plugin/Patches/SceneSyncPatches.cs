@@ -13,7 +13,7 @@ namespace CoopHead.Plugin.Patches
         private static bool ShouldIntercept()
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            return session != null && session.IsActive && !SceneSyncManager.IsApplyingRemoteSceneCommand;
+            return session != null && session.IsActive && !SceneCoordinator.IsApplyingRemoteSceneCommand;
         }
 
         [HarmonyPatch("LoadScene", new[] { typeof(string), typeof(SceneLoader.Transition), typeof(SceneLoader.Transition), typeof(SceneLoader.Icon), typeof(SceneLoader.Context) })]
@@ -21,7 +21,7 @@ namespace CoopHead.Plugin.Patches
         private static bool LoadSceneName_Prefix(string sceneName, SceneLoader.Transition transitionStart, SceneLoader.Transition transitionEnd, SceneLoader.Icon icon, SceneLoader.Context context)
         {
             if (!ShouldIntercept()) return true;
-            SceneSyncManager.Instance?.RequestSceneTransition(SceneTransitionKind.SceneName, sceneName, 0, transitionStart, transitionEnd, icon, context);
+            SceneCoordinator.Instance?.RequestSceneTransition(SceneTransitionKind.SceneName, sceneName, 0, transitionStart, transitionEnd, icon, context);
             return false;
         }
 
@@ -30,7 +30,7 @@ namespace CoopHead.Plugin.Patches
         private static bool LoadSceneEnum_Prefix(Scenes scene, SceneLoader.Transition transitionStart, SceneLoader.Transition transitionEnd, SceneLoader.Icon icon, SceneLoader.Context context)
         {
             if (!ShouldIntercept()) return true;
-            SceneSyncManager.Instance?.RequestSceneTransition(SceneTransitionKind.SceneName, scene.ToString(), 0, transitionStart, transitionEnd, icon, context);
+            SceneCoordinator.Instance?.RequestSceneTransition(SceneTransitionKind.SceneName, scene.ToString(), 0, transitionStart, transitionEnd, icon, context);
             return false;
         }
 
@@ -39,7 +39,7 @@ namespace CoopHead.Plugin.Patches
         private static bool LoadLevel_Prefix(Levels level, SceneLoader.Transition transitionStart, SceneLoader.Icon icon, SceneLoader.Context context)
         {
             if (!ShouldIntercept()) return true;
-            SceneSyncManager.Instance?.RequestSceneTransition(SceneTransitionKind.Level, string.Empty, (int)level, transitionStart, transitionStart, icon, context);
+            SceneCoordinator.Instance?.RequestSceneTransition(SceneTransitionKind.Level, string.Empty, (int)level, transitionStart, transitionStart, icon, context);
             return false;
         }
 
@@ -48,7 +48,7 @@ namespace CoopHead.Plugin.Patches
         private static bool LoadDicePalaceLevel_Prefix(DicePalaceLevels dicePalaceLevel)
         {
             if (!ShouldIntercept()) return true;
-            SceneSyncManager.Instance?.RequestSceneTransition(SceneTransitionKind.DicePalaceLevel, string.Empty, (int)dicePalaceLevel, SceneLoader.Transition.Iris, SceneLoader.Transition.Iris, SceneLoader.Icon.Hourglass, null);
+            SceneCoordinator.Instance?.RequestSceneTransition(SceneTransitionKind.DicePalaceLevel, string.Empty, (int)dicePalaceLevel, SceneLoader.Transition.Iris, SceneLoader.Transition.Iris, SceneLoader.Icon.Hourglass, null);
             return false;
         }
 
@@ -57,7 +57,7 @@ namespace CoopHead.Plugin.Patches
         private static bool ReloadLevel_Prefix()
         {
             if (!ShouldIntercept()) return true;
-            SceneSyncManager.Instance?.RequestSceneTransition(SceneTransitionKind.ReloadLevel, string.Empty, 0, SceneLoader.Transition.Iris, SceneLoader.Transition.Iris, SceneLoader.Icon.Hourglass, null);
+            SceneCoordinator.Instance?.RequestSceneTransition(SceneTransitionKind.ReloadLevel, string.Empty, 0, SceneLoader.Transition.Iris, SceneLoader.Transition.Iris, SceneLoader.Icon.Hourglass, null);
             return false;
         }
 
@@ -66,20 +66,12 @@ namespace CoopHead.Plugin.Patches
         private static bool LoadLastMap_Prefix()
         {
             if (!ShouldIntercept()) return true;
-            SceneSyncManager.Instance?.RequestSceneTransition(SceneTransitionKind.LoadLastMap, string.Empty, 0, SceneLoader.Transition.Iris, SceneLoader.Transition.Iris, SceneLoader.Icon.Hourglass, null);
+            SceneCoordinator.Instance?.RequestSceneTransition(SceneTransitionKind.LoadLastMap, string.Empty, 0, SceneLoader.Transition.Iris, SceneLoader.Transition.Iris, SceneLoader.Icon.Hourglass, null);
             return false;
         }
 
-        [HarmonyPatch("Out")]
-        [HarmonyPrefix]
-        private static bool Out_Prefix()
-        {
-            if (SceneSyncManager.Instance == null)
-            {
-                return true;
-            }
-            return SceneSyncManager.Instance.HandleLocalOutAttempt();
-        }
+        // v0.1 also gated SceneLoader.Out() here (a second barrier). Normal loads never call Out()
+        // (loop_cr runs out_cr directly), so it almost never ran; the single barrier is on Level.Start.
     }
 
     [HarmonyPatch(typeof(AbstractPauseGUI))]
@@ -89,32 +81,32 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void Pause_Postfix(AbstractPauseGUI __instance)
         {
-            if (SceneSyncManager.IsApplyingRemotePauseCommand)
+            if (SceneCoordinator.IsApplyingRemotePauseCommand)
             {
                 return;
             }
             if (__instance is AbstractEquipUI)
             {
-                SceneSyncManager.Instance?.BroadcastEquipState(true);
+                SceneCoordinator.Instance?.BroadcastEquipState(true);
                 return;
             }
-            SceneSyncManager.Instance?.BroadcastPauseState(true);
+            SceneCoordinator.Instance?.BroadcastPauseState(true);
         }
 
         [HarmonyPatch("Unpause")]
         [HarmonyPostfix]
         private static void Unpause_Postfix(AbstractPauseGUI __instance)
         {
-            if (SceneSyncManager.IsApplyingRemotePauseCommand)
+            if (SceneCoordinator.IsApplyingRemotePauseCommand)
             {
                 return;
             }
             if (__instance is AbstractEquipUI)
             {
-                SceneSyncManager.Instance?.BroadcastEquipState(false);
+                SceneCoordinator.Instance?.BroadcastEquipState(false);
                 return;
             }
-            SceneSyncManager.Instance?.BroadcastPauseState(false);
+            SceneCoordinator.Instance?.BroadcastPauseState(false);
         }
     }
 

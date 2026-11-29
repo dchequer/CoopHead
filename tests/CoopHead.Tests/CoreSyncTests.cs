@@ -61,6 +61,29 @@ namespace CoopHead.Tests
         }
 
         [Fact]
+        public void SceneFraming_PrefixesTransitionIdThatTheReaderSeesFirst()
+        {
+            Assert.True(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.SceneTransitionExecute)); // 21
+            Assert.True(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.GuestHazardHit));         // 49
+            Assert.False(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.SaveSnapshotChunk));     // 10
+            Assert.False(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.HandshakeAck));          // 2
+            Assert.False(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.DebugStats));            // 60
+
+            var payload = new CoopHead.Core.Net.PacketWriter();
+            payload.WriteString("scene_level_slime");
+            byte[] framed = SceneFraming.Prefix(0xA1B2C3D4u, payload.ToArray());
+
+            var reader = new CoopHead.Core.Net.PacketReader(framed, 0, framed.Length);
+            Assert.Equal(0xA1B2C3D4u, reader.ReadUInt32());
+            Assert.Equal("scene_level_slime", reader.ReadString());
+            Assert.Equal(0, reader.Remaining);
+
+            byte[] empty = SceneFraming.Prefix(7, null);
+            Assert.Equal(4, empty.Length);
+            Assert.Equal(7u, new CoopHead.Core.Net.PacketReader(empty, 0, 4).ReadUInt32());
+        }
+
+        [Fact]
         public void TransitionFence_AcceptsOnlyTheCurrentSceneAndCountsDrops()
         {
             var host = new TransitionFence();

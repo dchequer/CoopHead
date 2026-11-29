@@ -18,7 +18,7 @@ namespace CoopHead.Plugin.Patches
             {
                 LevelSyncController.Instance?.ResetSceneRegistry();
                 PlayerSyncController.Instance?.ResetSceneState();
-                UnityEngine.Random.InitState(SceneSyncManager.CurrentLevelSeed);
+                UnityEngine.Random.InitState(SceneCoordinator.CurrentLevelSeed);
             }
         }
 
@@ -30,7 +30,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive)
             {
-                SceneSyncManager.Instance?.BeginLevelStartBarrier();
+                SceneCoordinator.Instance?.BeginLevelStartBarrier();
             }
         }
 
@@ -42,7 +42,7 @@ namespace CoopHead.Plugin.Patches
             if (session != null && session.IsActive)
             {
                 // Re-apply seed right before Rand.Bool() decides Ms. Chalice conflicts if any.
-                UnityEngine.Random.InitState(SceneSyncManager.CurrentLevelSeed ^ 0x5A5A);
+                UnityEngine.Random.InitState(SceneCoordinator.CurrentLevelSeed ^ 0x5A5A);
             }
         }
 

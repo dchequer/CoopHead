@@ -68,7 +68,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive && session.IsHost)
             {
-                SaveSyncManager.Instance?.SendFullSaveToGuest();
+                SaveSyncManager.Instance?.QueueSaveForGuest();
             }
         }
 
@@ -136,7 +136,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive && session.IsHost && !SceneLoader.CurrentlyLoading)
             {
-                SaveSyncManager.Instance?.SendFullSaveToGuest(includeSceneLoad: false, forceInGame: true);
+                SaveSyncManager.Instance?.SendFullSaveToGuest(forceInGame: true);
             }
         }
     }
