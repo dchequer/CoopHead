@@ -1,7 +1,28 @@
 # CoopHead v0.2.0 — Clean Hybrid Sync Contract & Rewrite Plan
 
-> **Status:** Proposed architecture & wire contract for `v0.2.0` (`CoopProtocol.Version = 5`).
+> **Status:** **Accepted** architecture & wire contract for `v0.2.0` (`CoopProtocol.Version = 5`). The open questions were settled on 2026-11-29 (section 0). Breaking changes are allowed.
 > **Baseline reference:** `v0.1.9` (`adb28d2`, PR #26 merged: partner parry spin/unfreeze, shared map popups, guest menu unlock), evolving the 2-channel architecture toward **full Host–Guest screen parity (Option A)**.
+
+---
+
+## 0. Locked Decisions (2026-11-29)
+
+These answers settle the open design questions. Where an older section below disagrees, this section wins; the affected sections are updated to match.
+
+| # | Topic | Decision |
+|---|---|---|
+| D1 | **Implementation order** | Phases 1 → 5 in order (section 10). The Phase 5 decompile spike runs at the start of Phase 5, not before Phase 1. |
+| D2 | **Integration & releases** | Each phase merges straight to `master`. Starting at **`v0.2.0`**, every release keeps the `vX.Y.Z` tag format but is published as a **GitHub pre-release**; `v0.1.9` stays the stable "Latest" until `v0.2` is promoted. Phase 0 adds a launcher **beta channel** so testers can install pre-releases (section 10). |
+| D3 | **Ownership** | All phases are implemented by one owner (PerrAdal + Claude Code), one PR per phase or sub-step. |
+| D4 | **Guest boss handling** | **Option A, "puppet" mode first.** On the guest, boss and enemy scripts keep running for visuals, SFX and VFX, but they **cannot create gameplay entities** (projectiles, minions, hazards). Boss and enemy transforms and `Animator` state are **overwritten from the host**. Full script shutdown ("option B") is only considered if F10 shows puppet mode can't reach parity. |
+| D5 | **Scope** | Validate on **World 1** first: The Root Pack (`VeggiesLevel`), Goopy Le Grande (`SlimeLevel`), Cagney Carnation (`FlowerLevel`), Ribby & Croaks (`FrogsLevel`), Hilda Berg (`FlyingBlimpLevel`, plane), and the World 1 Run & Gun levels (`PlatformingLevel`). The design must stay **generic** (base types only), because the goal is the whole game. |
+| D6 | **Replicated hazard motion on the guest** | **Extrapolated** from the host's last position and velocity, and **corrected toward the host's state** on every `EntityStateBatch`. The host is authoritative over each hazard's existence, trajectory and destruction. Boss and enemy bodies are interpolated. |
+| D7 | **Hits on the guest** | **Guest decides, host corrects the hazard.** The guest takes damage instantly from what collides on its own screen, then sends `GuestHazardHit(netId)` so the host destroys or ends that hazard on both screens. A host-side overlap with the guest's proxy **never** damages the guest (no ghost hits). Accepted trade-off: the host may occasionally see a projectile pass through the guest. |
+| D8 | **Guest parry of host hazards** | **Optimistic.** A guest parry on a replicated pink hazard succeeds locally at once (spin, spark, hit-stop, super meter) and is reported to the host, which parries or removes its real entity. If the host's entity is already gone, the report is ignored; the guest's local parry stands. |
+| D9 | **Guest SFX & VFX** | Come from the guest's own puppet scripts (D4). They don't have to match the host frame-for-frame; attacks and hazards must. |
+| D10 | **Joining** | A guest can only join while the **host is on the title screen or slot select**. If the host is already in a map or level, the handshake is rejected with a clear reason and the guest stays in its menu. There is no join-in-progress, so `SaveSnapshotComplete` never loads a scene. |
+| D11 | **Guest-local hit-stop** | While the guest is in its own parry or hit-stop pause, **replicated hazards keep moving** (mirror updates are not paused). The partner's parry still does not pause the other machine. |
+| D12 | **Testing** | Online playtests are run by **PerrAdal and dchequer**. A phase is done when its section 11 gates pass in their playtest; locally it must also build, pass `CoopHead.Tests` and pass the Twin Test. |
 
 ---
 
@@ -85,13 +106,13 @@ flowchart LR
 
 | Domain | Authoritative Owner | Non-Owner Role | Sync Mechanism (Ch) | Invariant |
 |---|---|---|---|---|
-| **Session & Version** | Host (lobby), Both (version match) | Handshake & version gate | Ch 0 (`Handshake`, `HandshakeAck`, `Disconnect`) | Mismatched mod versions or `CoopProtocol.Version` never enter gameplay. |
-| **Save File & Progression** | Host (`PlayerData` active slot) | Isolated mirror (`coophead_mirror_<hostSteamId>.sav`) | Ch 0 (`SaveSnapshotChunk/Complete`, `CoinCollected`, `WorldTriggerRequest`) | Guest never overwrites solo `.sav` slots; `SaveSnapshotComplete` never calls `SceneLoader` directly outside `SceneCoordinator`. |
+| **Session & Version** | Host (lobby), Both (version match) | Handshake & version gate | Ch 0 (`Handshake`, `HandshakeAck`, `Disconnect`) | Mismatched mod versions or `CoopProtocol.Version` never enter gameplay. A guest is only accepted while the host is on `scene_title` / `scene_slot_select` (D10). |
+| **Save File & Progression** | Host (`PlayerData` active slot) | Isolated mirror (`coophead_mirror_<hostSteamId>.sav`) | Ch 0 (`SaveSnapshotChunk/Complete`, `CoinCollected`, `WorldTriggerRequest`) | Guest never overwrites solo `.sav` slots; `SaveSnapshotComplete` never loads a scene (no join-in-progress, D10). |
 | **Shop Wallets & Unlocks** | Owner per player slot (vanilla co-op rules) | Mirror partner's inventory & shop UI | Ch 0 (`ShopSelection`, `ShopPurchase`) | Only the buyer pays coins and unlocks the item; cursor/cant-afford/exit mirror cleanly. |
 | **Loadouts** | Owner per `PlayerId` (`P1` = Host, `P2` = Guest) | Mirror partner loadout & card visual | Ch 0 (`LoadoutChanged`) | Each player equips independently. |
 | **Scene Flow & `Level.Mode`** | Host | Request transitions (in-game only); obey `SceneTransitionExecute` | Ch 0 (`SceneTransitionRequest`, `SceneTransitionExecute`, `SceneReady`, `SceneGo`) | Only Host starts from Title/Slot Select; every scene transition increments `transitionId`. |
-| **Local Player Simulation** | Owner (`LocalPlayerId`) | Remote proxy driven by snapshots + actions | Ch 1 (`PlayerSnapshot`, `GhostPosition`) + Ch 0 (`PlayerAction`, `PlayerHealth`, `ParryHit`, `PlayerRevived`) | Owner simulates movement, hits taken (`PlayerDamageReceiver`), death, and steal-revive; partner simulates parry-revive on live ghost. |
-| **Boss / Enemy Simulation & Hazards** | Host (`Level.Current`, AI, spawners, boss projectiles) | Suppress boss AI/spawners; render replicated Host entities; collide locally against synced hazards; forward hits by `netId` | Ch 0 (`EntitySpawnDestroy`, `DealDamageToTarget`, `AuthoritativeReceiverHit`, `BossPhaseSync`, `BossHealthSync`, `LevelOutcome`) + Ch 1 (`EntityStateBatch`) | Both screens show the exact same boss state, attacks, and projectiles; Guest never triggers `zHack_OnWin()` / `_OnLose()`. |
+| **Local Player Simulation** | Owner (`LocalPlayerId`) | Remote proxy driven by snapshots + actions | Ch 1 (`PlayerSnapshot`, `GhostPosition`) + Ch 0 (`PlayerAction`, `PlayerHealth`, `ParryHit`, `PlayerRevived`) | Owner simulates movement, hits taken (`PlayerDamageReceiver`), death, and steal-revive; partner simulates parry-revive on live ghost. The guest's hits come only from what collides on its own screen (D7). |
+| **Boss / Enemy Simulation & Hazards** | Host (`Level.Current`, AI, spawners, boss projectiles) | Puppet mode (D4): guest scripts run for visuals/SFX but can't spawn gameplay entities; render replicated host entities; collide locally against synced hazards (D7); forward hits and parries by `netId` | Ch 0 (`EntitySpawnDestroy`, `DealDamageToTarget`, `AuthoritativeReceiverHit`, `GuestHazardHit`, `ObjectParried`, `BossPhaseSync`, `BossHealthSync`, `LevelOutcome`) + Ch 1 (`EntityStateBatch`) | Both screens show the same boss state, attacks and projectiles; Guest never triggers `zHack_OnWin()` / `_OnLose()`. |
 | **Boss Targets** | Host (`PlayerManager.GetRandom`) | Consume fenced target queue | Ch 0 (`BossTargetSelected`) | Sequence/epoch fenced; underflows/skips logged and flushed on phase/transition changes. |
 | **Shared UI (Pause, Equip, Map, Dialogue, Popups, Win)** | Symmetric / Intent-based | Execute shared UI intents locally | Ch 0 (`PauseStateChanged`, `EquipStateChanged`, `EquipCardInput`, `MapInteractiveActivated`, `MapStartUIAction`, `DialogueAction`, `SharedConfirm`) | Neither player's `AnyPlayerInput` or menu navigation is ever locked out. |
 
@@ -121,14 +142,14 @@ stateDiagram-v2
 ```
 
 ### Lifecycle Rules
-1. **Single `transitionId` (`uint`):** Incremented by Host on every `SceneTransitionExecute` (including join-in-progress sync from `SaveSyncManager`, which delegates scene entry to `SceneCoordinator`).
+1. **Single `transitionId` (`uint`):** Incremented by Host on every `SceneTransitionExecute`. Sessions always start in `FrontendMenu`: the host rejects a handshake while it is in a map or level (D10), so there is no join-in-progress path.
 2. **One Barrier (`BarrierWaiting`):**
    - `SceneLoader.Out()` is **not** gated by a separate barrier (normal Cuphead loads go directly through `loop_cr` → `out_cr()`).
    - Upon `Level.Start()`, `Time.timeScale` is held at `0f` and `SceneReady(transitionId)` is sent reliably.
    - Host broadcasts `SceneGo(transitionId)` once both peers report `SceneReady(transitionId)`, and both sides apply `UnityEngine.Random.InitState(levelSeed)` cleanly on `SceneGo`.
    - If a newer `SceneTransitionExecute(transitionId + 1)` arrives while in `Transitioning` or `BarrierWaiting`, the previous state is cancelled immediately and the latest `transitionId` wins (no `_pendingExecute` race).
 3. **Deduplicated Save Sync:**
-   - Coalesce `PlayerData.Save()` broadcasts (one snapshot per frame / dirty-checked) and decouple save mirroring from scene loading (`SaveSnapshotComplete` only triggers a `SceneCoordinator` transition on initial join-in-progress).
+   - Coalesce `PlayerData.Save()` broadcasts (one snapshot per frame / dirty-checked) and fully decouple save mirroring from scene loading: `SaveSnapshotComplete` only updates the guest's mirror and never loads a scene (D10).
 4. **Clean Teardown (`ResetCoopState()`):**
    - Single teardown path on disconnect or exit to title: restores `Time.timeScale = 1f`, ends `Dialoguer` if active, closes `AbstractEquipUI` / `AbstractPauseGUI`, restores `QualitySettings.vSyncCount`, restores `PlayerManager` single-player slots, clears entity registries, and returns Guest to `scene_title` if `PlayerData.inGame`.
 
@@ -146,21 +167,26 @@ Rather than patching Cuphead's 5,642+ individual types or relying on fragile dua
 
 ### 5.2 Replication & Guest AI Suppression
 - **Host:** Runs normal boss AI, `AbstractLevelProperties`, spawners, and `AbstractProjectile` logic. Streams compact `EntityStateBatch` snapshots over **Ch 1** (~30–60 Hz, dirty-filtered / quantized `pos`, `rot`, `scaleX`, `animStateHash`, `animNormalizedTime`, `active/colliderEnabled`) for tracked boss bodies, minions, and active hazards.
-- **Guest:**
-  - Suppresses boss AI state-machine progression (`Level` / `AbstractLevelProperties` AI coroutines and non-player `AbstractProjectile` spawns) — applying only Host-driven `BossPhaseSync`, `AuthoritativeReceiverHit`, `BossHealthSync`, and `LevelOutcome`.
-  - Instantiates/activates mirrored visual + `Collider2D` / `DamageReceiver` hazard proxies from `EntitySpawnDestroy` and drives their transforms, facing, colliders, and `Animator` states from `EntityStateBatch`.
-  - **Local Hazard Collision & Damage:** Guest's `LocalPlayer` (`PlayerDamageReceiver`) collides locally against those Host-synced hazard colliders (zero input lag, and Guest only gets hit by hazards that genuinely exist on Host's screen), and Guest's weapon shots collide locally against Host-synced `DamageReceiver`s and forward `DealDamageToTarget(netId, ...)`.
+- **Guest (puppet mode, D4):**
+  - Boss and enemy scripts **keep running** for their visuals, SFX and VFX (D9), but every attempt to create a **gameplay entity** (non-player `AbstractProjectile`, minion or hazard) is blocked on the guest. Boss/enemy transforms and `Animator` state are **overwritten from the host** every `EntityStateBatch`. HP, phase and outcome come only from `BossPhaseSync`, `AuthoritativeReceiverHit`, `BossHealthSync` and `LevelOutcome`.
+  - Instantiates or activates mirrored visual + `Collider2D` / `DamageReceiver` hazard proxies from `EntitySpawnDestroy`, and drives their transforms, facing, colliders and `Animator` states from `EntityStateBatch`.
+  - **Hazard motion (D6):** hazards are **extrapolated** from the host's last position and velocity and corrected toward the host's state on each batch; boss and enemy bodies are interpolated. The host stays authoritative over each hazard's existence, trajectory and destruction.
+  - **Hits on the guest (D7):** the guest's `PlayerDamageReceiver` collides locally against the replicated hazards and takes damage **instantly**, then sends `GuestHazardHit(netId)`. The host destroys or ends that hazard so it disappears on both screens. A host-side overlap with the guest's proxy never damages the guest.
+  - **Guest parries (D8):** a guest parry on a replicated pink hazard succeeds locally at once (spin, spark, hit-stop, super meter) and is reported with `ObjectParried(netId)`. The host parries or removes its real entity; if that entity is already gone, the report is ignored and the guest's parry stands.
+  - **Guest shots:** the guest's weapon shots collide locally against host-synced `DamageReceiver`s and forward `DealDamageToTarget(netId, ...)`.
 - **Fenced `BossTargetSelected` Queue:** Any remaining shared target hooks (`PlayerManager.GetRandom()`) tag events with `(transitionId, stateIndex, targetSeq)`, flush on phase/transition changes, and log underflows/skips cleanly.
 
 ### 5.3 Time, Frame Pacing & Parry Hit-Stop
 - Keep V-Sync off + `Application.targetFrameRate = 60` while `Session.IsActive` (restored on disconnect).
 - **No random-latency remote parry freeze:** Under Option A, only Host simulates Boss AI/timers, so a local parry's `PauseManager.Pause()` hit-stop on Guest no longer desynchronizes boss state. We keep partner parry hit-stop disabled on the non-parrying machine (avoiding the 1-ping-late screen freeze UX regression noted in PR #13 / PR #26), while keeping spin, spark, SFX, and safe animator cleanup.
+- **Guest-local pauses don't stop replicated hazards (D11):** while the guest is in its own parry hit-stop or `PauseManager` pause, mirror updates keep applying `EntityStateBatch` and extrapolating, so hazards keep moving in step with the host instead of jumping when the pause ends.
 
 ### 5.4 Pre-Implementation Spike Required Before Phase 5 Coding
 Before implementing `EntitySpawnDestroy` / `EntityStateBatch`, inspect `Assembly-CSharp.dll` base types (`Level`, `AbstractLevelProperties`, `AbstractLevelEntity`, `AbstractProjectile`, `BasicProjectile`, `DamageReceiver`, pooling helpers) to verify:
 1. How Cuphead instantiates vs. pools boss projectiles (`Create(...)` / `ObjectPool`) and attaches custom behavior subclasses.
 2. Whether suppressing boss coroutines on Guest is cleanest at `Level` / `AbstractLevelComponent` / `Coroutine` entry points or by spawning lightweight visual+collider mirror prefabs indexed by prefab/asset path or pool ID.
-3. Reference validation targets: a ground boss (`VeggiesLevel` + `SlimeLevel`) and a plane boss (`FlyingBlimpLevel`).
+3. Reference validation targets (D5): the World 1 bosses `VeggiesLevel`, `SlimeLevel`, `FlowerLevel`, `FrogsLevel` and the plane boss `FlyingBlimpLevel`, plus the World 1 Run & Gun `PlatformingLevel`s. Hooks must stay on generic base types so the rest of the game follows without per-boss code.
+4. The single choke point found so far: non-player projectiles are created through `AbstractProjectile.Create()` → `Object.Instantiate(prefab)` (subclass `Create(...)` overloads funnel into it), and only four classes use `ObjectPool`. Blocking spawns on the guest and tagging them with `netId` on the host can hook there.
 
 ---
 
@@ -201,19 +227,19 @@ Today, `PlayerSnapshot` (Ch 1) and `PlayerActionEvent` (Ch 0) overwrite each oth
 
 ## 8. Wire Protocol (`CoopProtocol.Version = 5`)
 
-Existing `v4` packet IDs (`1–5`, `10–15`, `20–28`, `30–35`, `40–46`, `60`) are **preserved** so logs remain directly comparable across versions. All gameplay/scene packets (`20–48`) are fenced by `uint transitionId`.
+Existing `v4` packet IDs (`1–5`, `10–15`, `20–28`, `30–35`, `40–46`, `60`) are **preserved** so logs remain directly comparable across versions. All gameplay/scene packets (`20–49`) are fenced by `uint transitionId`.
 
 | ID | Packet | Ch | Direction | Purpose & Changes from v4 |
 |---|---|---|---|---|
 | **Session (`1–9`)** | | | | |
 | `1` | `Handshake` | Ch 0 | Both | `protocolVersion (5)`, `isHost`, `name`, `modVersion` |
-| `2` | `HandshakeAck` | Ch 0 | Both | Accepted/rejected + reason + `partnerModVersion` |
+| `2` | `HandshakeAck` | Ch 0 | Both | Accepted/rejected + reason (`version`, `role`, **`host-in-game`** when the host is past the title/slot select, D10) + `partnerModVersion` |
 | `3` | `Ping` | Ch 1 | Both | `sendRealtime` (moved to Ch 1 / kept compatible) |
 | `4` | `Pong` | Ch 1 | Both | Echo `sendRealtime` |
 | `5` | `Disconnect` | Ch 0 | Both | Clean disconnect reason |
 | **Save & Shop (`10–19`)** | | | | |
 | `10` | `SaveSnapshotChunk` | Ch 0 | H → G | Chunked `PlayerData` JSON + `Dialoguer` state |
-| `11` | `SaveSnapshotComplete` | Ch 0 | H → G | Slot, `player1IsMugman`, `inGame`, initial scene/map (routed via `SceneCoordinator`) |
+| `11` | `SaveSnapshotComplete` | Ch 0 | H → G | Slot, `player1IsMugman`, `inGame`. Updates the guest mirror only and never loads a scene (D10) |
 | `12` | `LoadoutChanged` | Ch 0 | Both | Independent `PlayerLoadout` for `playerId` |
 | `13` | `ShopPurchase` | Ch 0 | Both | Per-player wallet purchase (`buyer`, `kind`, `itemId`, `cost`) |
 | `14` | `CoinCollected` | Ch 0 | Both | `coinId`, `collected`, `collector` |
@@ -244,10 +270,11 @@ Existing `v4` packet IDs (`1–5`, `10–15`, `20–28`, `30–35`, `40–46`, `
 | `42` | `BossHealthSync` | Ch 0 | H → G | `transitionId`, `stateIndex`, `currentHealth` |
 | `43` | `BossPhaseSync` | Ch 0 | H → G | `transitionId`, `rngSeed`, `stateIndex`, `currentHealth` |
 | `44` | `BossTargetSelected` | Ch 0 | H → G | `transitionId`, `stateIndex`, `targetSeq`, `PlayerId` |
-| `45` | `ObjectParried` | Ch 0 | Both | `transitionId`, `netId` / entity key/pos, `parrierId` |
+| `45` | `ObjectParried` | Ch 0 | Both | `transitionId`, `netId` / entity key/pos, `parrierId`. Also carries the guest's optimistic parry of a host hazard (D8) |
 | `46` | `LevelOutcome` | Ch 0 | H → G | `transitionId`, `won` |
 | `47` | `EntitySpawnDestroy` | Ch 0 | H → G | **New (Option A):** `transitionId`, `netId`, spawn/destroy op, asset/pool key, init transform |
 | `48` | `EntityStateBatch` | Ch 1 | H → G | **New (Option A):** `transitionId`, `tickSeq`, packed entity transforms/anim/collider flags |
+| `49` | `GuestHazardHit` | Ch 0 | G → H | **New (D7):** `transitionId`, `netId` of the hazard that hit the guest locally; the host destroys/ends it on both screens |
 | **Diagnostics (`60+`)** | | | | |
 | `60` | `DebugStats` | Ch 1 | Both | F10 `DevDebugOverlay` telemetry (clock, frames, FPS, boss state, RNG hash, counts, pos error, unmatched hits, target skips) |
 
@@ -267,11 +294,17 @@ Each domain exposes `SyncScope.IsActive(SyncDomain)` and `using (SyncScope.Enter
 
 ## 10. Migration Plan: `v0.1.9` → `v0.2.0`
 
+**Delivery (D1–D3, D12):** phases land in order, each as its own PR merged straight to `master`. Each one can ship as the next `v0.2.x` pre-release, so PerrAdal and dchequer can test it online before the next phase starts.
+
+0. **Phase 0 — Beta release channel (prerequisite):**
+   - The launcher gets an **"Include beta releases"** option, saved locally. With it on, **Launch**, **UPDATE**, the in-game update window and the release picker use the newest release including GitHub pre-releases; with it off, they stay on the stable "Latest" (`v0.1.9`).
+   - `publish-update.ps1` (new and `-AttachToRelease`) and `scripts/macos/attach-release.sh` publish `v0.2.x` as **pre-releases**. Drafts from the Draft Release workflow are published with "Set as a pre-release".
+   - The tag format stays `vX.Y.Z`. Only the GitHub pre-release flag marks a beta.
 1. **Phase 1 — Protocol & Core Fencing (`CoopHead.Core`):**
    - Bump `CoopProtocol.Version = 5`; update `PacketType` enum (preserving v4 IDs) and `PlayerSnapshotData` (`transitionId`, `lastActionSeq`); add `BossTargetQueue` and `SyncScope` unit tests in `CoopHead.Tests`.
 2. **Phase 2 — `SyncScope`, `SceneCoordinator` & Save Trigger Cleanup:**
    - Replace dual barriers in [`SceneSyncManager.cs`](../src/CoopHead.Plugin/Sync/SceneSyncManager.cs) with the single `transitionId`-fenced state machine (`SceneLoadedReady` / `LevelStartSync` barrier release + `SceneGo` re-seed) and single `ResetCoopState()`.
-   - Coalesce `Save_Postfix` snapshots in [`SavePatches.cs`](../src/CoopHead.Plugin/Patches/SavePatches.cs) and route join-in-progress loads from [`SaveSyncManager.cs`](../src/CoopHead.Plugin/Save/SaveSyncManager.cs) through `SceneCoordinator`.
+   - Coalesce `Save_Postfix` snapshots in [`SavePatches.cs`](../src/CoopHead.Plugin/Patches/SavePatches.cs). Remove the join-in-progress scene load in [`SaveSyncManager.cs`](../src/CoopHead.Plugin/Save/SaveSyncManager.cs) (`ExecuteRemoteSceneName` with a locally rolled seed), and reject handshakes while the host is past the title/slot select with `HandshakeAck` reason `host-in-game` (D10).
 3. **Phase 3 — Clean UI & Typed Intent Packets:**
    - Migrate `PlayerActionEvent` `200–203` into `ShopSelection.Exit`, `WorldTriggerRequest`, and `EquipCardInput`; move `EquipInputReplay` under `SyncScope`.
 4. **Phase 4 — `RemotePlayerState` State Machine:**
@@ -279,7 +312,10 @@ Each domain exposes `SyncScope.IsActive(SyncDomain)` and `using (SyncScope.Enter
 5. **Phase 5 — Host-Authoritative Boss & Hazard Replication (Option A):**
    - **Step 5a (Decompile Spike):** Inspect Cuphead's `Level`, `AbstractLevelProperties`, `AbstractLevelEntity`, `AbstractProjectile`, and `DamageReceiver` instantiation/pooling in `Assembly-CSharp.dll` to finalize the exact `EntitySpawnDestroy` / `EntityStateBatch` wire layout and Guest AI suppression hooks.
    - **Step 5b (Core & Fenced Targets):** Implement deterministic `EntityRegistry` (`netId`), fenced `BossTargetSelected` queue, and ordinal receiver fallback diagnostics.
-   - **Step 5c (Boss & Hazard Replication):** Suppress Guest boss AI/spawners, stream Host `EntitySpawnDestroy` + `EntityStateBatch`, and validate on reference fights (`VeggiesLevel`, `SlimeLevel`, `FlyingBlimpLevel`, plus a Run & Gun stage).
+   - **Step 5c (Boss & Hazard Replication, puppet mode D4):**
+     - Block gameplay-entity creation on the guest and stream the host's `EntitySpawnDestroy` + `EntityStateBatch`.
+     - Extrapolate hazards and interpolate bodies (D6); add `GuestHazardHit` (D7) and the optimistic guest parry (D8); keep mirrors moving through guest-local pauses (D11).
+     - Validate on World 1 (D5): `VeggiesLevel`, `SlimeLevel`, `FlowerLevel`, `FrogsLevel`, `FlyingBlimpLevel` and the World 1 Run & Gun levels.
 
 ---
 
@@ -293,4 +329,8 @@ Each domain exposes `SyncScope.IsActive(SyncDomain)` and `using (SyncScope.Enter
   - **Menus & Popups:** Guest browses Title/Slot Select freely; neither player can soft-lock the other on `MapEventNotification`, `SpeechBubble`, `AbstractEquipUI`, or `ShopScene`.
   - **Barrier & Transitions:** Zero `_pendingExecute` drops or redundant save snapshot bursts across `World Map → Level → Retry → Win → World Map`.
   - **Parry & Revive:** Partner parry shows spin + spark without freezing animator or jarring remote screen freezes; ghost parry/steal revives complete cleanly without hitting a `1.0s` watchdog.
-  - **Full Boss Parity (`SlimeLevel`, `VeggiesLevel`, `FlyingBlimpLevel`):** `DevDebugOverlay` shows matching `Boss phase`, `Boss HP`, `Enemies`, and `Projectiles` on both Host and Guest throughout multi-minute fights, with zero unmatched hits and local hazard collisions matching what both screens display.
+  - **Full Boss Parity (World 1, D5: `VeggiesLevel`, `SlimeLevel`, `FlowerLevel`, `FrogsLevel`, `FlyingBlimpLevel`, World 1 Run & Gun):** `DevDebugOverlay` shows matching `Boss phase`, `Boss HP`, `Enemies` and `Projectiles` on both Host and Guest throughout multi-minute fights, with zero unmatched hits.
+  - **Guest hits (D7):** the guest only takes damage from hazards that collide on its own screen, and the hazard that hit it disappears on the host's screen too. There are no ghost hits from host-side overlaps.
+  - **Guest parry (D8) and guest pauses (D11):** a guest parry on a pink hazard succeeds instantly and removes it on both screens. During the guest's own hit-stop, replicated hazards keep moving and don't jump afterwards.
+  - **Joining (D10):** a guest connecting while the host is on the map or in a level is rejected with a clear `host-in-game` message; joining from the host's title/slot select works.
+- **Releases (D2):** `v0.2.x` builds are GitHub pre-releases. With "Include beta releases" on, the launcher installs them; with it off, it stays on `v0.1.9`.
