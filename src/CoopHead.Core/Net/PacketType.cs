@@ -5,7 +5,10 @@ namespace CoopHead.Core.Net
         // v2: per-player shop wallets + ShopSelection packet.
         // v3: DialogueAction carries a line counter; SharedConfirm packet (win screen A for both players).
         // v4: LevelStartSync barrier, equip-card input replay and level door forwarding (PlayerActionEvent 202/203).
-        public const ushort Version = 4;
+        // v5 (docs/SYNC_CONTRACT.md): transitionId fencing, typed UI intents (WorldTriggerRequest, EquipCardInput,
+        //     ShopSelection.Exit), host-authoritative entities (EntitySpawnDestroy, EntityStateBatch, GuestHazardHit).
+        //     Existing v4 packet IDs are kept so logs stay comparable.
+        public const ushort Version = 5;
         public const int MaxSaveChunkBytes = 16384;
     }
 
@@ -29,6 +32,7 @@ namespace CoopHead.Core.Net
         ShopPurchase = 13,
         CoinCollected = 14,
         ShopSelection = 15,
+        WorldTriggerRequest = 16,
 
         SceneTransitionRequest = 20,
         SceneTransitionExecute = 21,
@@ -47,6 +51,7 @@ namespace CoopHead.Core.Net
         PlayerRevived = 33,
         GhostPosition = 34,
         ParryHit = 35,
+        EquipCardInput = 36,
 
         DealDamageToTarget = 40,
         AuthoritativeReceiverHit = 41,
@@ -55,6 +60,9 @@ namespace CoopHead.Core.Net
         BossTargetSelected = 44,
         ObjectParried = 45,
         LevelOutcome = 46,
+        EntitySpawnDestroy = 47,
+        EntityStateBatch = 48,
+        GuestHazardHit = 49,
 
         // Dev-only: debug view samples (optional; peers without a handler ignore it).
         DebugStats = 60
@@ -92,13 +100,49 @@ namespace CoopHead.Core.Net
     public enum ShopSelectionAction : byte
     {
         Select = 0,
-        CantPurchase = 1
+        CantPurchase = 1,
+        /// <summary>Leave the shop (replaces PlayerActionEvent sub-code 200 in v5).</summary>
+        Exit = 2
     }
 
     public enum SharedConfirmKind : byte
     {
         AnyButton = 0,
         Action = 1
+    }
+
+    /// <summary>Why a HandshakeAck refused the connection (docs/SYNC_CONTRACT.md, packet 2).</summary>
+    public enum HandshakeRejectReason : byte
+    {
+        None = 0,
+        ProtocolVersion = 1,
+        ModVersion = 2,
+        RoleConflict = 3,
+        /// <summary>The host is past the title/slot select; guests can only join from the menus (D10).</summary>
+        HostInGame = 4
+    }
+
+    /// <summary>Guest → host request to run a world trigger that changes the save (packet 16).</summary>
+    public enum WorldTriggerKind : byte
+    {
+        /// <summary>TutorialLevelDoor: banks level coins, marks the tutorial done, saves, goes back to the house.</summary>
+        TutorialExitDoor = 1
+    }
+
+    /// <summary>Equip card sync (packet 36), replacing PlayerActionEvent sub-codes 201/202.</summary>
+    public enum EquipCardOp : byte
+    {
+        /// <summary>Replay this frame's equip-menu button presses (arg = button bit mask).</summary>
+        ButtonMask = 1,
+        /// <summary>Card closed (ready, arg = 1) or rotated back to the front (not ready, arg = 0).</summary>
+        Ready = 2
+    }
+
+    /// <summary>Host-authoritative entity lifecycle (packet 47).</summary>
+    public enum EntityLifecycleOp : byte
+    {
+        Spawn = 1,
+        Destroy = 2
     }
 
     public enum SceneTransitionKind : byte
