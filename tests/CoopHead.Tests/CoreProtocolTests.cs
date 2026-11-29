@@ -13,7 +13,9 @@ namespace CoopHead.Tests
         {
             PlayerSnapshotData expected = new PlayerSnapshotData
             {
+                TransitionId = 7,
                 Sequence = 42,
+                LastActionSeq = 1234,
                 Mode = CoopPlayerMode.Plane,
                 PosX = -123.5f,
                 PosY = 77.25f,
@@ -48,7 +50,9 @@ namespace CoopHead.Tests
             Assert.Equal(76561198000000001UL, reader.ReadUInt64());
             PlayerSnapshotData actual = PlayerSnapshotData.ReadFrom(reader);
 
+            Assert.Equal(expected.TransitionId, actual.TransitionId);
             Assert.Equal(expected.Sequence, actual.Sequence);
+            Assert.Equal(expected.LastActionSeq, actual.LastActionSeq);
             Assert.Equal(expected.Mode, actual.Mode);
             Assert.Equal(expected.PosX, actual.PosX);
             Assert.Equal(expected.PosY, actual.PosY);
@@ -191,6 +195,19 @@ namespace CoopHead.Tests
             Assert.Equal(26, (byte)PacketType.MapStartUIAction);
             Assert.Equal(27, (byte)PacketType.DialogueAction);
             Assert.Equal(35, (byte)PacketType.ParryHit);
+
+            // v5 keeps every v4 ID and adds new ones (docs/SYNC_CONTRACT.md section 8).
+            Assert.Equal(5, CoopProtocol.Version);
+            Assert.Equal(16, (byte)PacketType.WorldTriggerRequest);
+            Assert.Equal(22, (byte)PacketType.SceneLoadedReady);
+            Assert.Equal(29, (byte)PacketType.LevelStartSync);
+            Assert.Equal(30, (byte)PacketType.PlayerSnapshot);
+            Assert.Equal(36, (byte)PacketType.EquipCardInput);
+            Assert.Equal(46, (byte)PacketType.LevelOutcome);
+            Assert.Equal(47, (byte)PacketType.EntitySpawnDestroy);
+            Assert.Equal(48, (byte)PacketType.EntityStateBatch);
+            Assert.Equal(49, (byte)PacketType.GuestHazardHit);
+            Assert.Equal(60, (byte)PacketType.DebugStats);
         }
 
         [Fact]

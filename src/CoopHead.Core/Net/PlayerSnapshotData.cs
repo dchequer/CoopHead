@@ -2,7 +2,11 @@ namespace CoopHead.Core.Net
 {
     public struct PlayerSnapshotData
     {
+        /// <summary>Scene epoch (docs/SYNC_CONTRACT.md 4.1): snapshots from another transition are dropped.</summary>
+        public uint TransitionId;
         public uint Sequence;
+        /// <summary>Last PlayerActionEvent sequence the sender had applied; Ch 1 never overrides newer Ch 0 actions.</summary>
+        public uint LastActionSeq;
         public CoopPlayerMode Mode;
         public float PosX;
         public float PosY;
@@ -26,7 +30,9 @@ namespace CoopHead.Core.Net
 
         public void WriteTo(PacketWriter writer)
         {
+            writer.WriteUInt32(TransitionId);
             writer.WriteUInt32(Sequence);
+            writer.WriteUInt32(LastActionSeq);
             writer.WriteByte((byte)Mode);
             writer.WriteSingle(PosX);
             writer.WriteSingle(PosY);
@@ -56,7 +62,9 @@ namespace CoopHead.Core.Net
         public static PlayerSnapshotData ReadFrom(PacketReader reader)
         {
             PlayerSnapshotData s = new PlayerSnapshotData();
+            s.TransitionId = reader.ReadUInt32();
             s.Sequence = reader.ReadUInt32();
+            s.LastActionSeq = reader.ReadUInt32();
             s.Mode = (CoopPlayerMode)reader.ReadByte();
             s.PosX = reader.ReadSingle();
             s.PosY = reader.ReadSingle();
