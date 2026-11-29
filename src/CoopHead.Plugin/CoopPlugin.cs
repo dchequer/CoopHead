@@ -42,6 +42,18 @@ namespace CoopHead.Plugin
             root.AddComponent<CoopLobbyOverlay>();
             root.AddComponent<UpdatePrompt>();
 
+            // Developer-only sync debug view: off unless the BepInEx config entry or --coop-debug enables it.
+            // It always answers the partner's debug requests, so one developer with it on is enough.
+            bool devOverlay = Config.Bind("Debug", "DevOverlay", false,
+                "Developer-only co-op sync debug view (toggle in game with F10, Ctrl+F10 writes it to the log). Not meant for players.").Value;
+            DevDebugOverlay.Enabled = devOverlay || System.Array.Exists(System.Environment.GetCommandLineArgs(),
+                a => string.Equals(a, "--coop-debug", System.StringComparison.OrdinalIgnoreCase));
+            root.AddComponent<DevDebugOverlay>().Initialize(session);
+            if (DevDebugOverlay.Enabled)
+            {
+                Logger.LogInfo("Dev debug view enabled (F10).");
+            }
+
             LocalTestHarness.ParseArgs();
             root.AddComponent<LocalTestHarness>();
 
