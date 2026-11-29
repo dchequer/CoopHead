@@ -31,6 +31,7 @@ public final class URLSessionHTTPTransport: HTTPTransport {
 public final class PluginUpdater: Sendable {
     public static let manifestFileName = "coophead-manifest.json"
     public static let defaultReleasesBaseURL = URL(string: "https://github.com/dchequer/CoopHead/releases")!
+    public static let defaultReleasesAPIURL = URL(string: "https://api.github.com/repos/dchequer/CoopHead/releases")!
     public static let requiredFiles = ["CoopHead.Plugin.dll", "CoopHead.Core.dll"]
 
     public static let bepInExVersion = "5.4.23.6"
@@ -42,13 +43,16 @@ public final class PluginUpdater: Sendable {
 
     private let transport: HTTPTransport
     private let releasesBaseURL: URL
+    private let releasesAPIURL: URL
 
     public init(
         transport: HTTPTransport = URLSessionHTTPTransport(),
-        releasesBaseURL: URL = PluginUpdater.defaultReleasesBaseURL
+        releasesBaseURL: URL = PluginUpdater.defaultReleasesBaseURL,
+        releasesAPIURL: URL = PluginUpdater.defaultReleasesAPIURL
     ) {
         self.transport = transport
         self.releasesBaseURL = releasesBaseURL
+        self.releasesAPIURL = releasesAPIURL
     }
 
     /// Fetches and validates the latest `coophead-manifest.json` from GitHub Releases.
@@ -62,6 +66,70 @@ public final class PluginUpdater: Sendable {
             throw LauncherError.networkFailure("No published CoopHead update found (HTTP \(response.statusCode)).")
         }
         return try Self.parseManifest(data)
+    }
+
+    /// Fetches one published vX.Y.Z release without depending on the release-list API.
+    public func fetchManifest(forTag tag: String) async throws -> UpdateManifest {
+        guard Self.isPublishedVersionTag(tag) else {
+            throw LauncherError.invalidManifest("Release tag must look like v0.1.5.")
+        }
+        let url = releasesBaseURL
+            .appendingPathComponent("download")
+            .appendingPathComponent(tag)
+            .appendingPathComponent(Self.manifestFileName)
+        let (data, response) = try await transport.fetchData(from: url)
+        guard (200...299).contains(response.statusCode) else {
+            throw LauncherError.networkFailure("CoopHead \(tag) is not available (HTTP \(response.statusCode)).")
+        }
+        let manifest = try Self.parseManifest(data)
+        guard manifest.tag == tag else {
+            throw LauncherError.invalidManifest("Release \(tag) contains a manifest for \(manifest.tag).")
+        }
+        return manifest
+    }
+
+    /// Lists published, non-prerelease versions with a complete plugin payload.
+    public func listPublishedVersionTags() async throws -> [String] {
+        var tags = Set<String>()
+        for page in 1...10 {
+            var components = URLComponents(url: releasesAPIURL, resolvingAgainstBaseURL: false)!
+            components.queryItems = [
+                URLQueryItem(name: "per_page", value: "100"),
+                URLQueryItem(name: "page", value: String(page))
+            ]
+            let (data, response) = try await transport.fetchData(from: components.url!)
+            guard (200...299).contains(response.statusCode) else {
+                throw LauncherError.networkFailure("Could not list CoopHead releases (HTTP \(response.statusCode)).")
+            }
+            let releases = try JSONDecoder().decode([PublishedRelease].self, from: data)
+            for release in releases where !release.draft && !release.prerelease &&
+                Self.isPublishedVersionTag(release.tag_name) {
+                let assetNames = Set(release.assets.map(\.name))
+                if assetNames.contains(Self.manifestFileName) && Self.requiredFiles.allSatisfy(assetNames.contains) {
+                    tags.insert(release.tag_name)
+                }
+            }
+            if releases.count < 100 { break }
+        }
+        return tags.sorted { Self.versionParts($1).lexicographicallyPrecedes(Self.versionParts($0)) }
+    }
+
+    public static func isPublishedVersionTag(_ tag: String) -> Bool {
+        tag.range(of: "^v[0-9]+\\.[0-9]+\\.[0-9]+$", options: .regularExpression) != nil &&
+            versionParts(tag).count == 3
+    }
+
+    private static func versionParts(_ tag: String) -> [Int] {
+        tag.dropFirst().split(separator: ".").compactMap { Int($0) }
+    }
+
+    private struct PublishedRelease: Decodable {
+        let tag_name: String
+        let draft: Bool
+        let prerelease: Bool
+        let assets: [Asset]
+
+        struct Asset: Decodable { let name: String }
     }
 
     /// Downloads every file declared in `manifest` and verifies byte size and SHA-256 hash.

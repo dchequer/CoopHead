@@ -10,6 +10,9 @@ final class LauncherViewModel: ObservableObject {
     @Published var cupheadDirURL: URL?
     @Published var installStatus: InstallStatus = InstallStatus()
     @Published var latestRelease: UpdateManifest?
+    @Published var selectedRelease: UpdateManifest?
+    @Published var availableReleaseTags: [String] = []
+    @Published private(set) var selectedReleaseTag: String
     @Published var updateCheckError: String?
     @Published var isCheckingUpdates: Bool = false
 
@@ -31,11 +34,14 @@ final class LauncherViewModel: ObservableObject {
     @Published var offlineLaunchPromptReason: String = ""
 
     private let updater: PluginUpdater
+    private var releaseTagsLoaded = false
     private var workspaceObservers: [NSObjectProtocol] = []
     private let launcherVersion: String
 
     init(updater: PluginUpdater = PluginUpdater()) {
         self.updater = updater
+        let savedTag = UserDefaults.standard.string(forKey: "coophead.selectedReleaseTag") ?? ""
+        self.selectedReleaseTag = PluginUpdater.isPublishedVersionTag(savedTag) ? savedTag : ""
         self.launcherVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         observeWorkspaceApps()
     }
@@ -73,10 +79,43 @@ final class LauncherViewModel: ObservableObject {
     }
 
     var isUpdateAvailable: Bool {
-        guard let latestRelease, let cupheadDirURL, installStatus.isValidGameDirectory, installStatus.isCoopHeadInstalled else {
+        guard let selectedRelease, let cupheadDirURL, installStatus.isValidGameDirectory, installStatus.isCoopHeadInstalled else {
             return false
         }
-        return !PluginUpdater.isInstalledUpToDate(in: cupheadDirURL, manifest: latestRelease)
+        return !isSelectedReleaseInstalled(in: cupheadDirURL, status: installStatus, manifest: selectedRelease)
+    }
+
+    private func isSelectedReleaseInstalled(in dir: URL, status: InstallStatus, manifest: UpdateManifest) -> Bool {
+        status.installedManifest?.tag == manifest.tag &&
+            PluginUpdater.isInstalledUpToDate(in: dir, manifest: manifest)
+    }
+
+    var versionChoices: [String] {
+        if !selectedReleaseTag.isEmpty && !availableReleaseTags.contains(selectedReleaseTag) {
+            return [selectedReleaseTag] + availableReleaseTags
+        }
+        return availableReleaseTags
+    }
+
+    var isPinnedBehindLatest: Bool {
+        guard !selectedReleaseTag.isEmpty, let latestRelease,
+              PluginUpdater.isPublishedVersionTag(latestRelease.tag) else { return false }
+        let pinned = selectedReleaseTag.dropFirst().split(separator: ".").compactMap { Int($0) }
+        let latest = latestRelease.tag.dropFirst().split(separator: ".").compactMap { Int($0) }
+        return pinned.lexicographicallyPrecedes(latest)
+    }
+
+    private var selectedLabel: String? {
+        if let selectedRelease { return "v" + PluginUpdater.formatBuildLabel(selectedRelease) }
+        return selectedReleaseTag.isEmpty ? nil : selectedReleaseTag
+    }
+
+    func chooseReleaseTag(_ tag: String) {
+        guard tag.isEmpty || PluginUpdater.isPublishedVersionTag(tag), tag != selectedReleaseTag else { return }
+        selectedReleaseTag = tag
+        selectedRelease = nil
+        UserDefaults.standard.set(tag, forKey: "coophead.selectedReleaseTag")
+        Task { await checkForUpdates() }
     }
 
     var primaryInstalls: Bool {
@@ -105,8 +144,11 @@ final class LauncherViewModel: ObservableObject {
     }
 
     var latestReleaseMetaLine: String {
+        if !selectedReleaseTag.isEmpty && selectedRelease == nil {
+            return "Selected \(selectedReleaseTag): \(updateCheckError ?? "unavailable") · Launcher v\(launcherVersion)"
+        }
         if let latest = latestRelease {
-            return "Latest release: \(describe(latest).replacingOccurrences(of: "\n", with: " · ")) · Launcher v\(launcherVersion)"
+            return "Selected: \(selectedReleaseTag.isEmpty ? "Latest" : selectedReleaseTag) · Latest: \(describe(latest).replacingOccurrences(of: "\n", with: " · ")) · Launcher v\(launcherVersion)"
         }
         return "Update check: \(updateCheckError ?? "checking...") · Launcher v\(launcherVersion)"
     }
@@ -127,20 +169,43 @@ final class LauncherViewModel: ObservableObject {
         let latestLabel = latestRelease.map { "v" + PluginUpdater.formatBuildLabel($0) }
         if !installStatus.isCoopHeadInstalled {
             let what = installStatus.isBepInExInstalled ? "" : "BepInEx Universal and "
-            let sub = latestLabel.map { "Downloads & installs \(what)CoopHead \($0)." }
-                ?? "Connect to the internet to fetch BepInEx and the latest CoopHead build."
+            let sub: String
+            if let selectedRelease, isPinnedBehindLatest, let latestLabel {
+                sub = "Installs v\(PluginUpdater.formatBuildLabel(selectedRelease)); newer \(latestLabel) is available. Choose Latest to update."
+            } else if let selectedRelease {
+                sub = "Downloads & installs \(what)CoopHead v\(PluginUpdater.formatBuildLabel(selectedRelease))."
+            } else {
+                sub = "Connect to GitHub to install CoopHead \(selectedLabel ?? "Latest")."
+            }
             return (.warn, "arrow.down.to.line", "READY TO INSTALL", sub, false)
         }
         if isCheckingUpdates {
-            return (.busy, "ellipsis", "CHECKING FOR UPDATES", "Looking for the latest CoopHead release...", false)
+            return (.busy, "ellipsis", "CHECKING FOR UPDATES", "Looking for CoopHead releases...", false)
         }
-        if isUpdateAvailable, let latestLabel {
-            return (.warn, "arrow.down.to.line", "UPDATE AVAILABLE",
-                    "CoopHead \(latestLabel) installs when you launch, or click Update Now.", false)
+        if isUpdateAvailable, let selectedLabel {
+            let subtitle: String
+            if isPinnedBehindLatest, let latestLabel {
+                subtitle = "\(selectedLabel) installs when you launch. \(latestLabel) is newer and stays optional."
+            } else {
+                subtitle = "CoopHead \(selectedLabel) installs when you launch, or click Update Now."
+            }
+            return (.warn, "arrow.down.to.line", selectedReleaseTag.isEmpty ? "UPDATE AVAILABLE" : "VERSION CHANGE AVAILABLE",
+                    subtitle, false)
         }
-        if latestRelease == nil {
+        if selectedRelease == nil && !selectedReleaseTag.isEmpty {
+            return (.warn, "exclamationmark", "PINNED RELEASE UNAVAILABLE",
+                    "Could not check \(selectedReleaseTag). The installed version will be used.", false)
+        }
+        if selectedRelease == nil {
             return (.good, "checkmark", "READY TO PLAY",
                     "Could not reach GitHub; launching with your installed version.", false)
+        }
+        if isPinnedBehindLatest, let latestLabel {
+            return (.warn, "exclamationmark", "NEWER RELEASE AVAILABLE",
+                    "Pinned to \(selectedLabel ?? selectedReleaseTag); \(latestLabel) is available. Choose Latest to update.", false)
+        }
+        if !selectedReleaseTag.isEmpty {
+            return (.good, "checkmark", "PINNED VERSION READY", "CoopHead \(selectedLabel ?? selectedReleaseTag) is pinned and installed.", false)
         }
         return (.good, "checkmark", "READY TO PLAY", "BepInEx Universal and CoopHead are up to date.", false)
     }
@@ -160,7 +225,7 @@ final class LauncherViewModel: ObservableObject {
         }
         let latestLabel = latestRelease.map { "v" + PluginUpdater.formatBuildLabel($0) }
         if !installStatus.isCoopHeadInstalled {
-            return (latestLabel.map { "Not installed · \($0)" } ?? "Not installed", Theme.marqueeGold)
+            return (selectedLabel.map { "Not installed · \($0)" } ?? "Not installed", Theme.marqueeGold)
         }
         let installedLabel: String = {
             if let manifest = installStatus.installedManifest {
@@ -169,11 +234,14 @@ final class LauncherViewModel: ObservableObject {
             let trimmed = PluginUpdater.trimBuildMetadata(installStatus.installedPluginVersion)
             return trimmed == "Local build" ? "Local build" : "v" + trimmed
         }()
-        if isUpdateAvailable, let latestLabel {
-            return ("\(installedLabel) → \(latestLabel)", Theme.marqueeGold)
+        if isUpdateAvailable, let selectedLabel {
+            return ("\(installedLabel) → \(selectedLabel)", Theme.marqueeGold)
         }
-        if latestRelease != nil {
-            return ("\(installedLabel) · Latest", Theme.mugGreen)
+        if isPinnedBehindLatest, let latestLabel {
+            return ("\(installedLabel) · Pinned; \(latestLabel) available", Theme.marqueeGold)
+        }
+        if selectedRelease != nil {
+            return ("\(installedLabel) · \(selectedReleaseTag.isEmpty ? "Latest" : "Pinned")", Theme.mugGreen)
         }
         return (installedLabel, Theme.mugGreen)
     }
@@ -193,7 +261,7 @@ final class LauncherViewModel: ObservableObject {
     // MARK: - Actions
 
     @discardableResult
-    func checkForUpdates() async -> UpdateManifest? {
+    func checkForUpdates(refreshVersions: Bool = false) async -> UpdateManifest? {
         isCheckingUpdates = true
         refreshStatus()
         defer {
@@ -208,7 +276,23 @@ final class LauncherViewModel: ObservableObject {
             latestRelease = nil
             updateCheckError = error.localizedDescription
         }
-        return latestRelease
+        if refreshVersions || !releaseTagsLoaded {
+            if let tags = try? await updater.listPublishedVersionTags() {
+                availableReleaseTags = tags
+                releaseTagsLoaded = true
+            }
+        }
+        if selectedReleaseTag.isEmpty {
+            selectedRelease = latestRelease
+        } else {
+            do {
+                selectedRelease = try await updater.fetchManifest(forTag: selectedReleaseTag)
+            } catch {
+                selectedRelease = nil
+                updateCheckError = error.localizedDescription
+            }
+        }
+        return selectedRelease
     }
 
     func performPrimaryAction() async {
@@ -222,7 +306,7 @@ final class LauncherViewModel: ObservableObject {
     func installOrRepair(forceBepInEx: Bool) async {
         guard let dir = cupheadDirURL else { return }
         let title = installStatus.isCoopHeadInstalled ? "REPAIRING..." : "INSTALLING..."
-        beginBusy(title: title, percent: 5, message: "Checking GitHub for the latest CoopHead release...")
+        beginBusy(title: title, percent: 5, message: "Checking GitHub for the selected CoopHead release...")
         defer { endBusy() }
 
         do {
@@ -235,23 +319,23 @@ final class LauncherViewModel: ObservableObject {
 
     func updateNow() async {
         guard let dir = cupheadDirURL else { return }
-        beginBusy(title: "CHECKING FOR UPDATES...", percent: 5, message: "Asking GitHub for the latest CoopHead release...")
+        beginBusy(title: "CHECKING FOR UPDATES...", percent: 5, message: "Asking GitHub for the selected CoopHead release...")
         defer { endBusy() }
 
         do {
-            let latest = await checkForUpdates()
-            guard let latest else {
+            let selected = await checkForUpdates()
+            guard let selected else {
                 throw LauncherError.networkFailure(
                     "Could not reach GitHub: \(updateCheckError ?? "offline").\nYour current installation was left untouched."
                 )
             }
-            if PluginUpdater.isInstalledUpToDate(in: dir, manifest: latest) {
-                showToast("CoopHead v\(PluginUpdater.formatBuildLabel(latest)) is already up to date.")
+            if isSelectedReleaseInstalled(in: dir, status: installStatus, manifest: selected) {
+                showToast("CoopHead v\(PluginUpdater.formatBuildLabel(selected)) is already installed.")
                 return
             }
             busyTitle = "UPDATING..."
-            try await performInstallPipeline(in: dir, forceBepInEx: false)
-            showToast("Updated to CoopHead v\(PluginUpdater.formatBuildLabel(latest)).")
+            try await performInstallPipeline(in: dir, forceBepInEx: false, selectedManifest: selected)
+            showToast("Switched to CoopHead v\(PluginUpdater.formatBuildLabel(selected)).")
         } catch {
             presentError(error.localizedDescription)
         }
@@ -286,10 +370,13 @@ final class LauncherViewModel: ObservableObject {
             beginBusy(title: "GETTING READY...", percent: 5, message: "Checking for CoopHead updates...")
             var abortedForPrompt = false
             do {
-                let latest = await checkForUpdates()
-                if let latest, !PluginUpdater.isInstalledUpToDate(in: dir, manifest: latest) {
+                let selected = await checkForUpdates()
+                if selected == nil && !selectedReleaseTag.isEmpty {
+                    throw LauncherError.networkFailure("Pinned release \(selectedReleaseTag) is unavailable: \(updateCheckError ?? "offline")")
+                }
+                if let selected, !isSelectedReleaseInstalled(in: dir, status: installStatus, manifest: selected) {
                     busyTitle = "UPDATING..."
-                    try await performInstallPipeline(in: dir, forceBepInEx: false)
+                    try await performInstallPipeline(in: dir, forceBepInEx: false, selectedManifest: selected)
                 }
                 setProgress(100, "Launching Cuphead...")
             } catch {
@@ -380,12 +467,19 @@ final class LauncherViewModel: ObservableObject {
 
     // MARK: - Internal Helpers
 
-    private func performInstallPipeline(in dir: URL, forceBepInEx: Bool) async throws {
-        setProgress(8, "Fetching latest CoopHead manifest...")
-        guard let manifest = await checkForUpdates() else {
-            throw LauncherError.networkFailure(
-                "Could not reach GitHub to download CoopHead: \(updateCheckError ?? "offline")."
-            )
+    private func performInstallPipeline(
+        in dir: URL,
+        forceBepInEx: Bool,
+        selectedManifest: UpdateManifest? = nil
+    ) async throws {
+        setProgress(8, "Fetching selected CoopHead manifest...")
+        let manifest: UpdateManifest
+        if let selectedManifest {
+            manifest = selectedManifest
+        } else if let fetched = await checkForUpdates() {
+            manifest = fetched
+        } else {
+            throw LauncherError.networkFailure("Could not reach GitHub to download CoopHead: \(updateCheckError ?? "offline").")
         }
 
         let currentStatus = ModInstaller.inspect(directory: dir, isGameRunning: GameLauncher.isCupheadRunning(in: dir))

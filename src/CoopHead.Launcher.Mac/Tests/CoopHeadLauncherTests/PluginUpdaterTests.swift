@@ -17,6 +17,8 @@ enum PluginUpdaterTests {
         ("PluginUpdater.parseDotNetManifest", testParseDotNetManifest),
         ("PluginUpdater.validateRejectsUnsafeManifests", testValidateRejectsUnsafeManifests),
         ("PluginUpdater.downloadAndVerifyPluginFiles", testDownloadAndVerifyPluginFiles),
+        ("PluginUpdater.listPublishedVersions", testListPublishedVersions),
+        ("PluginUpdater.fetchSpecificVersion", testFetchSpecificVersion),
         ("PluginUpdater.downloadBepInExRejectsBadHash", testDownloadBepInExRejectsBadHash),
         ("PluginUpdater.trimBuildMetadata", testTrimBuildMetadata)
     ]
@@ -103,6 +105,47 @@ enum PluginUpdaterTests {
 
         try await TestAssert.throwsSpecificAsync(LauncherError.checksumMismatch(file: PluginUpdater.bepInExArchiveName)) {
             _ = try await updater.downloadAndVerifyBepInEx()
+        }
+    }
+
+    static func testListPublishedVersions() async throws {
+        let transport = MockHTTPTransport()
+        let api = URL(string: "https://example.test/api/releases")!
+        let data = """
+        [
+          {"tag_name":"v0.1.5","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+          {"tag_name":"v0.1.10","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+          {"tag_name":"v0.1.6","draft":true,"prerelease":false,"assets":[{"name":"coophead-manifest.json"}]},
+          {"tag_name":"v0.2.0","draft":false,"prerelease":true,"assets":[{"name":"coophead-manifest.json"}]},
+          {"tag_name":"v0.1.7","draft":false,"prerelease":false,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"}]},
+          {"tag_name":"v0.1.4","draft":false,"prerelease":false,"assets":[{"name":"CoopHead.app.zip"}]}
+        ]
+        """
+        transport.responses["https://example.test/api/releases?per_page=100&page=1"] = (200, Data(data.utf8))
+        let updater = PluginUpdater(transport: transport, releasesAPIURL: api)
+
+        try TestAssert.equal(try await updater.listPublishedVersionTags(), ["v0.1.10", "v0.1.5"])
+    }
+
+    static func testFetchSpecificVersion() async throws {
+        let transport = MockHTTPTransport()
+        let validHash = PluginUpdater.computeSha256(Data("p".utf8))
+        let url = "https://github.com/dchequer/CoopHead/releases/download/v0.1.4/coophead-manifest.json"
+        let manifest = UpdateManifest(version: "0.1.4", tag: "v0.1.4", files: [
+            UpdateFile(name: "CoopHead.Plugin.dll", sha256: validHash, size: 1),
+            UpdateFile(name: "CoopHead.Core.dll", sha256: validHash, size: 1)
+        ])
+        transport.responses[url] = (200, try PluginUpdater.serializeManifest(manifest))
+        let updater = PluginUpdater(transport: transport)
+
+        try TestAssert.equal(try await updater.fetchManifest(forTag: "v0.1.4"), manifest)
+        var wrong = manifest
+        wrong.tag = "v0.1.5"
+        transport.responses[url] = (200, try PluginUpdater.serializeManifest(wrong))
+        try await TestAssert.throwsSpecificAsync(
+            LauncherError.invalidManifest("Release v0.1.4 contains a manifest for v0.1.5.")
+        ) {
+            _ = try await updater.fetchManifest(forTag: "v0.1.4")
         }
     }
 

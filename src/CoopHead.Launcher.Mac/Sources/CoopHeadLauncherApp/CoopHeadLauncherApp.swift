@@ -37,7 +37,7 @@ struct CoopHeadLauncherApp: App {
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
-                    Task { await viewModel.checkForUpdates() }
+                    Task { await viewModel.checkForUpdates(refreshVersions: true) }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(viewModel.isBusy || viewModel.isCheckingUpdates)

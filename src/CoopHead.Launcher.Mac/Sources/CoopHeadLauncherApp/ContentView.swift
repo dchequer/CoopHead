@@ -128,7 +128,7 @@ struct ContentView: View {
                 Spacer()
                 HStack(spacing: 4) {
                     Button {
-                        Task { await viewModel.checkForUpdates() }
+                        Task { await viewModel.checkForUpdates(refreshVersions: true) }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 12.5, weight: .medium))
@@ -370,7 +370,7 @@ struct ContentView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.down.circle")
                             .font(.system(size: 12, weight: .semibold))
-                        Text("UPDATE NOW")
+                        Text(viewModel.selectedReleaseTag.isEmpty ? "UPDATE NOW" : "SWITCH VERSION")
                             .font(CoopTypography.marquee(size: 14))
                     }
                     .foregroundStyle(Theme.marqueeGold)
@@ -415,6 +415,25 @@ struct ContentView: View {
 
     private var optionsDrawer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Picker("Plugin version", selection: Binding(
+                get: { viewModel.selectedReleaseTag },
+                set: { viewModel.chooseReleaseTag($0) }
+            )) {
+                Text("Latest (automatic)").tag("")
+                ForEach(viewModel.versionChoices, id: \.self) { tag in
+                    Text(tag).tag(tag)
+                }
+            }
+            .disabled(viewModel.isBusy || viewModel.isCheckingUpdates)
+            .font(.system(size: 12.5))
+
+            Text("Latest updates on launch. A chosen version stays pinned until you change it.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.inkMuted)
+
+            Divider()
+                .overlay(Theme.hairlineBorder)
+
             Toggle("Swap Twin Test roles (Gamepad ↔ Keyboard)", isOn: $viewModel.swapTwinRoles)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12.5))
