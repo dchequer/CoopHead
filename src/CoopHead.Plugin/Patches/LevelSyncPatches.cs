@@ -18,6 +18,7 @@ namespace CoopHead.Plugin.Patches
             if (session != null && session.IsActive)
             {
                 LevelSyncController.Instance?.ResetSceneRegistry();
+                EntityTracker.Instance?.ResetLevel();
                 PlayerSyncController.Instance?.ResetSceneState();
                 UnityEngine.Random.InitState(SceneCoordinator.CurrentLevelSeed);
             }
@@ -31,6 +32,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive)
             {
+                EntityTracker.Instance?.OnLevelStart();
                 SceneCoordinator.Instance?.BeginLevelStartBarrier();
             }
         }

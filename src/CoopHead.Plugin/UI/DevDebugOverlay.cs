@@ -38,6 +38,19 @@ namespace CoopHead.Plugin.UI
             public Vector2 PartnerSeenPos;
             public bool HasSelf;
             public bool HasPartner;
+            // Phase 5b entity registry and target/hit diagnostics
+            public int SceneEntities;
+            public uint SceneHash;
+            public int Bosses;
+            public int Spawned;
+            public int LiveSpawned;
+            public uint SpawnHash;
+            public int IdCollisions;
+            public int Targets;
+            public int TargetUnderflows;
+            public int TargetSkipped;
+            public int HitFallbacks;
+            public int HitMisses;
         }
 
         public static bool Enabled { get; set; }
@@ -143,6 +156,24 @@ namespace CoopHead.Plugin.UI
                     s.PartnerSeenPos = partner.transform.position;
                 }
             }
+
+            EntityTracker tracker = EntityTracker.Instance;
+            if (tracker != null)
+            {
+                var reg = tracker.Registry;
+                s.SceneEntities = reg.SceneCount;
+                s.SceneHash = reg.SceneHash;
+                s.Bosses = reg.BossCount;
+                s.Spawned = reg.TotalSpawned;
+                s.LiveSpawned = reg.LiveSpawned;
+                s.SpawnHash = reg.SpawnOrderHash;
+                s.IdCollisions = reg.Collisions;
+            }
+            s.Targets = LevelSyncController.TargetsSentOrUsed;
+            s.TargetUnderflows = LevelSyncController.TargetQueue.Underflows;
+            s.TargetSkipped = LevelSyncController.TargetQueue.Skipped;
+            s.HitFallbacks = LevelSyncController.HitLookups.Fallback;
+            s.HitMisses = LevelSyncController.HitLookups.Missed;
             return s;
         }
 
@@ -178,7 +209,7 @@ namespace CoopHead.Plugin.UI
 
         private void Send(Sample s, byte flags)
         {
-            PacketWriter w = new PacketWriter(96);
+            PacketWriter w = new PacketWriter(160);
             w.WriteByte(flags);
             w.WriteString(s.Scene);
             w.WriteSingle(s.LevelClock);
@@ -196,6 +227,18 @@ namespace CoopHead.Plugin.UI
             w.WriteBool(s.HasPartner);
             w.WriteSingle(s.PartnerSeenPos.x);
             w.WriteSingle(s.PartnerSeenPos.y);
+            w.WriteInt32(s.SceneEntities);
+            w.WriteUInt32(s.SceneHash);
+            w.WriteInt32(s.Bosses);
+            w.WriteInt32(s.Spawned);
+            w.WriteInt32(s.LiveSpawned);
+            w.WriteUInt32(s.SpawnHash);
+            w.WriteInt32(s.IdCollisions);
+            w.WriteInt32(s.Targets);
+            w.WriteInt32(s.TargetUnderflows);
+            w.WriteInt32(s.TargetSkipped);
+            w.WriteInt32(s.HitFallbacks);
+            w.WriteInt32(s.HitMisses);
             _session.Send(PacketType.DebugStats, w, SendMode.Unreliable);
         }
 
@@ -219,6 +262,18 @@ namespace CoopHead.Plugin.UI
             s.SelfPos = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             s.HasPartner = reader.ReadBool();
             s.PartnerSeenPos = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+            s.SceneEntities = reader.ReadInt32();
+            s.SceneHash = reader.ReadUInt32();
+            s.Bosses = reader.ReadInt32();
+            s.Spawned = reader.ReadInt32();
+            s.LiveSpawned = reader.ReadInt32();
+            s.SpawnHash = reader.ReadUInt32();
+            s.IdCollisions = reader.ReadInt32();
+            s.Targets = reader.ReadInt32();
+            s.TargetUnderflows = reader.ReadInt32();
+            s.TargetSkipped = reader.ReadInt32();
+            s.HitFallbacks = reader.ReadInt32();
+            s.HitMisses = reader.ReadInt32();
 
             _remote = s;
             _hasRemote = true;
@@ -384,6 +439,23 @@ namespace CoopHead.Plugin.UI
             rows.Add(new Row { Name = "RNG state", Here = _local.RngHash.ToString("X8"), Partner = _remote.RngHash.ToString("X8"), Diff = rngDiff ? "diverged" : "same", Bad = rngDiff });
             rows.Add(new Row { Name = "Projectiles", Here = _local.Projectiles.ToString(), Partner = _remote.Projectiles.ToString(), Diff = (_local.Projectiles - _remote.Projectiles).ToString(), Bad = _local.Projectiles != _remote.Projectiles });
             rows.Add(new Row { Name = "Enemy hitboxes", Here = _local.Enemies.ToString(), Partner = _remote.Enemies.ToString(), Diff = (_local.Enemies - _remote.Enemies).ToString(), Bad = _local.Enemies != _remote.Enemies });
+
+            // Phase 5b: entity ids. Scene ids must match (5c relies on them); spawns are still simulated on
+            // both PCs, so their count and order show how far the guest's boss AI drifts from the host's.
+            bool sceneDiff = _local.SceneHash != _remote.SceneHash || _local.SceneEntities != _remote.SceneEntities;
+            rows.Add(new Row { Name = "Scene ids", Here = _local.SceneEntities + " " + _local.SceneHash.ToString("X8"), Partner = _remote.SceneEntities + " " + _remote.SceneHash.ToString("X8"), Diff = sceneDiff ? "DIFFERENT" : "same", Bad = sceneDiff });
+            rows.Add(new Row { Name = "Spawned bosses", Here = _local.Bosses.ToString(), Partner = _remote.Bosses.ToString(), Diff = (_local.Bosses - _remote.Bosses).ToString(), Bad = _local.Bosses != _remote.Bosses });
+            bool spawnOrderDiff = _local.SpawnHash != _remote.SpawnHash;
+            rows.Add(new Row { Name = "Spawned (total)", Here = _local.Spawned.ToString(), Partner = _remote.Spawned.ToString(), Diff = (_local.Spawned - _remote.Spawned) + (spawnOrderDiff ? ", order diverged" : ", same order"), Bad = spawnOrderDiff });
+            rows.Add(new Row { Name = "Spawned (live)", Here = _local.LiveSpawned.ToString(), Partner = _remote.LiveSpawned.ToString(), Diff = (_local.LiveSpawned - _remote.LiveSpawned).ToString() });
+            if (_local.IdCollisions > 0 || _remote.IdCollisions > 0)
+            {
+                rows.Add(new Row { Name = "Id collisions", Here = _local.IdCollisions.ToString(), Partner = _remote.IdCollisions.ToString(), Bad = true });
+            }
+            Sample guest = _session.IsHost ? _remote : _local;
+            bool targetGaps = guest.TargetUnderflows > 0 || guest.TargetSkipped > 0;
+            rows.Add(new Row { Name = "Boss targets", Here = _local.Targets.ToString(), Partner = _remote.Targets.ToString(), Diff = "guest: " + guest.TargetUnderflows + " missing, " + guest.TargetSkipped + " unused", Bad = targetGaps });
+            rows.Add(new Row { Name = "Hit lookup", Here = _local.HitFallbacks + " fb / " + _local.HitMisses + " miss", Partner = _remote.HitFallbacks + " fb / " + _remote.HitMisses + " miss", Bad = _local.HitMisses > 0 || _remote.HitMisses > 0 });
 
             // Where I draw my partner vs where my partner really is, and the other way around.
             if (_local.HasPartner && _remote.HasSelf)
