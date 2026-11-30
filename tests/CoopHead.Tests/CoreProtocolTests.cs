@@ -208,6 +208,13 @@ namespace CoopHead.Tests
             Assert.Equal(48, (byte)PacketType.EntityStateBatch);
             Assert.Equal(49, (byte)PacketType.GuestHazardHit);
             Assert.Equal(60, (byte)PacketType.DebugStats);
+
+            // Phase 3 typed UI intents: these enum values are on the wire.
+            Assert.Equal(2, (byte)ShopSelectionAction.Exit);
+            Assert.Equal(1, (byte)EquipCardOp.ButtonMask);
+            Assert.Equal(2, (byte)EquipCardOp.Ready);
+            Assert.Equal(1, (byte)WorldTriggerKind.TutorialExitDoor);
+            Assert.Equal(4, (byte)HandshakeRejectReason.HostInGame);
         }
 
         [Fact]

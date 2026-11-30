@@ -32,6 +32,7 @@ namespace CoopHead.Plugin.Save
             _session.RegisterHandler(PacketType.ShopPurchase, OnRemoteShopPurchase);
             _session.RegisterHandler(PacketType.CoinCollected, OnRemoteCoinCollected);
             _session.RegisterHandler(PacketType.ShopSelection, OnRemoteShopSelection);
+            _session.RegisterHandler(PacketType.WorldTriggerRequest, OnWorldTriggerRequest);
 
             _session.OnHandshakeCompleted += HandleHandshakeCompleted;
             _session.OnSessionEnded += HandleSessionEnded;
@@ -203,6 +204,41 @@ namespace CoopHead.Plugin.Save
             w.WriteByte((byte)action);
             w.WriteInt32(index);
             _session.Send(PacketType.ShopSelection, w, SendMode.Reliable);
+        }
+
+        // ---- World triggers (WorldTriggerRequest, packet 16; replaces PlayerActionEvent 203) ----
+        // Triggers that change the save (bank coins, mark progress, save, leave) only run on the host, whose
+        // save is the real one; the guest asks for them and receives the save and the transition afterwards.
+
+        /// <summary>Guest → host: please run this world trigger.</summary>
+        public void SendWorldTrigger(WorldTriggerKind kind)
+        {
+            if (_session == null || !_session.IsActive || _session.IsHost)
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(4);
+            w.WriteByte((byte)kind);
+            _session.Send(PacketType.WorldTriggerRequest, w, SendMode.Reliable);
+        }
+
+        private void OnWorldTriggerRequest(PacketReader reader)
+        {
+            WorldTriggerKind kind = (WorldTriggerKind)reader.ReadByte();
+            if (!_session.IsHost)
+            {
+                return;
+            }
+            switch (kind)
+            {
+                case WorldTriggerKind.TutorialExitDoor:
+                    _session.Log?.LogInfo("Guest opened the tutorial exit door; running it on the host.");
+                    CoopHead.Plugin.Patches.LevelDoorSyncPatches.ActivateOnHost();
+                    break;
+                default:
+                    _session.Log?.LogWarning("Unknown world trigger " + kind + " from guest.");
+                    break;
+            }
         }
 
         public void SendCoinCollected(string coinId, bool collected, PlayerId collector)
@@ -387,6 +423,14 @@ namespace CoopHead.Plugin.Save
                 {
                     GameAccess.ShopPlayerIndex?.SetValue(shopPlayer, index);
                     GameAccess.ShopPlayerCantPurchase?.Invoke(shopPlayer, null);
+                }
+                else if (action == ShopSelectionAction.Exit)
+                {
+                    // v0.1 sent this as PlayerActionEvent sub-code 200. The Exit postfix must not echo it back.
+                    using (SyncScope.Enter(SyncDomain.PlayerAction))
+                    {
+                        GameAccess.ShopPlayerExit?.Invoke(shopPlayer, null);
+                    }
                 }
             }
             finally

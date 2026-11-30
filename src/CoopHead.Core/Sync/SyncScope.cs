@@ -13,7 +13,9 @@ namespace CoopHead.Core.Sync
         EquipReplay,
         AuthoritativeDamage,
         AuthoritativeOutcome,
-        SaveMutation
+        SaveMutation,
+        /// <summary>Host running a world trigger the guest requested (WorldTriggerRequest, packet 16).</summary>
+        WorldTrigger
     }
 
     /// <summary>

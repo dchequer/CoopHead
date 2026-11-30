@@ -703,51 +703,6 @@ namespace CoopHead.Plugin.Sync
             _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
         }
 
-        public void SendShopExit(PlayerId player)
-        {
-            PacketWriter w = new PacketWriter(12);
-            w.WriteByte((byte)player);
-            w.WriteByte(200);
-            w.WriteInt32(0);
-            _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
-        }
-
-        public void SendEquipCardInput(PlayerId player, int buttonMask)
-        {
-            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
-            {
-                return;
-            }
-            PacketWriter w = new PacketWriter(12);
-            w.WriteByte((byte)player);
-            w.WriteByte(202);
-            w.WriteInt32(buttonMask);
-            _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
-        }
-
-        /// <summary>Guest → host: the guest opened a level door (e.g. the tutorial exit) that saves on exit.</summary>
-        public void SendLevelDoorActivated(PlayerId player)
-        {
-            if (_session == null || !_session.IsActive)
-            {
-                return;
-            }
-            PacketWriter w = new PacketWriter(12);
-            w.WriteByte((byte)player);
-            w.WriteByte(203);
-            w.WriteInt32(0);
-            _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
-        }
-
-        public void SendEquipCardReady(PlayerId player, bool ready)
-        {
-            PacketWriter w = new PacketWriter(12);
-            w.WriteByte((byte)player);
-            w.WriteByte(201);
-            w.WriteInt32(ready ? 1 : 0);
-            _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
-        }
-
         public void SendLocalHealthState(AbstractPlayerController player)
         {
             if (_session == null || !_session.IsActive || player == null || player.id != _session.LocalPlayerId)
@@ -820,49 +775,8 @@ namespace CoopHead.Plugin.Sync
             SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
-                if (rawKind == 200 && ShopScene.Current != null)
-                {
-                    ShopScenePlayer sp = (actor == PlayerId.PlayerOne
-                        ? GameAccess.ShopPlayerOne?.GetValue(ShopScene.Current)
-                        : GameAccess.ShopPlayerTwo?.GetValue(ShopScene.Current)) as ShopScenePlayer;
-                    if (sp != null)
-                    {
-                        GameAccess.ShopPlayerExit?.Invoke(sp, null);
-                    }
-                    return;
-                }
-
-                if (rawKind == 201 && AbstractEquipUI.Current != null)
-                {
-                    MapEquipUICard card = (actor == PlayerId.PlayerOne
-                        ? GameAccess.EquipPlayerOne?.GetValue(AbstractEquipUI.Current)
-                        : GameAccess.EquipPlayerTwo?.GetValue(AbstractEquipUI.Current)) as MapEquipUICard;
-                    if (card != null)
-                    {
-                        if (intArg == 1) GameAccess.EquipCardClose?.Invoke(card, null);
-                        else GameAccess.EquipCardRotateToFront?.Invoke(card, null);
-                    }
-                    return;
-                }
-
-                if (rawKind == 202 && AbstractEquipUI.Current != null)
-                {
-                    MapEquipUICard card = (actor == PlayerId.PlayerOne
-                        ? GameAccess.EquipPlayerOne?.GetValue(AbstractEquipUI.Current)
-                        : GameAccess.EquipPlayerTwo?.GetValue(AbstractEquipUI.Current)) as MapEquipUICard;
-                    CoopHead.Plugin.Patches.EquipInputReplay.Replay(card, intArg);
-                    return;
-                }
-
-                if (rawKind == 203)
-                {
-                    if (_session.IsHost)
-                    {
-                        CoopHead.Plugin.Patches.LevelDoorSyncPatches.ActivateOnHost();
-                    }
-                    return;
-                }
-
+                // v5: only gameplay actions travel here. Shop exit, equip card and world triggers have their
+                // own packets (ShopSelection.Exit, EquipCardInput, WorldTriggerRequest).
                 AbstractPlayerController remote = PlayerManager.GetPlayer(actor);
                 if (remote == null)
                 {
