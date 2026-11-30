@@ -433,10 +433,13 @@ namespace CoopHead.Plugin.Sync
                 for (int i = 0; i < all.Length; i++)
                 {
                     AbstractCollidableObject c = all[i];
-                    if (c != null && !c.gameObject.scene.IsValid() && c.transform.parent == null)
+                    if (c != null && !c.gameObject.scene.IsValid())
                     {
+                        // Prefer prefab roots; a piece inside another prefab (e.g. the pink ParrySwitch of a
+                        // Run & Gun enemy, spawned on its own by the host) is used only when no root matches.
                         string k = EntityTracker.PrefabKey(c);
-                        if (!_prefabs.ContainsKey(k))
+                        bool isRoot = c.transform.parent == null;
+                        if (!_prefabs.TryGetValue(k, out AbstractCollidableObject known) || known == null || (isRoot && known.transform.parent != null))
                         {
                             _prefabs[k] = c;
                         }

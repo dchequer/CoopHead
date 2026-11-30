@@ -65,6 +65,7 @@ namespace CoopHead.Plugin.Sync
         {
             bool wasRemotePause = _remotelyOpenedPause;
             _remotelyOpenedPause = false;
+            _pendingRemotePause = -1;
             // Scopes left open by an interrupted coroutine must not swallow the next session's broadcasts.
             SyncScope.ResetAll();
 
@@ -220,6 +221,11 @@ namespace CoopHead.Plugin.Sync
 
         private void Update()
         {
+            if (_session != null && _session.IsActive)
+            {
+                RetryRemotePause();
+            }
+
             if (_levelBarrierActive && Time.realtimeSinceStartup - _levelBarrierStart >= LevelBarrierTimeoutSec)
             {
                 _session.Log?.LogWarning("Partner did not finish loading " + _levelBarrierScene + " in "
@@ -316,6 +322,7 @@ namespace CoopHead.Plugin.Sync
 
         public void BroadcastPauseState(bool paused)
         {
+            _pendingRemotePause = -1; // the local player decided last
             if (!paused)
             {
                 _remotelyOpenedPause = false;
@@ -563,6 +570,7 @@ namespace CoopHead.Plugin.Sync
             CurrentLevelSeed = seed;
             UnityEngine.Random.InitState(seed);
             _remotelyOpenedPause = false;
+            _pendingRemotePause = -1;
             _pendingExecute = null;
             ClearSharedConfirms();
             // Barrier state belongs to one transition (the router also drops older SceneReady/SceneGo).
@@ -627,38 +635,122 @@ namespace CoopHead.Plugin.Sync
 
         private void ApplyRemotePause(bool paused)
         {
+            _pendingRemotePause = -1;
+            if (!TryApplyRemotePause(paused))
+            {
+                // The pause menu here is mid-animation or in a sub-menu (options...): retry for a moment instead of
+                // leaving one PC paused. Unpausing only the game under an open menu kept its player frozen in
+                // the last action on the partner's screen.
+                _pendingRemotePause = paused ? 1 : 0;
+                _pendingRemotePauseUntil = Time.realtimeSinceStartup + RemotePauseRetrySec;
+            }
+        }
+
+        private const float RemotePauseRetrySec = 2f;
+        private int _pendingRemotePause = -1; // -1 none, 0 unpause, 1 pause
+        private float _pendingRemotePauseUntil;
+
+        private void RetryRemotePause()
+        {
+            if (_pendingRemotePause < 0)
+            {
+                return;
+            }
+            bool paused = _pendingRemotePause == 1;
+            if (TryApplyRemotePause(paused))
+            {
+                _pendingRemotePause = -1;
+                return;
+            }
+            if (Time.realtimeSinceStartup < _pendingRemotePauseUntil)
+            {
+                return;
+            }
+            _pendingRemotePause = -1;
             SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
             try
             {
-                if (paused)
+                _session?.Log?.LogWarning("Pause menu didn't settle; forcing " + (paused ? "pause" : "unpause") + " to match the partner.");
+                // Force it: every open (non-equip) pause menu runs its Unpause/Pause whatever state it's in.
+                foreach (AbstractPauseGUI gui in FindObjectsOfType<AbstractPauseGUI>())
                 {
-                    if (PauseManager.state != PauseManager.State.Paused)
+                    if (gui != null && !(gui is AbstractEquipUI) && (paused ? gui.state == AbstractPauseGUI.State.Unpaused : gui.state != AbstractPauseGUI.State.Unpaused))
                     {
-                        bool toggled = TryTogglePauseGui(AbstractPauseGUI.State.Unpaused, GameAccess.PauseGuiPause);
-                        if (!toggled)
-                        {
-                            PauseManager.Pause();
-                        }
-                        _remotelyOpenedPause = true;
+                        (paused ? GameAccess.PauseGuiPause : GameAccess.PauseGuiUnpause)?.Invoke(gui, null);
                     }
                 }
-                else
+                if (paused && PauseManager.state != PauseManager.State.Paused)
                 {
-                    _remotelyOpenedPause = false;
-                    if (PauseManager.state == PauseManager.State.Paused)
-                    {
-                        bool toggled = TryTogglePauseGui(AbstractPauseGUI.State.Paused, GameAccess.PauseGuiUnpause);
-                        if (!toggled)
-                        {
-                            PauseManager.Unpause();
-                        }
-                    }
+                    PauseManager.Pause();
+                }
+                else if (!paused && PauseManager.state == PauseManager.State.Paused)
+                {
+                    PauseManager.Unpause();
                 }
             }
             finally
             {
                 pauseScope.Dispose();
             }
+        }
+
+        /// <summary>True when this PC now matches the partner's pause state.</summary>
+        private bool TryApplyRemotePause(bool paused)
+        {
+            SyncScope.Handle pauseScope = SyncScope.Enter(SyncDomain.Pause);
+            try
+            {
+                if (paused)
+                {
+                    if (PauseManager.state == PauseManager.State.Paused)
+                    {
+                        return true;
+                    }
+                    if (TryTogglePauseGui(AbstractPauseGUI.State.Unpaused, GameAccess.PauseGuiPause))
+                    {
+                        _remotelyOpenedPause = true;
+                        return true;
+                    }
+                    if (AnyPauseGuiIn(AbstractPauseGUI.State.Animating))
+                    {
+                        return false; // closing right now; pause once it's done
+                    }
+                    PauseManager.Pause();
+                    _remotelyOpenedPause = true;
+                    return true;
+                }
+
+                _remotelyOpenedPause = false;
+                if (TryTogglePauseGui(AbstractPauseGUI.State.Paused, GameAccess.PauseGuiUnpause))
+                {
+                    return true;
+                }
+                if (AnyPauseGuiIn(AbstractPauseGUI.State.Paused) || AnyPauseGuiIn(AbstractPauseGUI.State.Animating))
+                {
+                    return false; // opening, or a sub-menu blocks it: retry
+                }
+                if (PauseManager.state == PauseManager.State.Paused)
+                {
+                    PauseManager.Unpause();
+                }
+                return true;
+            }
+            finally
+            {
+                pauseScope.Dispose();
+            }
+        }
+
+        private static bool AnyPauseGuiIn(AbstractPauseGUI.State state)
+        {
+            foreach (AbstractPauseGUI gui in FindObjectsOfType<AbstractPauseGUI>())
+            {
+                if (gui != null && !(gui is AbstractEquipUI) && gui.state == state)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool TryTogglePauseGui(AbstractPauseGUI.State requiredState, System.Reflection.MethodInfo method)

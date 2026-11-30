@@ -211,6 +211,9 @@ namespace CoopHead.Plugin
 
         public static readonly FieldInfo StatsSuperMeter = AccessTools.Field(typeof(PlayerStatsManager), "<SuperMeter>k__BackingField");
         public static readonly FieldInfo StatsDeaths = AccessTools.Field(typeof(PlayerStatsManager), "<Deaths>k__BackingField");
+        // IsDead is "Health <= 0 unless _isReviving". A partner revive replayed here could leave it set, so the dead
+        // partner kept counting as alive (camera centred between both players: an invisible wall in Run & Gun).
+        public static readonly FieldInfo PlayerIsReviving = AccessTools.Field(typeof(AbstractPlayerController), "_isReviving");
         // Raises OnSuperChangedEvent, which is what the HUD super cards listen to.
         public static readonly MethodInfo StatsOnSuperChanged = AccessTools.Method(typeof(PlayerStatsManager), "OnSuperChanged", new[] { typeof(bool) });
         public static readonly MethodInfo StatsOnDeath = AccessTools.Method(typeof(PlayerStatsManager), "OnStatsDeath");
