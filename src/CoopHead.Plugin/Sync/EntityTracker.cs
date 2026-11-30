@@ -8,15 +8,16 @@ using UnityEngine;
 namespace CoopHead.Plugin.Sync
 {
     /// <summary>
-    /// Phase 5b (docs/SYNC_CONTRACT.md 5.4): gives every gameplay entity of the current level a network id.
-    /// Nothing is replicated yet; the F10 view uses the counts and fingerprints to check that both PCs agree on
-    /// the scene ids and to measure how far the guest's own spawns drift from the host's.
+    /// Phase 5b/5c (docs/SYNC_CONTRACT.md 5.4): gives every gameplay entity of the current level a network id.
+    /// The host replicates its spawns through EntityReplicator; the guest makes its own spawns inert and keeps
+    /// the host's mirrors under the host's ids.
     ///
     /// - At Level.Start every AbstractCollidableObject already in the scene (active or not) gets a Scene id
     ///   from its hierarchy path with sibling indexes, so both PCs derive the same id.
     /// - Anything awoken later is a candidate. It's classified in LateUpdate, once its creator has set the
     ///   PlayerId, tag and parent: player-owned objects and effects are ignored, boss bodies get a Boss id
-    ///   (type + ordinal), the rest a Spawned id. Children of an already registered spawn come with it.
+    ///   (type + ordinal), the rest a Spawned id on the host or an inert puppet on the guest. Children of a
+    ///   registered spawn, a mirror or an inert puppet come with it.
     /// - Spawns are created through Create(), Object.Instantiate and InstantiatePrefab, so the hook is the
     ///   base Awake, not one of those.
     /// </summary>
@@ -26,6 +27,7 @@ namespace CoopHead.Plugin.Sync
 
         private readonly EntityRegistry<AbstractCollidableObject> _registry = new EntityRegistry<AbstractCollidableObject>();
         private readonly List<AbstractCollidableObject> _pending = new List<AbstractCollidableObject>();
+        private readonly HashSet<GameObject> _inertRoots = new HashSet<GameObject>();
         private CoopSessionManager _session;
         private bool _levelStarted;
         private float _nextSweep;
@@ -54,6 +56,8 @@ namespace CoopHead.Plugin.Sync
             _registry.Reset(_session != null ? _session.Fence.Current : 0);
             _pending.Clear();
             _levelStarted = false;
+            _inertRoots.Clear();
+            EntityReplicator.Instance?.ResetLevel();
             IgnoredSpawns = 0;
             Swept = 0;
         }
@@ -76,6 +80,7 @@ namespace CoopHead.Plugin.Sync
                 _registry.RegisterScene(ScenePath(c), c);
             }
             _levelStarted = true;
+            EntityReplicator.Instance?.OnLevelStarted();
             _session.Log?.LogInfo("Entity registry: " + _registry.SceneCount + " scene entities (hash "
                 + _registry.SceneHash.ToString("X8") + ", collisions " + _registry.Collisions + ").");
         }
@@ -83,7 +88,7 @@ namespace CoopHead.Plugin.Sync
         /// <summary>Base Awake of every game component; only collidables awoken after Level.Start matter.</summary>
         public void OnAwake(AbstractPausableComponent component)
         {
-            if (!_levelStarted || !(component is AbstractCollidableObject c) || !Active)
+            if (!_levelStarted || EntityReplicator.CreatingMirror || !(component is AbstractCollidableObject c) || !Active)
             {
                 return;
             }
@@ -92,10 +97,46 @@ namespace CoopHead.Plugin.Sync
 
         public void OnDestroyed(AbstractCollidableObject c)
         {
-            if (_levelStarted)
+            if (!_levelStarted)
             {
-                _registry.Unregister(c);
+                return;
             }
+            _inertRoots.Remove(c.gameObject);
+            uint id = _registry.Unregister(c);
+            if (IsHost && EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned)
+            {
+                EntityReplicator.Instance?.HostDestroyed(id);
+            }
+        }
+
+        private bool IsHost => _session != null && _session.IsActive && _session.IsHost;
+
+        public bool LevelStarted => _levelStarted;
+
+        /// <summary>Network id of a registered entity (or one of its children), 0 if none.</summary>
+        public uint NetIdOf(Component c)
+        {
+            for (Transform t = c != null ? c.transform : null; t != null; t = t.parent)
+            {
+                AbstractCollidableObject o = t.GetComponent<AbstractCollidableObject>();
+                if (o != null && _registry.TryGetId(o, out uint id))
+                {
+                    return id;
+                }
+            }
+            return 0;
+        }
+
+        public bool IsInert(Component c)
+        {
+            for (Transform t = c != null ? c.transform : null; t != null; t = t.parent)
+            {
+                if (_inertRoots.Contains(t.gameObject))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void LateUpdate()
@@ -112,7 +153,14 @@ namespace CoopHead.Plugin.Sync
             if (_levelStarted && Time.realtimeSinceStartup >= _nextSweep)
             {
                 _nextSweep = Time.realtimeSinceStartup + SweepInterval;
-                Swept += _registry.RemoveWhere(o => o == null);
+                Swept += _registry.RemoveWhere(o => o == null, id =>
+                {
+                    if (IsHost && EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned)
+                    {
+                        EntityReplicator.Instance?.HostDestroyed(id);
+                    }
+                });
+                _inertRoots.RemoveWhere(g => g == null);
             }
         }
 
@@ -127,16 +175,30 @@ namespace CoopHead.Plugin.Sync
                 IgnoredSpawns++;
                 return;
             }
-            if (HasRegisteredSpawnAncestor(c))
+            if (HasRegisteredSpawnAncestor(c) || IsInert(c))
             {
-                return; // part of a spawned prefab; it moves with its root
+                return; // part of a spawned prefab (or a mirror); it moves with its root
             }
             if (IsBossBody(c.GetType()))
             {
                 _registry.RegisterBoss(c.GetType().Name, c);
                 return;
             }
-            _registry.RegisterSpawn(PrefabKey(c), c);
+            string key = PrefabKey(c);
+            if (IsHost)
+            {
+                uint id = _registry.RegisterSpawn(key, c);
+                if (id != 0)
+                {
+                    EntityReplicator.Instance?.HostSpawned(id, c, key);
+                }
+            }
+            else
+            {
+                // Phase 5c: the guest's own spawns are puppets; the host's mirrors are the real ones (D4).
+                _inertRoots.Add(c.gameObject);
+                EntityReplicator.Instance?.MakeInert(c);
+            }
         }
 
         private bool HasRegisteredSpawnAncestor(AbstractCollidableObject c)
@@ -157,22 +219,42 @@ namespace CoopHead.Plugin.Sync
         {
             if (c is Effect)
             {
-                return true;
+                return true; // includes AbstractParryEffect
             }
-            if (c is AbstractProjectile p && (p.PlayerId == PlayerId.PlayerOne || p.PlayerId == PlayerId.PlayerTwo))
+            if (c is AbstractProjectile p)
             {
-                return true;
+                if (p.PlayerId == PlayerId.PlayerOne || p.PlayerId == PlayerId.PlayerTwo)
+                {
+                    return true;
+                }
+                if (p.DamagesType != null && !p.DamagesType.Player && p.DamagesType.Enemies)
+                {
+                    return true; // hurts enemies only: a player's bullet, super or charm
+                }
             }
             if (c.CompareTag("PlayerProjectile") || c.GetComponentInParent<AbstractPlayerController>() != null)
             {
                 return true;
             }
-            string name = c.GetType().Name;
-            return name.StartsWith("Weapon", StringComparison.Ordinal)
-                || name.StartsWith("LevelPlayer", StringComparison.Ordinal)
-                || name.StartsWith("PlanePlayer", StringComparison.Ordinal)
-                || name.StartsWith("PlaneWeapon", StringComparison.Ordinal)
-                || name.StartsWith("AbstractPlayer", StringComparison.Ordinal);
+            // Player weapons, supers, charms and the death parry switch, by their type or any base type.
+            for (Type t = c.GetType(); t != null && t != typeof(AbstractCollidableObject); t = t.BaseType)
+            {
+                string name = t.Name;
+                if (name.StartsWith("Weapon", StringComparison.Ordinal)
+                    || name.StartsWith("Player", StringComparison.Ordinal)
+                    || name.StartsWith("LevelPlayer", StringComparison.Ordinal)
+                    || name.StartsWith("PlanePlayer", StringComparison.Ordinal)
+                    || name.StartsWith("PlaneWeapon", StringComparison.Ordinal)
+                    || name.StartsWith("AbstractPlayer", StringComparison.Ordinal)
+                    || name.StartsWith("AbstractPlane", StringComparison.Ordinal)
+                    || name.StartsWith("Charm", StringComparison.Ordinal)
+                    || name.StartsWith("ArcadePlayer", StringComparison.Ordinal)
+                    || name.StartsWith("ArcadeWeapon", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Subclasses of LevelProperties.&lt;Boss&gt;.Entity are the bosses' bodies.</summary>

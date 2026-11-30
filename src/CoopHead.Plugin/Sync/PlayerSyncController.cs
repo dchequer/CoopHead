@@ -865,7 +865,7 @@ namespace CoopHead.Plugin.Sync
         }
 
 
-        public void SendParryHit(AbstractPlayerController actor, bool hitEnemy, Vector2 sparkPos, byte targetKind, string targetName, Vector2 targetPos)
+        public void SendParryHit(AbstractPlayerController actor, bool hitEnemy, Vector2 sparkPos, byte targetKind, string targetName, Vector2 targetPos, uint targetNetId)
         {
             if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction) || actor == null || actor.id != _session.LocalPlayerId)
             {
@@ -881,6 +881,7 @@ namespace CoopHead.Plugin.Sync
             w.WriteString(targetName ?? string.Empty);
             w.WriteSingle(targetPos.x);
             w.WriteSingle(targetPos.y);
+            w.WriteUInt32(targetNetId); // v7: the parried entity's network id (0 = match by name and position)
             _session.Send(PacketType.ParryHit, w, SendMode.Reliable);
         }
 
@@ -892,6 +893,7 @@ namespace CoopHead.Plugin.Sync
             byte targetKind = reader.ReadByte();
             string targetName = reader.ReadString() ?? string.Empty;
             Vector2 targetPos = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+            uint targetNetId = reader.ReadUInt32();
 
             AbstractPlayerController remote = PlayerManager.GetPlayer(actorId);
             if (remote == null || remote.IsDead)
@@ -906,7 +908,18 @@ namespace CoopHead.Plugin.Sync
             {
                 if (targetKind == 1)
                 {
-                    AbstractProjectile proj = FindClosestParryableProjectile(targetName, targetPos);
+                    // v7: the exact entity (the host's projectile, or the guest's mirror of it). D8: if it's
+                    // already gone here, the partner's parry still stands on their screen.
+                    AbstractProjectile proj = null;
+                    EntityTracker tracker = EntityTracker.Instance;
+                    if (targetNetId != 0 && tracker != null && tracker.Registry.TryGet(targetNetId, out AbstractCollidableObject entity))
+                    {
+                        proj = entity as AbstractProjectile;
+                    }
+                    else if (targetNetId == 0)
+                    {
+                        proj = FindClosestParryableProjectile(targetName, targetPos);
+                    }
                     if (proj != null && proj.CanParry)
                     {
                         proj.OnParry(remote);
@@ -1124,7 +1137,7 @@ namespace CoopHead.Plugin.Sync
         }
 
         private static AbstractProjectile FindClosestParryableProjectile(string nameHint, Vector2 pos)
-            => FindClosestComponent<AbstractProjectile>(nameHint, pos, 90000f, p => p.CanParry);
+            => FindClosestComponent<AbstractProjectile>(nameHint, pos, 90000f, p => p.CanParry && !(EntityTracker.Instance != null && EntityTracker.Instance.IsInert(p)));
 
         private static ParrySwitch FindClosestParrySwitch(string nameHint, Vector2 pos)
             => FindClosestComponent<ParrySwitch>(nameHint, pos, 40000f, s => s.enabled && s.IsParryable && !(s is PlayerDeathParrySwitch));

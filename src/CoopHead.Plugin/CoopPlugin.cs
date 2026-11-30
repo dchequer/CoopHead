@@ -40,6 +40,7 @@ namespace CoopHead.Plugin
             levelSync.Initialize(session);
 
             root.AddComponent<EntityTracker>().Initialize(session);
+            root.AddComponent<EntityReplicator>().Initialize(session);
 
             root.AddComponent<CoopLobbyOverlay>();
             root.AddComponent<UpdatePrompt>();

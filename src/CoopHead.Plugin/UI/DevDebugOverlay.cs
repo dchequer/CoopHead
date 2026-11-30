@@ -51,6 +51,11 @@ namespace CoopHead.Plugin.UI
             public int TargetSkipped;
             public int HitFallbacks;
             public int HitMisses;
+            // Phase 5c replication
+            public int Inert;
+            public int MirrorMisses;
+            public int HazardHits;
+            public int HitsByNetId;
         }
 
         public static bool Enabled { get; set; }
@@ -174,6 +179,14 @@ namespace CoopHead.Plugin.UI
             s.TargetSkipped = LevelSyncController.TargetQueue.Skipped;
             s.HitFallbacks = LevelSyncController.HitLookups.Fallback;
             s.HitMisses = LevelSyncController.HitLookups.Missed;
+            s.HitsByNetId = LevelSyncController.HitLookups.ByNetId;
+            EntityReplicator rep = EntityReplicator.Instance;
+            if (rep != null)
+            {
+                s.Inert = rep.InertTotal;
+                s.MirrorMisses = rep.MirrorMisses;
+                s.HazardHits = rep.GuestHazardHits;
+            }
             return s;
         }
 
@@ -239,6 +252,10 @@ namespace CoopHead.Plugin.UI
             w.WriteInt32(s.TargetSkipped);
             w.WriteInt32(s.HitFallbacks);
             w.WriteInt32(s.HitMisses);
+            w.WriteInt32(s.Inert);
+            w.WriteInt32(s.MirrorMisses);
+            w.WriteInt32(s.HazardHits);
+            w.WriteInt32(s.HitsByNetId);
             _session.Send(PacketType.DebugStats, w, SendMode.Unreliable);
         }
 
@@ -274,6 +291,10 @@ namespace CoopHead.Plugin.UI
             s.TargetSkipped = reader.ReadInt32();
             s.HitFallbacks = reader.ReadInt32();
             s.HitMisses = reader.ReadInt32();
+            s.Inert = reader.ReadInt32();
+            s.MirrorMisses = reader.ReadInt32();
+            s.HazardHits = reader.ReadInt32();
+            s.HitsByNetId = reader.ReadInt32();
 
             _remote = s;
             _hasRemote = true;
@@ -440,8 +461,8 @@ namespace CoopHead.Plugin.UI
             rows.Add(new Row { Name = "Projectiles", Here = _local.Projectiles.ToString(), Partner = _remote.Projectiles.ToString(), Diff = (_local.Projectiles - _remote.Projectiles).ToString(), Bad = _local.Projectiles != _remote.Projectiles });
             rows.Add(new Row { Name = "Enemy hitboxes", Here = _local.Enemies.ToString(), Partner = _remote.Enemies.ToString(), Diff = (_local.Enemies - _remote.Enemies).ToString(), Bad = _local.Enemies != _remote.Enemies });
 
-            // Phase 5b: entity ids. Scene ids must match (5c relies on them); spawns are still simulated on
-            // both PCs, so their count and order show how far the guest's boss AI drifts from the host's.
+            // Entity ids. Scene ids must match. Since 5c the guest's "Spawned" are mirrors of the host's spawns,
+            // so count and order should match too; a difference means a spawn or destroy was missed.
             bool sceneDiff = _local.SceneHash != _remote.SceneHash || _local.SceneEntities != _remote.SceneEntities;
             rows.Add(new Row { Name = "Scene ids", Here = _local.SceneEntities + " " + _local.SceneHash.ToString("X8"), Partner = _remote.SceneEntities + " " + _remote.SceneHash.ToString("X8"), Diff = sceneDiff ? "DIFFERENT" : "same", Bad = sceneDiff });
             rows.Add(new Row { Name = "Spawned bosses", Here = _local.Bosses.ToString(), Partner = _remote.Bosses.ToString(), Diff = (_local.Bosses - _remote.Bosses).ToString(), Bad = _local.Bosses != _remote.Bosses });
@@ -456,6 +477,8 @@ namespace CoopHead.Plugin.UI
             bool targetGaps = guest.TargetUnderflows > 0 || guest.TargetSkipped > 0;
             rows.Add(new Row { Name = "Boss targets", Here = _local.Targets.ToString(), Partner = _remote.Targets.ToString(), Diff = "guest: " + guest.TargetUnderflows + " missing, " + guest.TargetSkipped + " unused", Bad = targetGaps });
             rows.Add(new Row { Name = "Hit lookup", Here = _local.HitFallbacks + " fb / " + _local.HitMisses + " miss", Partner = _remote.HitFallbacks + " fb / " + _remote.HitMisses + " miss", Bad = _local.HitMisses > 0 || _remote.HitMisses > 0 });
+            rows.Add(new Row { Name = "Hits by netId", Here = _local.HitsByNetId.ToString(), Partner = _remote.HitsByNetId.ToString() });
+            rows.Add(new Row { Name = "Guest puppets", Here = guest.Inert + " inert", Diff = guest.MirrorMisses + " no prefab, " + guest.HazardHits + " hits sent", Bad = guest.MirrorMisses > 0 });
 
             // Where I draw my partner vs where my partner really is, and the other way around.
             if (_local.HasPartner && _remote.HasSelf)

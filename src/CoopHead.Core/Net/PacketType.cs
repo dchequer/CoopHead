@@ -9,7 +9,9 @@ namespace CoopHead.Core.Net
         //     ShopSelection.Exit), host-authoritative entities (EntitySpawnDestroy, EntityStateBatch, GuestHazardHit).
         //     Existing v4 packet IDs are kept so logs stay comparable.
         // v6: BossTargetSelected carries (stateIndex, targetSeq); DebugStats carries entity-registry diagnostics.
-        public const ushort Version = 6;
+        // v7: Phase 5c replication: EntitySpawnDestroy / EntityStateBatch / GuestHazardHit in use; ParryHit,
+        //     DealDamageToTarget and AuthoritativeReceiverHit carry the entity netId; DebugStats adds mirror counters.
+        public const ushort Version = 7;
         public const int MaxSaveChunkBytes = 16384;
     }
 

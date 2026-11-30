@@ -36,6 +36,7 @@ namespace CoopHead.Plugin.Sync
         /// <summary>How hits from the partner found their target on this PC (F10). Fallbacks and misses mean the two PCs disagree on what exists.</summary>
         public sealed class HitLookupStats
         {
+            public int ByNetId;
             public int Exact;
             public int ByKey;
             public int Fallback;
@@ -75,7 +76,7 @@ namespace CoopHead.Plugin.Sync
             _lastSentBossHealth = float.NaN;
             _lastSentBossState = -1;
             _nextBossHealthSyncTime = 0f;
-            HitLookups.Exact = HitLookups.ByKey = HitLookups.Fallback = HitLookups.Missed = 0;
+            HitLookups.ByNetId = HitLookups.Exact = HitLookups.ByKey = HitLookups.Fallback = HitLookups.Missed = 0;
             TargetQueue.Reset(_session != null ? _session.Fence.Current : 0);
             TargetsSentOrUsed = 0;
             _nextTargetSeq = 0;
@@ -163,6 +164,7 @@ namespace CoopHead.Plugin.Sync
 
             PacketWriter w = new PacketWriter(64);
             w.WriteInt32(id);
+            w.WriteUInt32(EntityTracker.Instance != null ? EntityTracker.Instance.NetIdOf(receiver) : 0u); // v7
             w.WriteString(key);
             w.WriteSingle(pos.x);
             w.WriteSingle(pos.y);
@@ -189,6 +191,7 @@ namespace CoopHead.Plugin.Sync
 
             PacketWriter w = new PacketWriter(76);
             w.WriteInt32(id);
+            w.WriteUInt32(EntityTracker.Instance != null ? EntityTracker.Instance.NetIdOf(receiver) : 0u); // v7
             w.WriteString(key);
             w.WriteSingle(pos.x);
             w.WriteSingle(pos.y);
@@ -456,6 +459,7 @@ namespace CoopHead.Plugin.Sync
         private DamageReceiver ReadAndResolveReceiver(PacketReader reader, out DamageDealer.DamageInfo info)
         {
             int id = reader.ReadInt32();
+            uint netId = reader.ReadUInt32();
             string key = reader.ReadString();
             float rx = reader.ReadSingle();
             float ry = reader.ReadSingle();
@@ -470,6 +474,14 @@ namespace CoopHead.Plugin.Sync
             if (stoneTime > 0f)
             {
                 info.SetStoneTime(stoneTime);
+            }
+
+            // v7: the entity's network id names the same boss part, minion or mirror on both PCs.
+            DamageReceiver byNetId = ResolveByNetId(netId, key);
+            if (byNetId != null)
+            {
+                HitLookups.ByNetId++;
+                return byNetId;
             }
 
             if (id > 0 && _receiversById.TryGetValue(id, out DamageReceiver exact) && exact != null && exact.enabled && BuildReceiverKey(exact) == key)
@@ -529,6 +541,39 @@ namespace CoopHead.Plugin.Sync
                 _session.Log?.LogWarning("Hit target not found on this PC (" + (_session.IsHost ? "guest hit" : "host hit") + "): " + key);
             }
             return null;
+        }
+
+        private static DamageReceiver ResolveByNetId(uint netId, string key)
+        {
+            EntityTracker tracker = EntityTracker.Instance;
+            if (netId == 0 || tracker == null || !tracker.Registry.TryGet(netId, out AbstractCollidableObject entity) || entity == null)
+            {
+                return null;
+            }
+            DamageReceiver[] receivers = entity.GetComponentsInChildren<DamageReceiver>();
+            string objectName = key;
+            int slash = key != null ? key.LastIndexOf('/') : -1;
+            if (slash >= 0)
+            {
+                objectName = key.Substring(slash + 1);
+            }
+            DamageReceiver only = null;
+            int usable = 0;
+            for (int i = 0; i < receivers.Length; i++)
+            {
+                DamageReceiver r = receivers[i];
+                if (r == null || r is PlayerDamageReceiver)
+                {
+                    continue;
+                }
+                if (r.transform.name == objectName)
+                {
+                    return r;
+                }
+                only = r;
+                usable++;
+            }
+            return usable == 1 ? only : null;
         }
 
         private static DamageReceiver Closest(IEnumerable<DamageReceiver> candidates, Vector2 pos, Func<DamageReceiver, bool> match)
