@@ -15,6 +15,12 @@ namespace CoopHead.Core.Sync
 
         /// <summary>v8: <see cref="EntitySpawnFlags"/> the host set at creation (e.g. a pink, parryable projectile).</summary>
         public EntitySpawnFlags Flags;
+
+        /// <summary>v9, valid with <see cref="EntitySpawnFlags.HasProjectileMasks"/>: DamageMask bits (who it hurts).</summary>
+        public byte DamageMask;
+
+        /// <summary>v9, valid with <see cref="EntitySpawnFlags.HasProjectileMasks"/>: CollisionDeathMask bits (what ends it).</summary>
+        public byte CollisionDeathMask;
     }
 
     /// <summary>State the host's creator set on a spawn that the bare prefab doesn't have.</summary>
@@ -22,7 +28,10 @@ namespace CoopHead.Core.Sync
     public enum EntitySpawnFlags : byte
     {
         None = 0,
-        Parryable = 1
+        Parryable = 1,
+
+        /// <summary>v9: DamageMask and CollisionDeathMask carry the projectile's DamagesType and CollisionDeath.</summary>
+        HasProjectileMasks = 2
     }
 
     /// <summary>One entity in an EntityStateBatch.</summary>
@@ -36,6 +45,9 @@ namespace CoopHead.Core.Sync
         public bool HasAnim;
         public int AnimHash;
         public float AnimTime;
+
+        /// <summary>v9: the host's projectile is dying (collider off, death animation): the mirror stops colliding.</summary>
+        public bool Dead;
     }
 
     /// <summary>
@@ -43,10 +55,11 @@ namespace CoopHead.Core.Sync
     /// prefix is added and checked by the router, not here.
     ///
     /// EntitySpawnDestroy (Ch 0): op byte, then
-    ///   Spawn:   netId u32, prefabKey string, pos 2×f32, rotZ f32, scale 2×f32, velocity 2×f32, flags byte (v8)
+    ///   Spawn:   netId u32, prefabKey string, pos 2×f32, rotZ f32, scale 2×f32, velocity 2×f32, flags byte (v8),
+    ///            damage mask byte, collision-death mask byte (v9)
     ///   Destroy: netId u32
     /// EntityStateBatch (Ch 1): hostTime f32, count u16, then per entity:
-    ///   netId u32, flags byte (1 = animator), pos 2×f32, velocity 2×f32, rotZ f32, scale 2×f32,
+    ///   netId u32, flags byte (1 = animator, 2 = dead, v9), pos 2×f32, velocity 2×f32, rotZ f32, scale 2×f32,
     ///   [animHash i32, animNormalizedTime f32]
     /// Batches are split so each packet stays under the ~1200-byte unreliable Steam P2P limit.
     /// </summary>
@@ -55,6 +68,7 @@ namespace CoopHead.Core.Sync
         public const int MaxBatchBytes = 1100;
         private const int BatchHeaderBytes = 4 + 2;
         private const byte FlagAnim = 1;
+        private const byte FlagDead = 2;
 
         public static int StateBytes(EntityState s) => 4 + 1 + 7 * 4 + (s.HasAnim ? 8 : 0);
 
@@ -71,6 +85,8 @@ namespace CoopHead.Core.Sync
             w.WriteSingle(s.VelX);
             w.WriteSingle(s.VelY);
             w.WriteByte((byte)s.Flags);
+            w.WriteByte(s.DamageMask);
+            w.WriteByte(s.CollisionDeathMask);
         }
 
         public static void WriteDestroy(PacketWriter w, uint netId)
@@ -96,6 +112,8 @@ namespace CoopHead.Core.Sync
                 spawn.VelX = r.ReadSingle();
                 spawn.VelY = r.ReadSingle();
                 spawn.Flags = (EntitySpawnFlags)r.ReadByte();
+                spawn.DamageMask = r.ReadByte();
+                spawn.CollisionDeathMask = r.ReadByte();
             }
             return op;
         }
@@ -149,6 +167,7 @@ namespace CoopHead.Core.Sync
                 s.RotZ = r.ReadSingle();
                 s.ScaleX = r.ReadSingle();
                 s.ScaleY = r.ReadSingle();
+                s.Dead = (flags & FlagDead) != 0;
                 if ((flags & FlagAnim) != 0)
                 {
                     s.HasAnim = true;
@@ -163,7 +182,7 @@ namespace CoopHead.Core.Sync
         private static void WriteState(PacketWriter w, EntityState s)
         {
             w.WriteUInt32(s.NetId);
-            w.WriteByte(s.HasAnim ? FlagAnim : (byte)0);
+            w.WriteByte((byte)((s.HasAnim ? FlagAnim : 0) | (s.Dead ? FlagDead : 0)));
             w.WriteSingle(s.PosX);
             w.WriteSingle(s.PosY);
             w.WriteSingle(s.VelX);

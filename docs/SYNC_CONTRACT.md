@@ -205,6 +205,7 @@ Before implementing `EntitySpawnDestroy` / `EntityStateBatch`, inspect `Assembly
 - **Motion (D6, D11):** mirrors are extrapolated (up to 0.25 s) and bodies lightly (0.1 s), then smoothed toward that point with unscaled time, so they keep moving during the guest's hit-stop. Body animators are only forced on a different state or more than 0.15 s of drift.
 - **Contact rules (D7):** a Spawned entity ignores collisions with the partner's proxy on both PCs (no ghost hits, no mirror ending early). The guest reports `GuestHazardHit` when a mirror's collision lowered its health; the host replays `OnCollisionPlayer` against the proxy.
 - **Hits and parries by id:** `DealDamageToTarget`, `AuthoritativeReceiverHit` and `ParryHit` carry the entity `netId`; key/position matching is only the fallback.
+- **Mirror deaths (v9):** every `Die()` along a mirrored projectile's type chain is skipped for mirrors (patched on first use); the host's dead flag turns the mirror's colliders off while its death animation plays, and `Destroy` removes it.
 - **Known limits:** objects reused through `ObjectPool` (4 classes) don't re-run `Awake` and aren't replicated; an object spawned after our `LateUpdate` can show for one frame on the guest before it's made inert.
 
 ---
@@ -283,6 +284,7 @@ Existing `v4` packet IDs (`1–5`, `10–15`, `20–28`, `30–35`, `40–46`, `
 | `34` | `GhostPosition` | Ch 1 | Both | `transitionId`, pos |
 | `35` | `ParryHit` | Ch 0 | Both | `transitionId`, `actorId`, `hitEnemy`, spark/target coords, **v7:** `targetNetId` of the parried projectile (the host's entity or the guest's mirror of it; 0 = match by name/position). Carries the guest's optimistic parry of a mirror (D8) |
 | `36` | `EquipCardInput` | Ch 0 | Both | **New:** `transitionId`, `playerId`, `EquipCardOp (ButtonMask | Ready)`, `arg` (replaces `201/202`) |
+| `37` | `ScoreContribution` | Ch 0 | Both | **v9:** `transitionId`, the sender's own running totals of parries, hits taken and super-meter use for this level. Each PC reverts what the partner's replayed actions add to `Level.ScoringData` and adds the partner's totals instead, so both results screens grade the same fight |
 | **Level & Boss Authority (`40–49`)** | | | | |
 | `40` | `DealDamageToTarget` | Ch 0 | G → H | `transitionId`, `netId`, fallback key/pos, damage payload |
 | `41` | `AuthoritativeReceiverHit` | Ch 0 | H → G | `transitionId`, `netId`, fallback key/pos, damage payload + boss HP/state |
@@ -291,7 +293,7 @@ Existing `v4` packet IDs (`1–5`, `10–15`, `20–28`, `30–35`, `40–46`, `
 | `44` | `BossTargetSelected` | Ch 0 | H → G | `transitionId`, `stateIndex`, `targetSeq`, `PlayerId` |
 | `45` | `ObjectParried` | Ch 0 | Both | `transitionId`, `netId` / entity key/pos, `parrierId`. Also carries the guest's optimistic parry of a host hazard (D8) |
 | `46` | `LevelOutcome` | Ch 0 | H → G | `transitionId`, `won` |
-| `47` | `EntitySpawnDestroy` | Ch 0 | H → G | **v7:** `transitionId`, op (`Spawn`/`Destroy`), `netId`; Spawn adds prefab key `Type/PrefabName`, position, rotation Z, scale, velocity, **v8:** flags (`Parryable`) |
+| `47` | `EntitySpawnDestroy` | Ch 0 | H → G | **v7:** `transitionId`, op (`Spawn`/`Destroy`), `netId`; Spawn adds prefab key `Type/PrefabName`, position, rotation Z, scale, velocity, **v8:** flags (`Parryable`), **v9:** projectile damage and collision-death masks (what `Create(...)` set on the instance) |
 | `48` | `EntityStateBatch` | Ch 1 | H → G | **v7:** `transitionId`, host time, count, then per entity `netId`, flags, position, velocity, rotation Z, scale, [animator layer-0 state hash + normalized time, projectiles included since v8]; split into packets ≤ 1100 bytes, 20 Hz |
 | `49` | `GuestHazardHit` | Ch 0 | G → H | **v7:** `transitionId`, `netId` of the mirror that hurt the guest locally; the host replays that contact against the guest's proxy (damage dropped), so the hazard dies/bursts as it would |
 | **Diagnostics (`60+`)** | | | | |
