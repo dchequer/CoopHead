@@ -81,6 +81,9 @@ namespace CoopHead.Plugin
             Logger.LogInfo(failed == 0
                 ? "CoopHead Harmony patches applied."
                 : "CoopHead Harmony patches applied with " + failed + " failing class(es); see errors above.");
+
+            // Boss attack pattern sync patches one closed generic type per boss, so it runs after the classes.
+            PatternSync.Initialize(session, _harmony);
         }
 
         private void OnDestroy()

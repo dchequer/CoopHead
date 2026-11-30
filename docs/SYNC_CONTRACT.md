@@ -285,6 +285,7 @@ Existing `v4` packet IDs (`1–5`, `10–15`, `20–28`, `30–35`, `40–46`, `
 | `35` | `ParryHit` | Ch 0 | Both | `transitionId`, `actorId`, `hitEnemy`, spark/target coords, **v7:** `targetNetId` of the parried projectile (the host's entity or the guest's mirror of it; 0 = match by name/position). Carries the guest's optimistic parry of a mirror (D8) |
 | `36` | `EquipCardInput` | Ch 0 | Both | **New:** `transitionId`, `playerId`, `EquipCardOp (ButtonMask | Ready)`, `arg` (replaces `201/202`) |
 | `37` | `ScoreContribution` | Ch 0 | Both | **v9:** `transitionId`, the sender's own running totals of parries, hits taken and super-meter use for this level. Each PC reverts what the partner's replayed actions add to `Level.ScoringData` and adds the partner's totals instead, so both results screens grade the same fight |
+| `38` | `BossPattern` | Ch 0 | H → G | **v10:** `transitionId`, `stateIndex`, `seq`, `patternIndex`, the attack, and the phase's pattern list. The guest's `AbstractLevelState.NextPattern` returns the host's attack (fenced queue). If the guest asks first, it aligns to the host's list and steps once, and the host's copy of that step is dropped by sequence (`docs/SYNC_AUDIT.md`) |
 | **Level & Boss Authority (`40–49`)** | | | | |
 | `40` | `DealDamageToTarget` | Ch 0 | G → H | `transitionId`, `netId`, fallback key/pos, damage payload |
 | `41` | `AuthoritativeReceiverHit` | Ch 0 | H → G | `transitionId`, `netId`, fallback key/pos, damage payload + boss HP/state |
