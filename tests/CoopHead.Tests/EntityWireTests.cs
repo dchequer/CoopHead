@@ -17,13 +17,14 @@ namespace CoopHead.Tests
         public void SpawnAndDestroy_RoundTrip()
         {
             var w = new PacketWriter();
-            EntityWire.WriteSpawn(w, new EntitySpawn { NetId = 42, PrefabKey = "BasicProjectile/Pea", PosX = 1, PosY = 2, RotZ = 90, ScaleX = -1, ScaleY = 1, VelX = 300, VelY = -5 });
+            EntityWire.WriteSpawn(w, new EntitySpawn { NetId = 42, PrefabKey = "BasicProjectile/Pea", PosX = 1, PosY = 2, RotZ = 90, ScaleX = -1, ScaleY = 1, VelX = 300, VelY = -5, Flags = EntitySpawnFlags.Parryable });
             EntityLifecycleOp op = EntityWire.ReadLifecycle(ReaderOf(w), out EntitySpawn s);
             Assert.Equal(EntityLifecycleOp.Spawn, op);
             Assert.Equal(42u, s.NetId);
             Assert.Equal("BasicProjectile/Pea", s.PrefabKey);
             Assert.Equal(-1f, s.ScaleX);
             Assert.Equal(300f, s.VelX);
+            Assert.Equal(EntitySpawnFlags.Parryable, s.Flags);
 
             w = new PacketWriter();
             EntityWire.WriteDestroy(w, 7);

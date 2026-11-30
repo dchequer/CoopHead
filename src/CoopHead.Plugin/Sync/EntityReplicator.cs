@@ -55,8 +55,8 @@ namespace CoopHead.Plugin.Sync
 
         private static readonly System.Reflection.MethodInfo OnCollisionPlayerMethod =
             AccessTools.Method(typeof(AbstractCollidableObject), "OnCollisionPlayer");
-        private static readonly System.Reflection.FieldInfo DestroyLifetimeField =
-            AccessTools.Field(typeof(AbstractProjectile), "DestroyLifetime");
+        private static readonly System.Reflection.FieldInfo EntityCanParryField =
+            AccessTools.Field(typeof(AbstractLevelEntity), "_canParry");
 
         private readonly Dictionary<uint, Target> _targets = new Dictionary<uint, Target>();
         private readonly Dictionary<uint, HostSample> _hostSamples = new Dictionary<uint, HostSample>();
@@ -154,10 +154,16 @@ namespace CoopHead.Plugin.Sync
                 PosY = t.position.y,
                 RotZ = t.eulerAngles.z,
                 ScaleX = t.localScale.x,
-                ScaleY = t.localScale.y
+                ScaleY = t.localScale.y,
+                Flags = IsParryable(c) ? EntitySpawnFlags.Parryable : EntitySpawnFlags.None
             });
             _session.Send(PacketType.EntitySpawnDestroy, w, SendMode.Reliable);
             _hostSamples[netId] = new HostSample { Pos = t.position, Time = Time.time };
+        }
+
+        private static bool IsParryable(AbstractCollidableObject c)
+        {
+            return (c is AbstractProjectile p && p.CanParry) || (c is AbstractLevelEntity e && e.canParry);
         }
 
         public void HostDestroyed(uint netId)
@@ -216,16 +222,15 @@ namespace CoopHead.Plugin.Sync
                     ScaleX = t.localScale.x,
                     ScaleY = t.localScale.y
                 };
-                if (!(c is AbstractProjectile))
+                // Projectiles too: a bare prefab's animator can start in an empty state that only the host's
+                // creator leaves (the Veggies carrots were invisible on the guest).
+                Animator anim = AnimatorOf(kv.Key, c);
+                if (anim != null && anim.isActiveAndEnabled && anim.layerCount > 0)
                 {
-                    Animator anim = AnimatorOf(kv.Key, c);
-                    if (anim != null && anim.isActiveAndEnabled && anim.layerCount > 0)
-                    {
-                        AnimatorStateInfo info = anim.GetCurrentAnimatorStateInfo(0);
-                        s.HasAnim = true;
-                        s.AnimHash = info.fullPathHash;
-                        s.AnimTime = info.normalizedTime;
-                    }
+                    AnimatorStateInfo info = anim.GetCurrentAnimatorStateInfo(0);
+                    s.HasAnim = true;
+                    s.AnimHash = info.fullPathHash;
+                    s.AnimTime = info.normalizedTime;
                 }
                 _batch.Add(s);
             }
@@ -373,9 +378,18 @@ namespace CoopHead.Plugin.Sync
 
             if (mirror is AbstractProjectile proj)
             {
-                // Only the host ends a mirror (D13): no distance/lifetime self-destruction here.
+                // Only the host ends a mirror (D13). Distance and lifetime deaths are blocked by
+                // MirrorLifetimePatches; distance is also switched off here.
                 proj.DestroyDistance = 0f;
-                DestroyLifetimeField?.SetValue(proj, 0f);
+                if ((s.Flags & EntitySpawnFlags.Parryable) != 0)
+                {
+                    // The host's creator made it pink after Create (e.g. the potato's last clod in a volley).
+                    proj.SetParryable(true);
+                }
+            }
+            else if (mirror is AbstractLevelEntity entity && (s.Flags & EntitySpawnFlags.Parryable) != 0)
+            {
+                EntityCanParryField?.SetValue(entity, true);
             }
 
             _targets[s.NetId] = new Target

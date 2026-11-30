@@ -111,3 +111,26 @@ namespace CoopHead.Plugin.Patches
         }
     }
 }
+
+namespace CoopHead.Plugin.Patches
+{
+    // D13: only the host ends a mirror. A mirror is a bare prefab instance, so its own distance or lifetime
+    // timer could end it before the host's projectile; those deaths are skipped for mirrors.
+    [HarmonyPatch(typeof(AbstractProjectile))]
+    internal static class MirrorLifetimePatches
+    {
+        private static bool IsMirror(AbstractProjectile p)
+        {
+            EntityReplicator rep = EntityReplicator.Instance;
+            return rep != null && rep.IsMirror(p);
+        }
+
+        [HarmonyPatch("OnDieDistance")]
+        [HarmonyPrefix]
+        private static bool OnDieDistance_Prefix(AbstractProjectile __instance) => !IsMirror(__instance);
+
+        [HarmonyPatch("OnDieLifetime")]
+        [HarmonyPrefix]
+        private static bool OnDieLifetime_Prefix(AbstractProjectile __instance) => !IsMirror(__instance);
+    }
+}

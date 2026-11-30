@@ -12,6 +12,17 @@ namespace CoopHead.Core.Sync
         public float RotZ;
         public float ScaleX, ScaleY;
         public float VelX, VelY;
+
+        /// <summary>v8: <see cref="EntitySpawnFlags"/> the host set at creation (e.g. a pink, parryable projectile).</summary>
+        public EntitySpawnFlags Flags;
+    }
+
+    /// <summary>State the host's creator set on a spawn that the bare prefab doesn't have.</summary>
+    [System.Flags]
+    public enum EntitySpawnFlags : byte
+    {
+        None = 0,
+        Parryable = 1
     }
 
     /// <summary>One entity in an EntityStateBatch.</summary>
@@ -32,7 +43,7 @@ namespace CoopHead.Core.Sync
     /// prefix is added and checked by the router, not here.
     ///
     /// EntitySpawnDestroy (Ch 0): op byte, then
-    ///   Spawn:   netId u32, prefabKey string, pos 2×f32, rotZ f32, scale 2×f32, velocity 2×f32
+    ///   Spawn:   netId u32, prefabKey string, pos 2×f32, rotZ f32, scale 2×f32, velocity 2×f32, flags byte (v8)
     ///   Destroy: netId u32
     /// EntityStateBatch (Ch 1): hostTime f32, count u16, then per entity:
     ///   netId u32, flags byte (1 = animator), pos 2×f32, velocity 2×f32, rotZ f32, scale 2×f32,
@@ -59,6 +70,7 @@ namespace CoopHead.Core.Sync
             w.WriteSingle(s.ScaleY);
             w.WriteSingle(s.VelX);
             w.WriteSingle(s.VelY);
+            w.WriteByte((byte)s.Flags);
         }
 
         public static void WriteDestroy(PacketWriter w, uint netId)
@@ -83,6 +95,7 @@ namespace CoopHead.Core.Sync
                 spawn.ScaleY = r.ReadSingle();
                 spawn.VelX = r.ReadSingle();
                 spawn.VelY = r.ReadSingle();
+                spawn.Flags = (EntitySpawnFlags)r.ReadByte();
             }
             return op;
         }

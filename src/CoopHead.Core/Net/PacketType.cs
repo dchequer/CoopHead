@@ -11,7 +11,8 @@ namespace CoopHead.Core.Net
         // v6: BossTargetSelected carries (stateIndex, targetSeq); DebugStats carries entity-registry diagnostics.
         // v7: Phase 5c replication: EntitySpawnDestroy / EntityStateBatch / GuestHazardHit in use; ParryHit,
         //     DealDamageToTarget and AuthoritativeReceiverHit carry the entity netId; DebugStats adds mirror counters.
-        public const ushort Version = 7;
+        // v8: EntitySpawnDestroy Spawn carries EntitySpawnFlags (parryable).
+        public const ushort Version = 8;
         public const int MaxSaveChunkBytes = 16384;
     }
 
