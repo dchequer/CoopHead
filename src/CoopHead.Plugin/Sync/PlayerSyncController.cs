@@ -126,15 +126,14 @@ namespace CoopHead.Plugin.Sync
         }
 
         // ---- Dash (Ch 0 DashStart) ----
-        // The partner's motor only dashes from its own input, which is empty on this PC, so the dash used to
-        // show only as a sliding pose from snapshots, without the dash animation, effect or sound. Now the
-        // owner sends DashStart and this PC buffers a dash input on the partner's motor: the game's own
-        // HandleDash plays the sound, the animation and the effect. The Dash override keeps snapshots off the
-        // Animator until that motor stops dashing (or never starts, if the game refuses the dash here).
-        private const float DashStartGraceSec = 0.25f;
+        // The partner's motor doesn't run on this PC (LevelPlayerMotorSyncPatches skips its FixedUpdate: the
+        // snapshots move it), so its own HandleDash never starts a dash. On DashStart this PC plays the dash
+        // as a puppet instead: the sound, the motor's dash state for dashTime (the animation controller then
+        // plays "Dash.Air", the dust and faces the dash direction) and the motor's start/end events (smoke-dash
+        // charm). The Dash override keeps snapshots off the Animator until it ends.
+        private const float FallbackDashTimeSec = 0.3f;
         private LevelPlayerMotor _hookedLocalMotor;
-        private float _remoteDashRequestedAt = -1f;
-        private bool _remoteDashSeen;
+        private float _remoteDashEndsAt = -1f;
 
         private void HookLocalDash()
         {
@@ -154,24 +153,58 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
+        /// <summary>Starts the puppet dash on the partner's motor. Returns false if it can't (no motor state).</summary>
+        private bool StartRemoteDash(LevelPlayerController lc)
+        {
+            if (lc.motor == null || !(GameAccess.LevelMotorDashManager?.GetValue(lc.motor) is LevelPlayerMotor.DashManager dm))
+            {
+                return false;
+            }
+            AudioManager.Play("player_dash");
+            dm.state = LevelPlayerMotor.DashManager.State.Dashing;
+            dm.direction = lc.motor.TrueLookDirection.x != 0 ? (int)lc.motor.TrueLookDirection.x : (lc.transform.localScale.x >= 0f ? 1 : -1);
+            dm.groundDash = lc.motor.Grounded;
+            dm.timer = 0f;
+            (GameAccess.LevelMotorDashStartEvent?.GetValue(lc.motor) as System.Action)?.Invoke();
+            float dashTime = GameAccess.LevelMotorDashTime(lc.motor);
+            _remoteDashEndsAt = Time.time + (dashTime > 0f ? dashTime : FallbackDashTimeSec);
+            return true;
+        }
+
+        private static void EndRemoteDash(LevelPlayerController lc)
+        {
+            if (lc == null || lc.motor == null || !(GameAccess.LevelMotorDashManager?.GetValue(lc.motor) is LevelPlayerMotor.DashManager dm))
+            {
+                return;
+            }
+            if (dm.IsDashing)
+            {
+                dm.state = LevelPlayerMotor.DashManager.State.Ready;
+                dm.timer = 0f;
+                (GameAccess.LevelMotorDashEndEvent?.GetValue(lc.motor) as System.Action)?.Invoke();
+            }
+        }
+
         private void TrackRemoteDash()
         {
             if (_remoteState.ActiveOverride != RemoteOverride.Dash)
             {
-                _remoteDashRequestedAt = -1f;
                 return;
             }
-            if (!(PlayerManager.GetPlayer(_session.RemotePlayerId) is LevelPlayerController remote) || remote.motor == null)
+            LevelPlayerController remote = PlayerManager.GetPlayer(_session.RemotePlayerId) as LevelPlayerController;
+            // Game time: a pause or the partner's hit-stop holds the dash like it would locally.
+            if (remote == null || _remoteDashEndsAt < 0f || Time.time >= _remoteDashEndsAt)
             {
-                _remoteState.DashEnded();
-                return;
-            }
-            if (remote.motor.Dashing)
-            {
-                _remoteDashSeen = true;
-            }
-            else if (_remoteDashSeen || Time.realtimeSinceStartup - _remoteDashRequestedAt > DashStartGraceSec)
-            {
+                SyncScope.Handle scope = SyncScope.Enter(SyncDomain.PlayerAction);
+                try
+                {
+                    EndRemoteDash(remote);
+                }
+                finally
+                {
+                    scope.Dispose();
+                }
+                _remoteDashEndsAt = -1f;
                 _remoteState.DashEnded();
             }
         }
@@ -808,11 +841,6 @@ namespace CoopHead.Plugin.Sync
 
             // Ch 0 owns this transition: record it before the game reacts (parry/EX/super start overrides).
             _remoteState.ApplyAction(actionSeq, (PlayerActionKind)rawKind);
-            if ((PlayerActionKind)rawKind == PlayerActionKind.DashStart)
-            {
-                _remoteDashRequestedAt = Time.realtimeSinceStartup;
-                _remoteDashSeen = false;
-            }
 
             SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
@@ -828,7 +856,17 @@ namespace CoopHead.Plugin.Sync
                 PlayerActionKind kind = (PlayerActionKind)rawKind;
                 if (remote is LevelPlayerController lc)
                 {
-                    ApplyLevelAction(lc, kind, intArg);
+                    if (kind == PlayerActionKind.DashStart)
+                    {
+                        if (!StartRemoteDash(lc))
+                        {
+                            _remoteState.DashEnded();
+                        }
+                    }
+                    else
+                    {
+                        ApplyLevelAction(lc, kind, intArg);
+                    }
                 }
                 else if (remote is PlanePlayerController pc)
                 {
@@ -871,10 +909,6 @@ namespace CoopHead.Plugin.Sync
                     break;
                 case PlayerActionKind.EndSuper:
                     GameAccess.LevelEndSuper?.Invoke(lc.weaponManager, null);
-                    break;
-                case PlayerActionKind.DashStart:
-                    // Buffered like a local press: the motor's HandleDash starts it on its next FixedUpdate.
-                    GameAccess.LevelMotorBufferInput?.Invoke(lc.motor, new object[] { LevelPlayerMotor.BufferedInput.Dash });
                     break;
                 case PlayerActionKind.StartParry:
                     if (lc.parryController != null)

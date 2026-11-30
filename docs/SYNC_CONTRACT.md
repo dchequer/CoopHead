@@ -200,7 +200,7 @@ Before implementing `EntitySpawnDestroy` / `EntityStateBatch`, inspect `Assembly
 6. **Packet size:** one `EntityStateBatch` for ~60 hazards (~26 bytes each) exceeds the ~1200-byte unreliable Steam packet, so batches are split.
 
 **Phase 5c implementation (v7):**
-- **Host** announces every Spawned entity (`EntitySpawnDestroy`) and streams Spawned entities plus the boss/enemy bodies (Scene and Boss ids that are `AbstractLevelEntity`) at 20 Hz (`EntityStateBatch`). Projectiles carry no animator state; their mirrors animate themselves.
+- **Host** announces every Spawned entity (`EntitySpawnDestroy`) and streams Spawned entities plus the boss/enemy bodies (Scene and Boss ids that are `AbstractLevelEntity`) at 20 Hz (`EntityStateBatch`). Projectiles also carry their animator state (v8): a bare prefab can start in a state only its creator leaves.
 - **Guest puppets:** the guest's own spawns keep their scripts but lose renderers and colliders (re-disabled every frame). A host spawn becomes a **mirror** instantiated from the prefab found by `Type/PrefabName`, registered under the host's id, with distance/lifetime self-destruction off (D13). Spawns announced before the guest's `Level.Start` wait for it.
 - **Motion (D6, D11):** mirrors are extrapolated (up to 0.25 s) and bodies lightly (0.1 s), then smoothed toward that point with unscaled time, so they keep moving during the guest's hit-stop. Body animators are only forced on a different state or more than 0.15 s of drift.
 - **Contact rules (D7):** a Spawned entity ignores collisions with the partner's proxy on both PCs (no ghost hits, no mirror ending early). The guest reports `GuestHazardHit` when a mirror's collision lowered its health; the host replays `OnCollisionPlayer` against the proxy.
@@ -291,8 +291,8 @@ Existing `v4` packet IDs (`1–5`, `10–15`, `20–28`, `30–35`, `40–46`, `
 | `44` | `BossTargetSelected` | Ch 0 | H → G | `transitionId`, `stateIndex`, `targetSeq`, `PlayerId` |
 | `45` | `ObjectParried` | Ch 0 | Both | `transitionId`, `netId` / entity key/pos, `parrierId`. Also carries the guest's optimistic parry of a host hazard (D8) |
 | `46` | `LevelOutcome` | Ch 0 | H → G | `transitionId`, `won` |
-| `47` | `EntitySpawnDestroy` | Ch 0 | H → G | **v7:** `transitionId`, op (`Spawn`/`Destroy`), `netId`; Spawn adds prefab key `Type/PrefabName`, position, rotation Z, scale, velocity |
-| `48` | `EntityStateBatch` | Ch 1 | H → G | **v7:** `transitionId`, host time, count, then per entity `netId`, flags, position, velocity, rotation Z, scale, [animator layer-0 state hash + normalized time]; split into packets ≤ 1100 bytes, 20 Hz |
+| `47` | `EntitySpawnDestroy` | Ch 0 | H → G | **v7:** `transitionId`, op (`Spawn`/`Destroy`), `netId`; Spawn adds prefab key `Type/PrefabName`, position, rotation Z, scale, velocity, **v8:** flags (`Parryable`) |
+| `48` | `EntityStateBatch` | Ch 1 | H → G | **v7:** `transitionId`, host time, count, then per entity `netId`, flags, position, velocity, rotation Z, scale, [animator layer-0 state hash + normalized time, projectiles included since v8]; split into packets ≤ 1100 bytes, 20 Hz |
 | `49` | `GuestHazardHit` | Ch 0 | G → H | **v7:** `transitionId`, `netId` of the mirror that hurt the guest locally; the host replays that contact against the guest's proxy (damage dropped), so the hazard dies/bursts as it would |
 | **Diagnostics (`60+`)** | | | | |
 | `60` | `DebugStats` | Ch 1 | Both | F10 `DevDebugOverlay` telemetry (clock, frames, FPS, boss state, RNG hash, counts, pos error, unmatched hits, target skips) |
