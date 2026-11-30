@@ -120,7 +120,7 @@ namespace CoopHead.Plugin.Patches
                 __result = false;
                 return false;
             }
-            __result = SharedPopupButton(p.GetButtonDown((int)button));
+            __result = SharedPopupButton(button, p.GetButtonDown((int)button));
             return false;
         }
 
@@ -171,10 +171,14 @@ namespace CoopHead.Plugin.Patches
             return sync.ConsumeRemoteConfirm(kind);
         }
 
-        /// <summary>Single-button reads (Accept, EquipMenu...) are shared only while a map popup is open.</summary>
-        private static bool SharedPopupButton(bool localPressed)
+        /// <summary>
+        /// Single-button reads are shared only while a map popup is open, and only for the buttons that close
+        /// one (Accept, and EquipMenu for the equip tooltip). Replaying the partner's press into every button
+        /// read let the map's Pause check consume it first, so confirming a popup opened the pause menu.
+        /// </summary>
+        private static bool SharedPopupButton(CupheadButton button, bool localPressed)
         {
-            if (!SceneCoordinator.IsMapNotificationShowing)
+            if (!SceneCoordinator.IsMapNotificationShowing || (button != CupheadButton.Accept && button != CupheadButton.EquipMenu))
             {
                 return localPressed;
             }

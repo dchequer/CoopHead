@@ -121,6 +121,59 @@ namespace CoopHead.Plugin.Sync
             ApplyRemoteSnapshot();
             ApplyRemoteGhostPosition();
             WatchForStuckPlayers();
+            HookLocalDash();
+            TrackRemoteDash();
+        }
+
+        // ---- Dash (Ch 0 DashStart) ----
+        // The partner's motor only dashes from its own input, which is empty on this PC, so the dash used to
+        // show only as a sliding pose from snapshots, without the dash animation, effect or sound. Now the
+        // owner sends DashStart and this PC buffers a dash input on the partner's motor: the game's own
+        // HandleDash plays the sound, the animation and the effect. The Dash override keeps snapshots off the
+        // Animator until that motor stops dashing (or never starts, if the game refuses the dash here).
+        private const float DashStartGraceSec = 0.25f;
+        private LevelPlayerMotor _hookedLocalMotor;
+        private float _remoteDashRequestedAt = -1f;
+        private bool _remoteDashSeen;
+
+        private void HookLocalDash()
+        {
+            if (!(PlayerManager.GetPlayer(_session.LocalPlayerId) is LevelPlayerController local) || local.motor == null || local.motor == _hookedLocalMotor)
+            {
+                return;
+            }
+            _hookedLocalMotor = local.motor;
+            local.motor.OnDashStartEvent += OnLocalDashStart;
+        }
+
+        private void OnLocalDashStart()
+        {
+            if (_session != null && _session.IsActive && !SyncScope.IsActive(SyncDomain.PlayerAction))
+            {
+                SendAction(PlayerActionKind.DashStart);
+            }
+        }
+
+        private void TrackRemoteDash()
+        {
+            if (_remoteState.ActiveOverride != RemoteOverride.Dash)
+            {
+                _remoteDashRequestedAt = -1f;
+                return;
+            }
+            if (!(PlayerManager.GetPlayer(_session.RemotePlayerId) is LevelPlayerController remote) || remote.motor == null)
+            {
+                _remoteState.DashEnded();
+                return;
+            }
+            if (remote.motor.Dashing)
+            {
+                _remoteDashSeen = true;
+            }
+            else if (_remoteDashSeen || Time.realtimeSinceStartup - _remoteDashRequestedAt > DashStartGraceSec)
+            {
+                _remoteState.DashEnded();
+            }
         }
 
         // ---- Stuck-player watchdog ----
@@ -755,6 +808,11 @@ namespace CoopHead.Plugin.Sync
 
             // Ch 0 owns this transition: record it before the game reacts (parry/EX/super start overrides).
             _remoteState.ApplyAction(actionSeq, (PlayerActionKind)rawKind);
+            if ((PlayerActionKind)rawKind == PlayerActionKind.DashStart)
+            {
+                _remoteDashRequestedAt = Time.realtimeSinceStartup;
+                _remoteDashSeen = false;
+            }
 
             SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
@@ -813,6 +871,10 @@ namespace CoopHead.Plugin.Sync
                     break;
                 case PlayerActionKind.EndSuper:
                     GameAccess.LevelEndSuper?.Invoke(lc.weaponManager, null);
+                    break;
+                case PlayerActionKind.DashStart:
+                    // Buffered like a local press: the motor's HandleDash starts it on its next FixedUpdate.
+                    GameAccess.LevelMotorBufferInput?.Invoke(lc.motor, new object[] { LevelPlayerMotor.BufferedInput.Dash });
                     break;
                 case PlayerActionKind.StartParry:
                     if (lc.parryController != null)

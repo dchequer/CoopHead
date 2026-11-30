@@ -48,6 +48,18 @@ namespace CoopHead.Tests
         }
 
         [Fact]
+        public void Dash_IsAnOverrideUntilTheMotorFinishes()
+        {
+            var s = new RemotePlayerState();
+            s.ApplyAction(1, PlayerActionKind.DashStart);
+            Assert.Equal(RemoteOverride.Dash, s.ActiveOverride);
+            Assert.False(s.SnapshotOwnsAnimator);
+            s.DashEnded();
+            Assert.Equal(RemoteOverride.None, s.ActiveOverride);
+            Assert.True(s.AnimatorNeedsResync);
+        }
+
+        [Fact]
         public void Death_BlocksOtherOverridesUntilAlive()
         {
             var s = new RemotePlayerState();
