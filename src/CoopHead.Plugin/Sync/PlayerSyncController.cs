@@ -123,6 +123,7 @@ namespace CoopHead.Plugin.Sync
             WatchForStuckPlayers();
             HookLocalDash();
             TrackRemoteDash();
+            WatchRemoteReviveFlag();
         }
 
         // ---- Dash (Ch 0 DashStart) ----
@@ -206,6 +207,31 @@ namespace CoopHead.Plugin.Sync
                 }
                 _remoteDashEndsAt = -1f;
                 _remoteState.DashEnded();
+            }
+        }
+
+        // A real revive clears _isReviving a frame after it starts (reviveDelay_cr). Replayed revives of the
+        // partner could skip that step; more than 2 s means it's stuck and IsDead would lie from then on.
+        private const float StuckReviveSec = 2f;
+        private float _remoteRevivingSince = -1f;
+
+        private void WatchRemoteReviveFlag()
+        {
+            AbstractPlayerController remote = Level.Current != null ? PlayerManager.GetPlayer(_session.RemotePlayerId) : null;
+            if (remote == null || GameAccess.PlayerIsReviving == null || !(bool)GameAccess.PlayerIsReviving.GetValue(remote))
+            {
+                _remoteRevivingSince = -1f;
+                return;
+            }
+            if (_remoteRevivingSince < 0f)
+            {
+                _remoteRevivingSince = Time.realtimeSinceStartup;
+            }
+            else if (Time.realtimeSinceStartup - _remoteRevivingSince > StuckReviveSec)
+            {
+                GameAccess.PlayerIsReviving.SetValue(remote, false);
+                _remoteRevivingSince = -1f;
+                _session.Log?.LogWarning("Partner revive flag stuck for " + StuckReviveSec + " s; cleared (hp " + remote.stats.Health + ").");
             }
         }
 
@@ -1258,6 +1284,15 @@ namespace CoopHead.Plugin.Sync
             SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
             {
+                // The owner's health is the truth: a revive replayed here must not keep "_isReviving" set,
+                // or IsDead stays false after the partner dies again (PlayerManager.Count, camera, enemies).
+                bool stuckReviving = GameAccess.PlayerIsReviving != null && (bool)GameAccess.PlayerIsReviving.GetValue(remote);
+                if (stuckReviving && dead)
+                {
+                    GameAccess.PlayerIsReviving.SetValue(remote, false);
+                    _session.Log?.LogWarning("Partner " + id + " was still marked as reviving while dead; cleared.");
+                }
+
                 // Capture prior death state BEFORE SetHealth(0) marks remote.IsDead == true!
                 bool wasDead = remote.IsDead;
                 int previousHp = remote.stats.Health;

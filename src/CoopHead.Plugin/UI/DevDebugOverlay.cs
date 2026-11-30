@@ -480,6 +480,10 @@ namespace CoopHead.Plugin.UI
             rows.Add(new Row { Name = "Hits by netId", Here = _local.HitsByNetId.ToString(), Partner = _remote.HitsByNetId.ToString() });
             rows.Add(new Row { Name = "Guest puppets", Here = guest.Inert + " inert", Diff = guest.MirrorMisses + " no prefab, " + guest.HazardHits + " hits sent", Bad = guest.MirrorMisses > 0 });
 
+            // Alive/dead must agree: a partner counted alive here while dead there moves the camera (Run & Gun walls).
+            bool aliveDiff = _local.HasPartner != _remote.HasSelf || _remote.HasPartner != _local.HasSelf;
+            rows.Add(new Row { Name = "Alive (me/partner)", Here = (_local.HasSelf ? "yes" : "dead") + " / " + (_local.HasPartner ? "yes" : "dead"), Partner = (_remote.HasPartner ? "yes" : "dead") + " / " + (_remote.HasSelf ? "yes" : "dead"), Diff = aliveDiff ? "DIFFERENT" : "same", Bad = aliveDiff });
+
             // Where I draw my partner vs where my partner really is, and the other way around.
             if (_local.HasPartner && _remote.HasSelf)
             {

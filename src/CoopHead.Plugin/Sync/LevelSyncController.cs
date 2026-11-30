@@ -379,7 +379,8 @@ namespace CoopHead.Plugin.Sync
             Type lvlType = lvl.GetType();
             if (!PropsCache.TryGetValue(lvlType, out desc))
             {
-                FieldInfo propsField = AccessTools.Field(lvlType, "properties");
+                // Quiet lookup: Run & Gun levels have no "properties" field and AccessTools.Field logs a warning.
+                FieldInfo propsField = FindFieldInHierarchy(lvlType, "properties");
                 if (propsField != null && !propsField.IsStatic)
                 {
                     Type pType = propsField.FieldType;
