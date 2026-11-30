@@ -10,7 +10,8 @@ namespace CoopHead.Core.Sync
         ParryHit,
         Ex,
         Super,
-        Dead
+        Dead,
+        Dash
     }
 
     /// <summary>What a snapshot may repair once per acknowledged action.</summary>
@@ -65,6 +66,9 @@ namespace CoopHead.Core.Sync
                 case PlayerActionKind.StartSuper:
                     Begin(RemoteOverride.Super);
                     break;
+                case PlayerActionKind.DashStart:
+                    Begin(RemoteOverride.Dash);
+                    break;
                 case PlayerActionKind.EndSuper:
                     End(RemoteOverride.Super);
                     break;
@@ -73,6 +77,9 @@ namespace CoopHead.Core.Sync
 
         /// <summary>The game's parry controller left its Parrying state.</summary>
         public void ParryEnded() => End(RemoteOverride.Parry);
+
+        /// <summary>The partner's motor finished (or refused) the dash it replayed.</summary>
+        public void DashEnded() => End(RemoteOverride.Dash);
 
         public void BeginParryHit() => Begin(RemoteOverride.ParryHit);
 

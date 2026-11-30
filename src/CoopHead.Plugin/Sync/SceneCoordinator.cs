@@ -267,6 +267,15 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
 
+            if (SceneLoader.CurrentlyLoading)
+            {
+                // The game ignores LoadScene while a load is running, but this prefix runs before that check.
+                // Broadcasting it anyway made the host send a second transition for the same scene (both
+                // players confirmed the level card, or the shop exit ran on both PCs), and the guest loaded twice.
+                _session.Log?.LogInfo("Ignored " + kind + " " + sceneName + " request: a scene is already loading.");
+                return;
+            }
+
             bool isGauntlet = context is GauntletContext;
             bool gauntletComplete = isGauntlet && ((GauntletContext)context).complete;
             byte levelMode = (byte)Level.CurrentMode;

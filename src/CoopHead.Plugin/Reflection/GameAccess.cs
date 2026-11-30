@@ -180,6 +180,8 @@ namespace CoopHead.Plugin
         // A local parry raises LevelPlayerMotor.OnParryEvent: the parry controller AND the animation (spin) listen to it.
         public static readonly FieldInfo LevelMotorParryEvent = AccessTools.Field(typeof(LevelPlayerMotor), "OnParryEvent");
         public static readonly PropertyInfo LevelMotorParrying = AccessTools.Property(typeof(LevelPlayerMotor), "Parrying");
+        // Replays the partner's dash: the motor dashes from a buffered input (sound, animation, effect included).
+        public static readonly MethodInfo LevelMotorBufferInput = AccessTools.Method(typeof(LevelPlayerMotor), "BufferInput");
         public static readonly MethodInfo PlaneStartParry = AccessTools.Method(typeof(PlanePlayerParryController), "StartParry");
         public static readonly FieldInfo LevelParryCtrlEffect = AccessTools.Field(typeof(LevelPlayerParryController), "effect");
         public static readonly FieldInfo PlaneParryCtrlEffect = AccessTools.Field(typeof(PlanePlayerParryController), "effect");
