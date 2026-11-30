@@ -19,11 +19,15 @@ namespace CoopHead.Plugin.Sync
         private Vector2 _remoteGhostTargetPos;
         private bool _hasRemoteGhostPos;
         private float _nextGhostSendTime;
-        private float _suppressRemoteAnimUntil;
-        private int _activeRemoteParryHitPauses;
+
+        // docs/SYNC_CONTRACT.md section 6: Ch 0 actions own discrete transitions (parry, EX, super, death) via
+        // RemotePlayerState.ActiveOverride; Ch 1 snapshots own movement and locomotion animation. Every action
+        // we send carries an increasing sequence, echoed in our snapshots as LastActionSeq.
+        private readonly RemotePlayerState _remoteState = new RemotePlayerState();
+        private uint _outboundActionSeq;
 
         public static PlayerSyncController Instance { get; private set; }
-        public bool IsInRemoteParryHitPause => _activeRemoteParryHitPauses > 0;
+        public bool IsInRemoteParryHitPause => _remoteState.ActiveOverride == RemoteOverride.ParryHit;
 
         public void Initialize(CoopSessionManager session)
         {
@@ -41,12 +45,11 @@ namespace CoopHead.Plugin.Sync
         public void ResetSceneState()
         {
             StopAllCoroutines();
-            ReleaseAnyRemoteParryPause();
+            _remoteState.ResetScene();
             _activeDeathEffects.Clear();
             _hasRemoteGhostPos = false;
             _hasLastLocalPos = false;
             _lastAppliedAnimHash = 0;
-            _suppressRemoteAnimUntil = 0f;
         }
 
         public void RegisterDeathEffect(PlayerDeathEffect effect, PlayerId id)
@@ -84,41 +87,12 @@ namespace CoopHead.Plugin.Sync
         private void OnSessionEnded(string reason)
         {
             StopAllCoroutines();
-            ReleaseAnyRemoteParryPause();
+            _remoteState.Reset();
+            _outboundActionSeq = 0; // both PCs restart action sequences with the next session
             _interpolator.Clear();
             _activeDeathEffects.Clear();
             _hasLastLocalPos = false;
             _hasRemoteGhostPos = false;
-            _suppressRemoteAnimUntil = 0f;
-        }
-
-        private void ReleaseAnyRemoteParryPause()
-        {
-            if (_activeRemoteParryHitPauses > 0)
-            {
-                _activeRemoteParryHitPauses = 0;
-                if (PauseManager.state == PauseManager.State.Paused && !IsAnyPauseMenuOpen())
-                {
-                    PauseManager.Unpause();
-                }
-            }
-        }
-
-        private static bool IsAnyPauseMenuOpen()
-        {
-            if (AbstractEquipUI.Current != null && AbstractEquipUI.Current.state == AbstractPauseGUI.State.Paused)
-            {
-                return true;
-            }
-            AbstractPauseGUI[] guis = FindObjectsOfType<AbstractPauseGUI>();
-            for (int i = 0; i < guis.Length; i++)
-            {
-                if (guis[i] != null && guis[i].state == AbstractPauseGUI.State.Paused)
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private void FixedUpdate()
@@ -174,7 +148,7 @@ namespace CoopHead.Plugin.Sync
                 LevelPlayerController lc = PlayerManager.GetPlayer(id) as LevelPlayerController;
                 Animator anim = lc != null && lc.animationController != null ? lc.animationController.animator : null;
                 bool frozen = anim != null && !anim.enabled && !lc.IsDead && !gamePaused
-                    && _activeRemoteParryHitPauses == 0 && now >= _suppressRemoteAnimUntil;
+                    && !(id == _session.RemotePlayerId && _remoteState.ActiveOverride == RemoteOverride.ParryHit);
                 if (!frozen)
                 {
                     _animatorOffSince[i] = -1f;
@@ -186,7 +160,10 @@ namespace CoopHead.Plugin.Sync
                 }
                 else if (now - _animatorOffSince[i] >= StuckAnimatorSec)
                 {
-                    _session.Log?.LogWarning("Unsticking " + id + ": animator was frozen for " + StuckAnimatorSec + " s (interrupted parry).");
+                    // Safety net only: with RemotePlayerState every override has an explicit exit, so this
+                    // should not fire. If it does, the log tells us which override/action left it frozen.
+                    _session.Log?.LogWarning("Unsticking " + id + ": animator was frozen for " + StuckAnimatorSec + " s (remote override "
+                        + _remoteState.ActiveOverride + ", last action " + _remoteState.LastAppliedActionSeq + "). This is a sync bug.");
                     lc.animationController.ResumeNormanAnim();
                     if (id == _session.RemotePlayerId)
                     {
@@ -216,6 +193,7 @@ namespace CoopHead.Plugin.Sync
                 try
                 {
                     ForceCompletePlayerRevive(remote, remote.transform.position, triggerAnim: false);
+                    _remoteState.SetDead(false);
                 }
                 finally
                 {
@@ -239,8 +217,7 @@ namespace CoopHead.Plugin.Sync
                 }
             }
             _lastAppliedAnimHash = 0;
-            _suppressRemoteAnimUntil = 0f;
-            ReleaseAnyRemoteParryPause();
+            _remoteState.ResetScene();
             _session.Log?.LogInfo("Unstick requested from the F9 panel.");
         }
 
@@ -266,6 +243,7 @@ namespace CoopHead.Plugin.Sync
             PlayerSnapshotData snap = new PlayerSnapshotData
             {
                 TransitionId = _session.Fence.Current,
+                LastActionSeq = _outboundActionSeq,
                 Sequence = _outboundSeq++,
                 PosX = pos.x,
                 PosY = pos.y,
@@ -371,6 +349,7 @@ namespace CoopHead.Plugin.Sync
             PlayerSnapshotData snap = new PlayerSnapshotData
             {
                 TransitionId = _session.Fence.Current,
+                LastActionSeq = _outboundActionSeq,
                 Sequence = _outboundSeq++,
                 Mode = CoopPlayerMode.Map,
                 PosX = pos.x,
@@ -441,6 +420,13 @@ namespace CoopHead.Plugin.Sync
             if (remote == null || remote.IsDead)
             {
                 return;
+            }
+
+            // The parry override ends when the game's own parry controller leaves its Parrying state
+            // (both LevelPlayerParryController and PlanePlayerParryController expose State).
+            if (_remoteState.ActiveOverride == RemoteOverride.Parry && !IsParrying(remote))
+            {
+                _remoteState.ParryEnded();
             }
 
             remote.transform.position = new Vector3(snap.PosX, snap.PosY, remote.transform.position.z);
@@ -522,41 +508,15 @@ namespace CoopHead.Plugin.Sync
 
         // Firing and weapon changes arrive twice: as reliable action events (immediately) and inside the
         // interpolated snapshots (~80 ms behind). Applying both made the partner's gun start/stop every few
-        // frames, restarting its looped firing sound (the "stuck" audio on both machines). Snapshots now only
-        // repair a mismatch that outlives the events, e.g. after a lost packet.
-        private const float SnapshotRepairDelay = 0.3f;
-        private static float _lastRemoteWeaponEventTime = -10f;
-        private static float _firingMismatchSince = -1f;
-        private static float _weaponMismatchSince = -1f;
-
-        private static void NoteRemoteWeaponEvent()
+        // frames and restart its looped firing sound. A snapshot now only repairs the weapon or firing state
+        // when it reflects the last action we applied (LastActionSeq match), no action is in progress, and
+        // at most once per action (RemotePlayerState.TryClaimRepair). No timers.
+        private bool ShouldRepair(bool mismatch, RemoteRepair kind, PlayerSnapshotData snap)
         {
-            _lastRemoteWeaponEventTime = Time.realtimeSinceStartup;
-            _firingMismatchSince = -1f;
-            _weaponMismatchSince = -1f;
+            return mismatch && _remoteState.TryClaimRepair(kind, snap.LastActionSeq);
         }
 
-        private static bool ShouldRepair(bool mismatch, ref float since)
-        {
-            if (!mismatch)
-            {
-                since = -1f;
-                return false;
-            }
-            float now = Time.realtimeSinceStartup;
-            if (since < 0f)
-            {
-                since = now;
-            }
-            if (now - since < SnapshotRepairDelay || now - _lastRemoteWeaponEventTime < SnapshotRepairDelay)
-            {
-                return false;
-            }
-            since = -1f;
-            return true;
-        }
-
-        private static void ReconcileLevelWeaponAndAim(LevelPlayerController lc, PlayerSnapshotData snap)
+        private void ReconcileLevelWeaponAndAim(LevelPlayerController lc, PlayerSnapshotData snap)
         {
             if (lc.weaponManager == null)
             {
@@ -567,7 +527,7 @@ namespace CoopHead.Plugin.Sync
             try
             {
                 bool weaponMismatch = snap.WeaponId != 0 && GameAccess.LevelWeaponCurrent?.GetValue(lc.weaponManager) is Weapon current && (int)current != snap.WeaponId;
-                if (ShouldRepair(weaponMismatch, ref _weaponMismatchSince))
+                if (ShouldRepair(weaponMismatch, RemoteRepair.Weapon, snap))
                 {
                     GameAccess.LevelSwitchWeapon?.Invoke(lc.weaponManager, new object[] { (Weapon)snap.WeaponId });
                 }
@@ -581,7 +541,7 @@ namespace CoopHead.Plugin.Sync
                     basicFiring = f;
                 }
 
-                if (ShouldRepair(snap.IsShooting != basicFiring, ref _firingMismatchSince))
+                if (ShouldRepair(snap.IsShooting != basicFiring, RemoteRepair.Firing, snap))
                 {
                     if (snap.IsShooting)
                     {
@@ -599,7 +559,7 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
-        private static void ReconcilePlaneWeapon(PlanePlayerController pc, PlayerSnapshotData snap)
+        private void ReconcilePlaneWeapon(PlanePlayerController pc, PlayerSnapshotData snap)
         {
             if (pc.weaponManager == null)
             {
@@ -610,12 +570,12 @@ namespace CoopHead.Plugin.Sync
             try
             {
                 bool weaponMismatch = snap.WeaponId != 0 && GameAccess.PlaneWeaponCurrent?.GetValue(pc.weaponManager) is Weapon current && (int)current != snap.WeaponId;
-                if (ShouldRepair(weaponMismatch, ref _weaponMismatchSince))
+                if (ShouldRepair(weaponMismatch, RemoteRepair.Weapon, snap))
                 {
                     GameAccess.PlaneSwitchWeapon?.Invoke(pc.weaponManager, new object[] { (Weapon)snap.WeaponId });
                 }
 
-                if (ShouldRepair(snap.IsShooting != pc.weaponManager.IsShooting, ref _firingMismatchSince))
+                if (ShouldRepair(snap.IsShooting != pc.weaponManager.IsShooting, RemoteRepair.Firing, snap))
                 {
                     if (snap.IsShooting)
                     {
@@ -673,15 +633,34 @@ namespace CoopHead.Plugin.Sync
             return null;
         }
 
+        private static bool IsParrying(AbstractPlayerController player)
+        {
+            if (player is LevelPlayerController lc && lc.parryController != null)
+            {
+                return lc.parryController.State == LevelPlayerParryController.ParryState.Parrying;
+            }
+            if (player is PlanePlayerController pc && pc.parryController != null)
+            {
+                return pc.parryController.State == PlanePlayerParryController.ParryState.Parrying;
+            }
+            return false;
+        }
+
         private void SyncAnimator(Animator anim, int stateHash, float normalizedTime)
         {
             if (anim == null || anim.runtimeAnimatorController == null || stateHash == 0)
             {
                 return;
             }
-            if (_activeRemoteParryHitPauses > 0 || Time.realtimeSinceStartup < _suppressRemoteAnimUntil)
+            // A Ch 0 action (parry, parry hit, EX, super, death) owns the animator until it ends.
+            if (!_remoteState.SnapshotOwnsAnimator)
             {
                 return;
+            }
+            if (_remoteState.AnimatorNeedsResync)
+            {
+                _remoteState.AnimatorResynced();
+                _lastAppliedAnimHash = 0; // re-apply the snapshot's state after the action ended
             }
             if (_lastAppliedAnimHash != stateHash)
             {
@@ -696,10 +675,11 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
-            PacketWriter w = new PacketWriter(12);
+            PacketWriter w = new PacketWriter(16);
             w.WriteByte((byte)_session.LocalPlayerId);
             w.WriteByte((byte)kind);
             w.WriteInt32(intArg);
+            w.WriteUInt32(++_outboundActionSeq); // echoed in our snapshots as LastActionSeq
             _session.Send(PacketType.PlayerActionEvent, w, SendMode.Reliable);
         }
 
@@ -771,6 +751,10 @@ namespace CoopHead.Plugin.Sync
             PlayerId actor = (PlayerId)reader.ReadByte();
             byte rawKind = reader.ReadByte();
             int intArg = reader.ReadInt32();
+            uint actionSeq = reader.ReadUInt32();
+
+            // Ch 0 owns this transition: record it before the game reacts (parry/EX/super start overrides).
+            _remoteState.ApplyAction(actionSeq, (PlayerActionKind)rawKind);
 
             SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
@@ -784,10 +768,6 @@ namespace CoopHead.Plugin.Sync
                 }
 
                 PlayerActionKind kind = (PlayerActionKind)rawKind;
-                if (kind == PlayerActionKind.StartBasic || kind == PlayerActionKind.EndBasic || kind == PlayerActionKind.SwitchWeapon)
-                {
-                    NoteRemoteWeaponEvent();
-                }
                 if (remote is LevelPlayerController lc)
                 {
                     ApplyLevelAction(lc, kind, intArg);
@@ -837,8 +817,8 @@ namespace CoopHead.Plugin.Sync
                 case PlayerActionKind.StartParry:
                     if (lc.parryController != null)
                     {
-                        // Keep snapshots from overriding the spin while it plays.
-                        Instance?.HoldRemoteAnimForParry(0.35f);
+                        // RemotePlayerState (Parry override, set from this action) keeps snapshots off the animator
+                        // until the parry controller leaves its Parrying state.
                         // Raise the motor's parry event like a local jump-parry does, so the parry controller
                         // AND the animation controller (OnParryStart → "OnParry" spin trigger) both react.
                         // Calling the parry controller alone started the parry without its spin animation.
@@ -878,18 +858,12 @@ namespace CoopHead.Plugin.Sync
                 case PlayerActionKind.StartParry:
                     if (pc.parryController != null)
                     {
-                        Instance?.HoldRemoteAnimForParry(0.24f);
                         GameAccess.PlaneStartParry?.Invoke(pc.parryController, null);
                     }
                     break;
             }
         }
 
-        private void HoldRemoteAnimForParry(float duration)
-        {
-            _suppressRemoteAnimUntil = Mathf.Max(_suppressRemoteAnimUntil, Time.realtimeSinceStartup + duration);
-            _lastAppliedAnimHash = 0;
-        }
 
         public void SendParryHit(AbstractPlayerController actor, bool hitEnemy, Vector2 sparkPos, byte targetKind, string targetName, Vector2 targetPos)
         {
@@ -967,10 +941,9 @@ namespace CoopHead.Plugin.Sync
             }
 
             float pauseDuration = hitEnemy ? 0.13875f : 0.185f;
-            HoldRemoteAnimForParry(pauseDuration + 0.12f);
+            _remoteState.BeginParryHit(); // snapshots stay off the animator until the hit cleanup ends
 
             AbstractParryEffect effect = FindOrCreateParryEffect(remote);
-            _activeRemoteParryHitPauses++;
 
             SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
             try
@@ -1021,7 +994,6 @@ namespace CoopHead.Plugin.Sync
             }
             finally
             {
-                _activeRemoteParryHitPauses = Mathf.Max(0, _activeRemoteParryHitPauses - 1);
                 SyncScope.Handle cleanupScope = SyncScope.Enter(SyncDomain.PlayerAction);
                 try
                 {
@@ -1057,7 +1029,7 @@ namespace CoopHead.Plugin.Sync
                 finally
                 {
                     cleanupScope.Dispose();
-                    HoldRemoteAnimForParry(0.08f);
+                    _remoteState.EndParryHit();
                 }
             }
         }
@@ -1186,6 +1158,10 @@ namespace CoopHead.Plugin.Sync
                 {
                     _session.Log?.LogInfo("Partner " + id + (dead ? " died" : " is alive again") + " (hp " + hp + ").");
                 }
+                if (id == _session.RemotePlayerId)
+                {
+                    _remoteState.SetDead(dead); // death owns the partner's animator until they're alive again
+                }
 
                 // The partner's hit only happens on their PC (projectiles just vanish on ours), so replay the
                 // game's own hit reaction: Hit animation, flash effect and sound.
@@ -1259,6 +1235,10 @@ namespace CoopHead.Plugin.Sync
             if (player == null)
             {
                 return;
+            }
+            if (revivedId == _session.RemotePlayerId)
+            {
+                _remoteState.SetDead(false); // the revive animation and snapshots take over again
             }
 
             SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
