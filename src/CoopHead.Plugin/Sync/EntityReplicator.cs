@@ -70,6 +70,7 @@ namespace CoopHead.Plugin.Sync
         private readonly List<EntityState> _received = new List<EntityState>();
         private readonly Dictionary<uint, float> _hazardHitSentAt = new Dictionary<uint, float>();
         private readonly List<uint> _scratchIds = new List<uint>();
+        private readonly HashSet<uint> _deadMirrors = new HashSet<uint>();
 
         private CoopSessionManager _session;
         private float _nextBatch;
@@ -118,6 +119,7 @@ namespace CoopHead.Plugin.Sync
             _prefabs.Clear();
             _prefabMissesLogged.Clear();
             _hazardHitSentAt.Clear();
+            _deadMirrors.Clear();
             _prefabsScanned = false;
             MirrorMisses = 0;
             InertTotal = 0;
@@ -145,8 +147,7 @@ namespace CoopHead.Plugin.Sync
         public void HostSpawned(uint netId, AbstractCollidableObject c, string prefabKey)
         {
             Transform t = c.transform;
-            PacketWriter w = new PacketWriter(64);
-            EntityWire.WriteSpawn(w, new EntitySpawn
+            EntitySpawn spawn = new EntitySpawn
             {
                 NetId = netId,
                 PrefabKey = prefabKey,
@@ -156,7 +157,17 @@ namespace CoopHead.Plugin.Sync
                 ScaleX = t.localScale.x,
                 ScaleY = t.localScale.y,
                 Flags = IsParryable(c) ? EntitySpawnFlags.Parryable : EntitySpawnFlags.None
-            });
+            };
+            if (c is AbstractProjectile proj)
+            {
+                // Create(...) usually sets these on the instance (e.g. DamagesType.OnlyPlayer()); the bare
+                // prefab the guest instantiates doesn't have them.
+                spawn.Flags |= EntitySpawnFlags.HasProjectileMasks;
+                spawn.DamageMask = ProjectileMasks.Damage(proj.DamagesType);
+                spawn.CollisionDeathMask = ProjectileMasks.CollisionDeath(proj.CollisionDeath);
+            }
+            PacketWriter w = new PacketWriter(64);
+            EntityWire.WriteSpawn(w, spawn);
             _session.Send(PacketType.EntitySpawnDestroy, w, SendMode.Reliable);
             _hostSamples[netId] = new HostSample { Pos = t.position, Time = Time.time };
         }
@@ -232,6 +243,7 @@ namespace CoopHead.Plugin.Sync
                     s.AnimHash = info.fullPathHash;
                     s.AnimTime = info.normalizedTime;
                 }
+                s.Dead = c is AbstractProjectile dying && dying.dead;
                 _batch.Add(s);
             }
             foreach (PacketWriter w in EntityWire.WriteBatches(Time.realtimeSinceStartup, _batch))
@@ -379,8 +391,16 @@ namespace CoopHead.Plugin.Sync
             if (mirror is AbstractProjectile proj)
             {
                 // Only the host ends a mirror (D13). Distance and lifetime deaths are blocked by
-                // MirrorLifetimePatches; distance is also switched off here.
+                // MirrorLifetimePatches, Die() by MirrorDeathPatches; distance is also switched off here.
                 proj.DestroyDistance = 0f;
+                Patches.MirrorDeathPatches.Ensure(proj.GetType());
+                if ((s.Flags & EntitySpawnFlags.HasProjectileMasks) != 0)
+                {
+                    // Before the mirror's Start, which builds its DamageDealer from DamagesType.
+                    if (proj.DamagesType == null) proj.DamagesType = new DamageDealer.DamageTypesManager();
+                    ProjectileMasks.ApplyDamage(proj.DamagesType, s.DamageMask);
+                    if (proj.CollisionDeath != null) ProjectileMasks.ApplyCollisionDeath(proj.CollisionDeath, s.CollisionDeathMask);
+                }
                 if ((s.Flags & EntitySpawnFlags.Parryable) != 0)
                 {
                     // The host's creator made it pink after Create (e.g. the potato's last clod in a volley).
@@ -487,6 +507,14 @@ namespace CoopHead.Plugin.Sync
                 if (scale.x != s.ScaleX || scale.y != s.ScaleY)
                 {
                     c.transform.localScale = new Vector3(s.ScaleX, s.ScaleY, scale.z);
+                }
+                if (s.Dead && _deadMirrors.Add(kv.Key))
+                {
+                    // The host's projectile is in its death animation: like the real one, it can't hit anymore.
+                    foreach (Collider2D col in c.GetComponentsInChildren<Collider2D>())
+                    {
+                        col.enabled = false;
+                    }
                 }
                 if (s.HasAnim)
                 {

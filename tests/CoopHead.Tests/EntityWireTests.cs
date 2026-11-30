@@ -17,14 +17,16 @@ namespace CoopHead.Tests
         public void SpawnAndDestroy_RoundTrip()
         {
             var w = new PacketWriter();
-            EntityWire.WriteSpawn(w, new EntitySpawn { NetId = 42, PrefabKey = "BasicProjectile/Pea", PosX = 1, PosY = 2, RotZ = 90, ScaleX = -1, ScaleY = 1, VelX = 300, VelY = -5, Flags = EntitySpawnFlags.Parryable });
+            EntityWire.WriteSpawn(w, new EntitySpawn { NetId = 42, PrefabKey = "BasicProjectile/Pea", PosX = 1, PosY = 2, RotZ = 90, ScaleX = -1, ScaleY = 1, VelX = 300, VelY = -5, Flags = EntitySpawnFlags.Parryable | EntitySpawnFlags.HasProjectileMasks, DamageMask = 1, CollisionDeathMask = 0xA5 });
             EntityLifecycleOp op = EntityWire.ReadLifecycle(ReaderOf(w), out EntitySpawn s);
             Assert.Equal(EntityLifecycleOp.Spawn, op);
             Assert.Equal(42u, s.NetId);
             Assert.Equal("BasicProjectile/Pea", s.PrefabKey);
             Assert.Equal(-1f, s.ScaleX);
             Assert.Equal(300f, s.VelX);
-            Assert.Equal(EntitySpawnFlags.Parryable, s.Flags);
+            Assert.Equal(EntitySpawnFlags.Parryable | EntitySpawnFlags.HasProjectileMasks, s.Flags);
+            Assert.Equal(1, s.DamageMask);
+            Assert.Equal(0xA5, s.CollisionDeathMask);
 
             w = new PacketWriter();
             EntityWire.WriteDestroy(w, 7);
@@ -39,7 +41,7 @@ namespace CoopHead.Tests
             var states = new List<EntityState>();
             for (uint i = 1; i <= 100; i++)
             {
-                states.Add(new EntityState { NetId = i, PosX = i, HasAnim = i % 3 == 0, AnimHash = (int)i * 7, AnimTime = 0.5f, ScaleX = 1, ScaleY = 1 });
+                states.Add(new EntityState { NetId = i, PosX = i, HasAnim = i % 3 == 0, AnimHash = (int)i * 7, AnimTime = 0.5f, ScaleX = 1, ScaleY = 1, Dead = i % 5 == 0 });
             }
 
             List<PacketWriter> packets = EntityWire.WriteBatches(12.5f, states);
@@ -56,6 +58,8 @@ namespace CoopHead.Tests
             Assert.True(read[98].HasAnim);
             Assert.Equal(99 * 7, read[98].AnimHash);
             Assert.False(read[99].HasAnim);
+            Assert.True(read[99].Dead);
+            Assert.False(read[98].Dead);
         }
 
         [Fact]

@@ -12,7 +12,8 @@ namespace CoopHead.Core.Net
         // v7: Phase 5c replication: EntitySpawnDestroy / EntityStateBatch / GuestHazardHit in use; ParryHit,
         //     DealDamageToTarget and AuthoritativeReceiverHit carry the entity netId; DebugStats adds mirror counters.
         // v8: EntitySpawnDestroy Spawn carries EntitySpawnFlags (parryable).
-        public const ushort Version = 8;
+        // v9: Spawn carries damage/collision-death masks, EntityStateBatch a dead flag; ScoreContribution (37).
+        public const ushort Version = 9;
         public const int MaxSaveChunkBytes = 16384;
     }
 
@@ -56,6 +57,7 @@ namespace CoopHead.Core.Net
         GhostPosition = 34,
         ParryHit = 35,
         EquipCardInput = 36,
+        ScoreContribution = 37,
 
         DealDamageToTarget = 40,
         AuthoritativeReceiverHit = 41,
