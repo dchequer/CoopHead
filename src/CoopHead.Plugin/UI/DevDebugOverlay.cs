@@ -56,6 +56,9 @@ namespace CoopHead.Plugin.UI
             public int MirrorMisses;
             public int HazardHits;
             public int HitsByNetId;
+            public int PatternSteps;
+            public int PatternUsed;
+            public int PatternAhead;
         }
 
         public static bool Enabled { get; set; }
@@ -180,6 +183,9 @@ namespace CoopHead.Plugin.UI
             s.HitFallbacks = LevelSyncController.HitLookups.Fallback;
             s.HitMisses = LevelSyncController.HitLookups.Missed;
             s.HitsByNetId = LevelSyncController.HitLookups.ByNetId;
+            s.PatternSteps = PatternSync.HostSteps;
+            s.PatternUsed = PatternSync.UsedHost;
+            s.PatternAhead = PatternSync.RanAhead;
             EntityReplicator rep = EntityReplicator.Instance;
             if (rep != null)
             {
@@ -256,6 +262,9 @@ namespace CoopHead.Plugin.UI
             w.WriteInt32(s.MirrorMisses);
             w.WriteInt32(s.HazardHits);
             w.WriteInt32(s.HitsByNetId);
+            w.WriteInt32(s.PatternSteps);
+            w.WriteInt32(s.PatternUsed);
+            w.WriteInt32(s.PatternAhead);
             _session.Send(PacketType.DebugStats, w, SendMode.Unreliable);
         }
 
@@ -295,6 +304,9 @@ namespace CoopHead.Plugin.UI
             s.MirrorMisses = reader.ReadInt32();
             s.HazardHits = reader.ReadInt32();
             s.HitsByNetId = reader.ReadInt32();
+            s.PatternSteps = reader.ReadInt32();
+            s.PatternUsed = reader.ReadInt32();
+            s.PatternAhead = reader.ReadInt32();
 
             _remote = s;
             _hasRemote = true;
@@ -478,6 +490,8 @@ namespace CoopHead.Plugin.UI
             rows.Add(new Row { Name = "Boss targets", Here = _local.Targets.ToString(), Partner = _remote.Targets.ToString(), Diff = "guest: " + guest.TargetUnderflows + " missing, " + guest.TargetSkipped + " unused", Bad = targetGaps });
             rows.Add(new Row { Name = "Hit lookup", Here = _local.HitFallbacks + " fb / " + _local.HitMisses + " miss", Partner = _remote.HitFallbacks + " fb / " + _remote.HitMisses + " miss", Bad = _local.HitMisses > 0 || _remote.HitMisses > 0 });
             rows.Add(new Row { Name = "Hits by netId", Here = _local.HitsByNetId.ToString(), Partner = _remote.HitsByNetId.ToString() });
+            Sample hostSample = _session.IsHost ? _local : _remote;
+            rows.Add(new Row { Name = "Boss patterns", Here = "host " + hostSample.PatternSteps, Partner = "guest used " + guest.PatternUsed, Diff = guest.PatternAhead + " ahead", Bad = hostSample.PatternSteps > 0 && guest.PatternUsed + guest.PatternAhead < hostSample.PatternSteps - 2 });
             rows.Add(new Row { Name = "Guest puppets", Here = guest.Inert + " inert", Diff = guest.MirrorMisses + " no prefab, " + guest.HazardHits + " hits sent", Bad = guest.MirrorMisses > 0 });
 
             // Alive/dead must agree: a partner counted alive here while dead there moves the camera (Run & Gun walls).
