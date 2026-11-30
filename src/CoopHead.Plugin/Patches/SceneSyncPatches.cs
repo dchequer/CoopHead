@@ -336,7 +336,8 @@ namespace CoopHead.Plugin.Patches
             PlayerId id = (PlayerId)GameAccess.ShopPlayerId.GetValue(__instance);
             if (id == session.LocalPlayerId)
             {
-                PlayerSyncController.Instance?.SendShopExit(id);
+                // v5: ShopSelection.Exit (was PlayerActionEvent sub-code 200).
+                Save.SaveSyncManager.Instance?.SendShopSelection(id, ShopSelectionAction.Exit, 0);
             }
         }
 
@@ -380,20 +381,20 @@ namespace CoopHead.Plugin.Patches
     [HarmonyPatch(typeof(TutorialLevelDoor), "Activate")]
     internal static class LevelDoorSyncPatches
     {
-        private static bool _hostApplying;
-
         [HarmonyPrefix]
         private static bool Prefix()
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || session.IsHost || _hostApplying)
+            if (session == null || !session.IsActive || session.IsHost || SyncScope.IsActive(SyncDomain.WorldTrigger))
             {
                 return true;
             }
-            PlayerSyncController.Instance?.SendLevelDoorActivated(session.LocalPlayerId);
+            // v5: WorldTriggerRequest (was PlayerActionEvent sub-code 203).
+            Save.SaveSyncManager.Instance?.SendWorldTrigger(WorldTriggerKind.TutorialExitDoor);
             return false;
         }
 
+        /// <summary>Host: open the tutorial exit door because the guest asked (banks coins, saves, leaves).</summary>
         internal static void ActivateOnHost()
         {
             TutorialLevelDoor door = UnityEngine.Object.FindObjectOfType<TutorialLevelDoor>();
@@ -401,14 +402,9 @@ namespace CoopHead.Plugin.Patches
             {
                 return;
             }
-            _hostApplying = true;
-            try
+            using (SyncScope.Enter(SyncDomain.WorldTrigger))
             {
                 AccessTools.Method(typeof(TutorialLevelDoor), "Activate")?.Invoke(door, null);
-            }
-            finally
-            {
-                _hostApplying = false;
             }
         }
     }
@@ -435,7 +431,7 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             // Presses made inside HandleInput are already replayed on the partner's copy of this card
             // (EquipInputReplay); sending the ready state as well would apply Close/RotateToFront twice.
-            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction) || card == null
+            if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.EquipReplay) || card == null
                 || EquipInputReplay.InLocalHandleInput)
             {
                 return;
@@ -443,7 +439,7 @@ namespace CoopHead.Plugin.Patches
             PlayerId id = (PlayerId)GameAccess.EquipCardPlayerId.GetValue(card);
             if (id == session.LocalPlayerId)
             {
-                PlayerSyncController.Instance?.SendEquipCardReady(id, ready);
+                MapSyncController.Instance?.SendEquipCardReady(id, ready);
             }
         }
     }

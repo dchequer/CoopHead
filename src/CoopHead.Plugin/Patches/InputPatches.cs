@@ -1,4 +1,5 @@
 using CoopHead.Core.Net;
+using CoopHead.Core.Sync;
 using CoopHead.Plugin.Session;
 using CoopHead.Plugin.Sync;
 using HarmonyLib;
@@ -240,7 +241,7 @@ namespace CoopHead.Plugin.Patches
             if (id != session.LocalPlayerId)
             {
                 // The partner's card only moves when we replay the buttons they pressed (EquipInputReplay).
-                return EquipInputReplay.Replaying;
+                return SyncScope.IsActive(SyncDomain.EquipReplay);
             }
 
             // Our own card: tell the partner which buttons we pressed this frame so their copy of our card
@@ -257,7 +258,7 @@ namespace CoopHead.Plugin.Patches
                 }
                 if (mask != 0)
                 {
-                    PlayerSyncController.Instance?.SendEquipCardInput(id, mask);
+                    MapSyncController.Instance?.SendEquipCardButtons(id, mask);
                 }
             }
             EquipInputReplay.InLocalHandleInput = true;
@@ -272,12 +273,17 @@ namespace CoopHead.Plugin.Patches
         }
     }
 
-    /// <summary>Replays a partner's equip-card button presses into Rewired.Player.GetButtonDown.</summary>
+    /// <summary>
+    /// Replays a partner's equip-card button presses into Rewired.Player.GetButtonDown, synchronously inside
+    /// the partner card's HandleInput, under SyncScope(EquipReplay) (docs/SYNC_CONTRACT.md 7.3).
+    /// </summary>
     internal static class EquipInputReplay
     {
-        public static bool Replaying { get; private set; }
         public static int Mask { get; private set; }
-        /// <summary>True inside our own card's HandleInput: its Close/RotateToFront are replayed, not re-sent.</summary>
+        /// <summary>
+        /// True inside our own card's HandleInput: its Close/RotateToFront are replayed on the partner from the
+        /// button mask, so they are not sent again as EquipCardOp.Ready. (Not a re-entrancy guard, so not a SyncScope.)
+        /// </summary>
         public static bool InLocalHandleInput { get; set; }
 
         public static void Replay(MapEquipUICard card, int mask)
@@ -286,16 +292,17 @@ namespace CoopHead.Plugin.Patches
             {
                 return;
             }
-            Replaying = true;
-            Mask = mask;
-            try
+            using (SyncScope.Enter(SyncDomain.EquipReplay))
             {
-                GameAccess.EquipCardHandleInput.Invoke(card, null);
-            }
-            finally
-            {
-                Replaying = false;
-                Mask = 0;
+                Mask = mask;
+                try
+                {
+                    GameAccess.EquipCardHandleInput.Invoke(card, null);
+                }
+                finally
+                {
+                    Mask = 0;
+                }
             }
         }
     }
@@ -307,7 +314,7 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPrefix]
         private static bool Prefix(int __0, ref bool __result)
         {
-            if (!EquipInputReplay.Replaying)
+            if (!SyncScope.IsActive(SyncDomain.EquipReplay))
             {
                 return true;
             }

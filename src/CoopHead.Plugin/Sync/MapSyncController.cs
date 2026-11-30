@@ -31,6 +31,7 @@ namespace CoopHead.Plugin.Sync
             _session.RegisterHandler(PacketType.MapInteractiveActivated, OnRemoteMapInteractiveActivated);
             _session.RegisterHandler(PacketType.MapStartUIAction, OnRemoteMapStartUIAction);
             _session.RegisterHandler(PacketType.DialogueAction, OnRemoteDialogueAction);
+            _session.RegisterHandler(PacketType.EquipCardInput, OnRemoteEquipCardInput);
             _session.OnSessionEnded += OnSessionEnded;
         }
 
@@ -49,6 +50,64 @@ namespace CoopHead.Plugin.Sync
                 if (activeUI != null)
                 {
                     GameAccess.StartUIPlayer?.SetValue(activeUI, localHw);
+                }
+            }
+        }
+
+        // ---- Equip card sync (EquipCardInput, packet 36; replaces PlayerActionEvent 201/202) ----
+
+        /// <summary>Our own card: this frame's equip-menu button presses (bit per CupheadButton id).</summary>
+        public void SendEquipCardButtons(PlayerId player, int buttonMask)
+        {
+            SendEquipCardOp(player, EquipCardOp.ButtonMask, buttonMask);
+        }
+
+        /// <summary>Our own card closed (ready) or rotated back to the front, outside a replayed press.</summary>
+        public void SendEquipCardReady(PlayerId player, bool ready)
+        {
+            SendEquipCardOp(player, EquipCardOp.Ready, ready ? 1 : 0);
+        }
+
+        private void SendEquipCardOp(PlayerId player, EquipCardOp op, int arg)
+        {
+            if (_session == null || !_session.IsActive || SyncScope.IsActive(SyncDomain.EquipReplay))
+            {
+                return;
+            }
+            PacketWriter w = new PacketWriter(8);
+            w.WriteByte((byte)player);
+            w.WriteByte((byte)op);
+            w.WriteInt32(arg);
+            _session.Send(PacketType.EquipCardInput, w, SendMode.Reliable);
+        }
+
+        private void OnRemoteEquipCardInput(PacketReader reader)
+        {
+            PlayerId player = (PlayerId)reader.ReadByte();
+            EquipCardOp op = (EquipCardOp)reader.ReadByte();
+            int arg = reader.ReadInt32();
+            if (AbstractEquipUI.Current == null || player == _session.LocalPlayerId)
+            {
+                return;
+            }
+            MapEquipUICard card = (player == PlayerId.PlayerOne
+                ? GameAccess.EquipPlayerOne?.GetValue(AbstractEquipUI.Current)
+                : GameAccess.EquipPlayerTwo?.GetValue(AbstractEquipUI.Current)) as MapEquipUICard;
+            if (card == null)
+            {
+                return;
+            }
+
+            if (op == EquipCardOp.ButtonMask)
+            {
+                CoopHead.Plugin.Patches.EquipInputReplay.Replay(card, arg);
+            }
+            else if (op == EquipCardOp.Ready)
+            {
+                using (SyncScope.Enter(SyncDomain.EquipReplay))
+                {
+                    if (arg == 1) GameAccess.EquipCardClose?.Invoke(card, null);
+                    else GameAccess.EquipCardRotateToFront?.Invoke(card, null);
                 }
             }
         }
