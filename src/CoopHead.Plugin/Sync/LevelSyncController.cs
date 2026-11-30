@@ -33,8 +33,24 @@ namespace CoopHead.Plugin.Sync
         private CoopSessionManager _session;
 
         public static LevelSyncController Instance { get; private set; }
-        public static bool HasPendingTargetOverride { get; private set; }
-        public static PlayerId PendingTargetOverride { get; private set; }
+        /// <summary>How hits from the partner found their target on this PC (F10). Fallbacks and misses mean the two PCs disagree on what exists.</summary>
+        public sealed class HitLookupStats
+        {
+            public int Exact;
+            public int ByKey;
+            public int Fallback;
+            public int Missed;
+        }
+
+        public static readonly HitLookupStats HitLookups = new HitLookupStats();
+
+        /// <summary>Guest: host targets in order, fenced by transition and boss phase (docs/SYNC_CONTRACT.md 5.2).</summary>
+        public static readonly BossTargetQueue TargetQueue = new BossTargetQueue();
+
+        /// <summary>Host: targets sent this level. Guest: host targets its boss actually used.</summary>
+        public static int TargetsSentOrUsed { get; private set; }
+
+        private uint _nextTargetSeq;
 
         public void Initialize(CoopSessionManager session)
         {
@@ -59,7 +75,10 @@ namespace CoopHead.Plugin.Sync
             _lastSentBossHealth = float.NaN;
             _lastSentBossState = -1;
             _nextBossHealthSyncTime = 0f;
-            HasPendingTargetOverride = false;
+            HitLookups.Exact = HitLookups.ByKey = HitLookups.Fallback = HitLookups.Missed = 0;
+            TargetQueue.Reset(_session != null ? _session.Fence.Current : 0);
+            TargetsSentOrUsed = 0;
+            _nextTargetSeq = 0;
         }
 
         private void Update()
@@ -221,9 +240,13 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
-            PacketWriter w = new PacketWriter(4);
+            int stateIndex = TryGetBossState(out int s, out float _) ? s : 0;
+            PacketWriter w = new PacketWriter(12);
+            w.WriteInt32(stateIndex);
+            w.WriteUInt32(++_nextTargetSeq);
             w.WriteByte((byte)targetId);
             _session.Send(PacketType.BossTargetSelected, w, SendMode.Reliable);
+            TargetsSentOrUsed++;
         }
 
         public void BroadcastObjectParried(string key, Vector2 pos, PlayerId parrier)
@@ -451,6 +474,7 @@ namespace CoopHead.Plugin.Sync
 
             if (id > 0 && _receiversById.TryGetValue(id, out DamageReceiver exact) && exact != null && exact.enabled && BuildReceiverKey(exact) == key)
             {
+                HitLookups.Exact++;
                 return exact;
             }
 
@@ -460,6 +484,7 @@ namespace CoopHead.Plugin.Sync
                 DamageReceiver closest = Closest(list, targetPos, r => BuildReceiverKey(r) == key);
                 if (closest != null)
                 {
+                    HitLookups.ByKey++;
                     return closest;
                 }
             }
@@ -471,6 +496,7 @@ namespace CoopHead.Plugin.Sync
             DamageReceiver byLiveKey = Closest(all, targetPos, r => BuildReceiverKey(r) == key);
             if (byLiveKey != null)
             {
+                HitLookups.Fallback++;
                 return byLiveKey;
             }
 
@@ -483,6 +509,7 @@ namespace CoopHead.Plugin.Sync
             DamageReceiver byName = Closest(all, targetPos, r => r.transform.name == objectName);
             if (byName != null)
             {
+                HitLookups.Fallback++;
                 return byName;
             }
 
@@ -491,9 +518,11 @@ namespace CoopHead.Plugin.Sync
             if (unregistered != null)
             {
                 RegisterReceiver(unregistered);
+                HitLookups.Fallback++;
                 return unregistered;
             }
 
+            HitLookups.Missed++;
             if (_unmatchedLogged.Add(key ?? string.Empty))
             {
                 // Usually means the two PCs spawned different enemies (boss AI out of step). Logged once per target.
@@ -524,19 +553,35 @@ namespace CoopHead.Plugin.Sync
 
         private void OnBossTargetSelected(PacketReader reader)
         {
-            PendingTargetOverride = (PlayerId)reader.ReadByte();
-            HasPendingTargetOverride = true;
+            int stateIndex = reader.ReadInt32();
+            uint seq = reader.ReadUInt32();
+            byte target = reader.ReadByte();
+            if (!_session.IsHost)
+            {
+                // The router already dropped targets from other transitions; the queue checks again on use.
+                TargetQueue.Enqueue(_session.Fence.Current, stateIndex, seq, target);
+            }
         }
 
+        /// <summary>
+        /// Guest: the host's next target for the boss phase the guest is in. Until 5c puppets the guest's boss
+        /// this keeps its attacks aimed like the host's; after that it's only a diagnostic (F10 "Boss targets").
+        /// </summary>
         public static bool ConsumeTargetOverride(out PlayerId targetId)
         {
-            if (HasPendingTargetOverride)
+            targetId = PlayerId.PlayerOne;
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null)
             {
-                targetId = PendingTargetOverride;
-                HasPendingTargetOverride = false;
+                return false;
+            }
+            int stateIndex = TryGetBossState(out int s, out float _) ? s : 0;
+            if (TargetQueue.TryDequeue(session.Fence.Current, stateIndex, out byte target))
+            {
+                targetId = (PlayerId)target;
+                TargetsSentOrUsed++;
                 return true;
             }
-            targetId = PlayerId.PlayerOne;
             return false;
         }
 

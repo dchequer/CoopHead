@@ -197,7 +197,7 @@ namespace CoopHead.Tests
             Assert.Equal(35, (byte)PacketType.ParryHit);
 
             // v5 keeps every v4 ID and adds new ones (docs/SYNC_CONTRACT.md section 8).
-            Assert.Equal(5, CoopProtocol.Version);
+            Assert.Equal(6, CoopProtocol.Version);
             Assert.Equal(16, (byte)PacketType.WorldTriggerRequest);
             Assert.Equal(22, (byte)PacketType.SceneLoadedReady);
             Assert.Equal(29, (byte)PacketType.LevelStartSync);

@@ -8,7 +8,8 @@ namespace CoopHead.Core.Net
         // v5 (docs/SYNC_CONTRACT.md): transitionId fencing, typed UI intents (WorldTriggerRequest, EquipCardInput,
         //     ShopSelection.Exit), host-authoritative entities (EntitySpawnDestroy, EntityStateBatch, GuestHazardHit).
         //     Existing v4 packet IDs are kept so logs stay comparable.
-        public const ushort Version = 5;
+        // v6: BossTargetSelected carries (stateIndex, targetSeq); DebugStats carries entity-registry diagnostics.
+        public const ushort Version = 6;
         public const int MaxSaveChunkBytes = 16384;
     }
 

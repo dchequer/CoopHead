@@ -39,6 +39,8 @@ namespace CoopHead.Plugin
             LevelSyncController levelSync = root.AddComponent<LevelSyncController>();
             levelSync.Initialize(session);
 
+            root.AddComponent<EntityTracker>().Initialize(session);
+
             root.AddComponent<CoopLobbyOverlay>();
             root.AddComponent<UpdatePrompt>();
 
