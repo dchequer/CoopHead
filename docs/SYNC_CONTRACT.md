@@ -206,6 +206,7 @@ Before implementing `EntitySpawnDestroy` / `EntityStateBatch`, inspect `Assembly
 - **Contact rules (D7):** a Spawned entity ignores collisions with the partner's proxy on both PCs (no ghost hits, no mirror ending early). The guest reports `GuestHazardHit` when a mirror's collision lowered its health; the host replays `OnCollisionPlayer` against the proxy.
 - **Hits and parries by id:** `DealDamageToTarget`, `AuthoritativeReceiverHit` and `ParryHit` carry the entity `netId`; key/position matching is only the fallback.
 - **Mirror deaths (v9):** every `Die()` along a mirrored projectile's type chain is skipped for mirrors (patched on first use); the host's dead flag turns the mirror's colliders off while its death animation plays, and `Destroy` removes it.
+- **Whole-game audit:** `docs/SYNC_AUDIT.md` lists, level by level, what this layer doesn't cover (forces on players, camera, pooled objects, attack timing) and the order to fix it.
 - **Known limits:** objects reused through `ObjectPool` (4 classes) don't re-run `Awake` and aren't replicated; an object spawned after our `LateUpdate` can show for one frame on the guest before it's made inert.
 
 ---
