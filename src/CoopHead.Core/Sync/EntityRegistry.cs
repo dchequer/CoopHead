@@ -56,6 +56,9 @@ namespace CoopHead.Core.Sync
 
         public int LiveCount => _byId.Count;
 
+        /// <summary>Live entities by id (don't register or unregister while enumerating).</summary>
+        public IEnumerable<KeyValuePair<uint, T>> Entries => _byId;
+
         public EntityRegistry()
         {
             Reset(0);
@@ -130,6 +133,22 @@ namespace CoopHead.Core.Sync
             return id;
         }
 
+        /// <summary>
+        /// Guest: a mirror of the host's spawn, registered under the host's id so batches, hits and parries
+        /// address it directly. Counts like a spawn, so the F10 totals compare host spawns with guest mirrors.
+        /// </summary>
+        public bool RegisterMirror(uint netId, string prefabKey, T obj)
+        {
+            if (KindOf(netId) != EntityKind.Spawned || !TryAdd(netId, obj))
+            {
+                return false;
+            }
+            TotalSpawned++;
+            LiveSpawned++;
+            SpawnOrderHash = StableHash.Append(SpawnOrderHash, prefabKey);
+            return true;
+        }
+
         /// <summary>The entity was destroyed. Returns its id, or 0 if it wasn't registered.</summary>
         public uint Unregister(T obj)
         {
@@ -147,7 +166,7 @@ namespace CoopHead.Core.Sync
         }
 
         /// <summary>Drops entries whose object is gone (a destroy the hooks missed). Returns how many.</summary>
-        public int RemoveWhere(System.Predicate<T> isGone)
+        public int RemoveWhere(System.Predicate<T> isGone, System.Action<uint> onRemoved = null)
         {
             List<T> gone = null;
             foreach (KeyValuePair<T, uint> kv in _idByObject)
@@ -163,7 +182,8 @@ namespace CoopHead.Core.Sync
             }
             foreach (T obj in gone)
             {
-                Unregister(obj);
+                uint id = Unregister(obj);
+                onRemoved?.Invoke(id);
             }
             return gone.Count;
         }

@@ -287,12 +287,14 @@ namespace CoopHead.Plugin.Patches
             byte targetKind = 0;
             string targetName = string.Empty;
             Vector2 targetPos = sparkPos;
+            uint targetNetId = 0;
 
             if (GameAccess.ParryEffectProjectiles?.GetValue(__instance) is System.Collections.Generic.List<AbstractProjectile> projs && projs.Count > 0 && projs[0] != null)
             {
                 targetKind = 1;
                 targetName = projs[0].name;
                 targetPos = projs[0].transform.position;
+                targetNetId = EntityTracker.Instance != null ? EntityTracker.Instance.NetIdOf(projs[0]) : 0u;
             }
             else if (GameAccess.ParryEffectSwitches?.GetValue(__instance) is System.Collections.Generic.List<ParrySwitch> switches && switches.Count > 0 && switches[0] != null)
             {
@@ -313,7 +315,7 @@ namespace CoopHead.Plugin.Patches
             bool hitEnemy = (player is LevelPlayerController lc && lc.parryController != null && lc.parryController.HasHitEnemy)
                 || (player is PlanePlayerController pc && pc.parryController != null && pc.parryController.HasHitEnemy);
 
-            PlayerSyncController.Instance?.SendParryHit(player, hitEnemy, sparkPos, targetKind, targetName, targetPos);
+            PlayerSyncController.Instance?.SendParryHit(player, hitEnemy, sparkPos, targetKind, targetName, targetPos, targetNetId);
         }
     }
 
