@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <g id="mug">
+      <path d="M-36,-30 C-74,-30 -74,28 -34,28" fill="none" stroke="#F3E9D2" stroke-width="11" stroke-linecap="round"/>
+      <path d="M-38,-48 L38,-48 L32,46 Q30,56 20,56 L-20,56 Q-30,56 -32,46 Z" fill="currentColor" stroke="#F3E9D2" stroke-width="8" stroke-linejoin="round"/>
+      <rect x="-44" y="-62" width="88" height="20" rx="9" fill="#F3E9D2"/>
+      <circle cx="-22" cy="-66" r="10" fill="#F3E9D2"/><circle cx="2" cy="-70" r="12" fill="#F3E9D2"/><circle cx="24" cy="-65" r="9" fill="#F3E9D2"/>
+      <path d="M-18,-26 L-15,34" stroke="#F3E9D2" stroke-opacity=".55" stroke-width="7" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#17120E"/>
+  <rect x="16" y="16" width="224" height="224" rx="45" fill="none" stroke="#F3E9D2" stroke-opacity=".18" stroke-width="3"/>
+  <g stroke="#D9A428" stroke-width="8" stroke-linecap="round">
+    <path d="M128 34 L128 52"/><path d="M104 42 L112 57"/><path d="M152 42 L144 57"/>
+  </g>
+  <use href="#mug" color="#C42A2A" transform="translate(88 152) rotate(-17)"/>
+  <use href="#mug" color="#2F8A55" transform="translate(168 152) scale(-1 1) rotate(-17)"/>
+</svg>
