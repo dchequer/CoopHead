@@ -271,8 +271,12 @@ namespace CoopHead.Launcher.ViewModels
         public string ModStatusText { get; private set; } = "—";
         public bool IsBepGood { get; private set; }
         public bool IsBepWarn { get; private set; }
+        public bool IsBepNeutral => !IsBepGood && !IsBepWarn;
         public bool IsModGood { get; private set; }
         public bool IsModWarn { get; private set; }
+        public bool IsModNeutral => !IsModGood && !IsModWarn;
+        public bool IsInstallAction => PrimaryInstalls;
+        public bool IsLaunchAction => !PrimaryInstalls;
 
         public bool PrimaryInstalls => _status.IsValidGameDirectory && !_status.IsCoopHeadInstalled;
         public string PrimaryButtonText => PrimaryInstalls ? "INSTALL COOPHEAD" : "LAUNCH CUPHEAD";
@@ -334,6 +338,11 @@ namespace CoopHead.Launcher.ViewModels
 
         public void RefreshStatus()
         {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(RefreshStatus);
+                return;
+            }
             _status = ModInstaller.Inspect(_cupheadDir, _driver);
             if (_driver.Platform == CupheadPlatform.LinuxProton && _status.IsValidGameDirectory)
             {
@@ -415,7 +424,7 @@ namespace CoopHead.Launcher.ViewModels
                 }
                 else
                 {
-                    _busyTitle = "UPDATING...";
+                    SetBusy(true, "UPDATING...", 10, $"Downloading CoopHead {PluginUpdater.FormatBuildLabel(selected)}...");
                     await InstallSelectedInternalAsync(dir, _forceReinstallBepInEx, selected);
                     message = string.IsNullOrEmpty(_selectedReleaseTag)
                         ? $"CoopHead updated to v{PluginUpdater.FormatBuildLabel(selected)}!"
@@ -455,7 +464,7 @@ namespace CoopHead.Launcher.ViewModels
                 await Task.Run(() => ModInstaller.Uninstall(
                     dir,
                     _removeBepInExOnUninstall,
-                    (pct, msg) => Dispatcher.UIThread.Post(() => SetProgress(pct, msg)),
+                    (pct, msg) => RunOnUi(() => SetProgress(pct, msg)),
                     _driver));
             }
             catch (Exception ex)
@@ -565,6 +574,11 @@ namespace CoopHead.Launcher.ViewModels
 
         private void RefreshReleasePicker()
         {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(RefreshReleasePicker);
+                return;
+            }
             _suppressSelectionUpdate = true;
             try
             {
@@ -626,7 +640,7 @@ namespace CoopHead.Launcher.ViewModels
             Dictionary<string, byte[]> files = await _updater.DownloadFilesAsync(selected, (i, msg) =>
             {
                 int pct = needsBep ? 40 + (i * 15) : 25 + (i * 25);
-                SetProgress(Math.Min(pct, 80), msg);
+                RunOnUi(() => SetProgress(Math.Min(pct, 80), msg));
             });
 
             await Task.Run(() => ModInstaller.Install(
@@ -635,7 +649,7 @@ namespace CoopHead.Launcher.ViewModels
                 files,
                 selected,
                 forceBep,
-                (pct, msg) => Dispatcher.UIThread.Post(() => SetProgress(pct, msg)),
+                (pct, msg) => RunOnUi(() => SetProgress(pct, msg)),
                 _driver));
 
             SetProgress(100, $"CoopHead {PluginUpdater.FormatBuildLabel(selected)} ready!");
@@ -657,7 +671,7 @@ namespace CoopHead.Launcher.ViewModels
                     }
                     if (selected != null && !IsSelectedReleaseInstalled(dir, status, selected))
                     {
-                        _busyTitle = "UPDATING...";
+                        SetBusy(true, "UPDATING...", 10, $"Downloading CoopHead {PluginUpdater.FormatBuildLabel(selected)}...");
                         await InstallSelectedInternalAsync(dir, forceBep: false, selected);
                     }
                     SetProgress(100, "Launching Cuphead...");
@@ -1012,9 +1026,13 @@ namespace CoopHead.Launcher.ViewModels
             OnPropertyChanged(nameof(ModStatusText));
             OnPropertyChanged(nameof(IsBepGood));
             OnPropertyChanged(nameof(IsBepWarn));
+            OnPropertyChanged(nameof(IsBepNeutral));
             OnPropertyChanged(nameof(IsModGood));
             OnPropertyChanged(nameof(IsModWarn));
+            OnPropertyChanged(nameof(IsModNeutral));
             OnPropertyChanged(nameof(PrimaryInstalls));
+            OnPropertyChanged(nameof(IsInstallAction));
+            OnPropertyChanged(nameof(IsLaunchAction));
             OnPropertyChanged(nameof(PrimaryButtonText));
             OnPropertyChanged(nameof(CanPrimaryExecute));
             OnPropertyChanged(nameof(CanModifyInstall));
@@ -1030,6 +1048,11 @@ namespace CoopHead.Launcher.ViewModels
 
         private void SetBusy(bool busy, string? title = null, int progress = 0, string? status = null)
         {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(() => SetBusy(busy, title, progress, status));
+                return;
+            }
             _isBusy = busy;
             if (!string.IsNullOrEmpty(title)) _busyTitle = title;
             if (status != null) _busySubtitle = status;
@@ -1041,9 +1064,26 @@ namespace CoopHead.Launcher.ViewModels
 
         private void SetProgress(int percent, string message)
         {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(() => SetProgress(percent, message));
+                return;
+            }
             _busySubtitle = message;
             ProgressPercent = percent;
             RefreshDerivedProperties();
+        }
+
+        private static void RunOnUi(Action action)
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                action();
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(action);
+            }
         }
 
         private static string Describe(UpdateManifest m) =>
@@ -1053,6 +1093,11 @@ namespace CoopHead.Launcher.ViewModels
 
         private void ShowToast(string message)
         {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(() => ShowToast(message));
+                return;
+            }
             ToastMessage = message;
             HasToast = true;
             _ = Task.Run(async () =>
@@ -1068,8 +1113,16 @@ namespace CoopHead.Launcher.ViewModels
             });
         }
 
-        private Task ShowAlertAsync(string title, string message) =>
-            AlertPrompt != null ? AlertPrompt(title, message) : Task.CompletedTask;
+        private Task ShowAlertAsync(string title, string message)
+        {
+            if (AlertPrompt == null)
+            {
+                return Task.CompletedTask;
+            }
+            return Dispatcher.UIThread.CheckAccess()
+                ? AlertPrompt(title, message)
+                : Dispatcher.UIThread.InvokeAsync(() => AlertPrompt(title, message));
+        }
 
         private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));

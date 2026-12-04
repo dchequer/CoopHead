@@ -5,14 +5,13 @@
         x:DataType="vm:LauncherViewModel"
         Title="CoopHead Launcher"
         Icon="avares://CoopHeadLauncher/Assets/CoopHead.ico"
-        Width="560"
-        Height="680"
-        MinWidth="480"
-        MinHeight="540"
+        Width="536"
+        SizeToContent="Height"
+        CanResize="False"
         WindowStartupLocation="CenterScreen"
         ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaTitleBarHeightHint="36"
-        TransparencyLevelHint="AcrylicBlur,Blur,Transparent"
+        ExtendClientAreaTitleBarHeightHint="30"
+        TransparencyLevelHint="None"
         Background="{DynamicResource CanvasBaseBrush}"
         Foreground="{DynamicResource InkPrimaryBrush}">
 
@@ -23,14 +22,36 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="12,7" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.subtleBtn:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SecondaryHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource WellBorderBrush}" />
     </Style>
     <Style Selector="Button.subtleBtn:disabled">
-      <Setter Property="Opacity" Value="0.45" />
+      <Setter Property="Opacity" Value="0.42" />
+    </Style>
+
+    <Style Selector="Button.dangerBtn">
+      <Setter Property="Background" Value="{DynamicResource SecondarySurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,7" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource AlertCrimsonBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.dangerBtn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource DangerHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AlertCrimsonBrush}" />
+    </Style>
+    <Style Selector="Button.dangerBtn:disabled">
+      <Setter Property="Opacity" Value="0.42" />
     </Style>
 
     <Style Selector="Button.titlebarBtn">
@@ -47,6 +68,7 @@
     </Style>
     <Style Selector="Button.titlebarBtn:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SecondaryHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
     </Style>
 
     <Style Selector="Button.linkBtn">
@@ -69,7 +91,7 @@
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.enamelCta:disabled">
-      <Setter Property="Opacity" Value="0.48" />
+      <Setter Property="Opacity" Value="0.45" />
     </Style>
     <Style Selector="Button.enamelCta Border#CtaFace">
       <Setter Property="Background" Value="{DynamicResource CupRedBrush}" />
@@ -81,34 +103,35 @@
       <Setter Property="Background" Value="{DynamicResource CupRedPressBrush}" />
       <Setter Property="Margin" Value="0,4,0,0" />
     </Style>
+
+    <!-- Status text colors for BepInEx / Plugin cards -->
+    <Style Selector="TextBlock.statusText">
+      <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.statusText.good">
+      <Setter Property="Foreground" Value="{DynamicResource MugGreenBrush}" />
+    </Style>
+    <Style Selector="TextBlock.statusText.warn">
+      <Setter Property="Foreground" Value="{DynamicResource MarqueeGoldBrush}" />
+    </Style>
   </Window.Styles>
 
-  <Border BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1">
-    <Grid RowDefinitions="36,*">
-      <!-- ================= Titlebar Strip ================= -->
+  <Border x:Name="OuterBorder" BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1">
+    <Grid RowDefinitions="30,*">
+      <!-- ================= Drag & Chrome Strip ================= -->
       <Grid Grid.Row="0" Background="Transparent" PointerPressed="Titlebar_PointerPressed">
-        <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource HairlineBorderBrush}" />
-
-        <TextBlock Text="CoopHead Launcher"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   FontSize="12"
-                   FontWeight="Medium"
-                   Foreground="{DynamicResource InkSecondaryBrush}"
-                   IsHitTestVisible="False" />
-
         <StackPanel Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
-                    Spacing="4"
-                    Margin="0,0,10,0">
+                    Spacing="3"
+                    Margin="0,4,10,0">
           <Button Classes="titlebarBtn"
                   ToolTip.Tip="Check for updates"
                   IsEnabled="{Binding CanCheckUpdates}"
                   Click="RefreshUpdates_Click">
             <Path Data="M 10,3 A 5,5 0 1 0 11,8 M 10,0.5 L 10,3.5 L 7,3.5"
                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                  StrokeThickness="1.5"
+                  StrokeThickness="1.6"
                   StrokeLineCap="Round"
                   StrokeJoin="Round"
                   Width="12" Height="12" Stretch="Uniform" />
@@ -154,13 +177,13 @@
       </Grid>
 
       <!-- ================= Main Content ================= -->
-      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="14" Margin="22,16,22,18" MaxWidth="680">
+      <ScrollViewer Grid.Row="1" MaxHeight="760" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12" Margin="22,4,22,16">
 
           <!-- Brand Header -->
           <Grid ColumnDefinitions="Auto,*">
             <!-- Vector Clinking Mugs Emblem (Assets/CoopHead.svg) -->
-            <Viewbox Grid.Column="0" Width="50" Height="50" Margin="0,0,14,0" VerticalAlignment="Center">
+            <Viewbox Grid.Column="0" Width="48" Height="48" Margin="0,0,13,0" VerticalAlignment="Center">
               <Canvas Width="256" Height="256">
                 <Rectangle Canvas.Left="8" Canvas.Top="8" Width="240" Height="240" RadiusX="52" RadiusY="52" Fill="#17120E" />
                 <Rectangle Canvas.Left="16" Canvas.Top="16" Width="224" Height="224" RadiusX="45" RadiusY="45"
@@ -205,11 +228,12 @@
               </Canvas>
             </Viewbox>
 
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="CoopHead"
-                           FontSize="26"
-                           FontWeight="ExtraBold"
+                           FontFamily="Georgia, Times New Roman, serif"
+                           FontSize="27"
+                           FontWeight="Bold"
                            Foreground="{DynamicResource InkPrimaryBrush}"
                            VerticalAlignment="Center" />
                 <Border Background="{DynamicResource BadgeFillBrush}"
@@ -220,16 +244,16 @@
                         VerticalAlignment="Center"
                         ToolTip.Tip="{Binding VersionBadgeToolTip}">
                   <TextBlock Text="{Binding VersionBadgeText}"
-                             FontSize="12.5"
+                             FontSize="12"
                              FontWeight="Bold"
                              Foreground="{DynamicResource MarqueeGoldBrush}" />
                 </Border>
                 <Border Background="{DynamicResource SecondarySurfaceBrush}"
                         CornerRadius="6"
-                        Padding="8,2"
+                        Padding="7,2"
                         VerticalAlignment="Center">
                   <TextBlock Text="{Binding PlatformLabel}"
-                             FontSize="11.5"
+                             FontSize="11"
                              FontWeight="Medium"
                              Foreground="{DynamicResource InkSecondaryBrush}" />
                 </Border>
@@ -242,16 +266,16 @@
 
           <!-- Hero Status Banner -->
           <Border x:Name="StatusBanner"
-                  CornerRadius="13"
-                  BorderThickness="1.4"
-                  Padding="16,13"
+                  CornerRadius="12"
+                  BorderThickness="1.3"
+                  Padding="15,12"
                   ToolTip.Tip="{Binding BannerToolTip}">
-            <StackPanel Spacing="10">
+            <StackPanel Spacing="9">
               <Grid ColumnDefinitions="Auto,*,Auto">
-                <Grid Grid.Column="0" Width="46" Height="46" Margin="0,0,14,0" VerticalAlignment="Center">
+                <Grid Grid.Column="0" Width="44" Height="44" Margin="0,0,13,0" VerticalAlignment="Center">
                   <Ellipse x:Name="StatusIconCircle" />
                   <Path x:Name="StatusIconPath"
-                        Width="22" Height="22"
+                        Width="20" Height="20"
                         Stretch="Uniform"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
@@ -263,11 +287,12 @@
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                   <TextBlock Text="{Binding BannerTitle}"
-                             FontSize="20"
-                             FontWeight="Bold"
+                             FontSize="18.5"
+                             FontWeight="ExtraBold"
+                             LetterSpacing="0.4"
                              Foreground="{DynamicResource InkPrimaryBrush}" />
                   <TextBlock Text="{Binding BannerSubtitle}"
-                             FontSize="13"
+                             FontSize="12.5"
                              Foreground="{DynamicResource InkSecondaryBrush}"
                              TextWrapping="Wrap" />
                 </StackPanel>
@@ -303,34 +328,43 @@
           <Border Background="{DynamicResource CardPlateBrush}"
                   BorderBrush="{DynamicResource HairlineBorderBrush}"
                   BorderThickness="1"
-                  CornerRadius="13"
-                  Padding="15,13">
-            <StackPanel Spacing="10">
-              <TextBlock Text="CUPHEAD INSTALLATION"
-                         FontSize="11.5"
+                  CornerRadius="12"
+                  Padding="14,12">
+            <StackPanel Spacing="9">
+              <TextBlock Text="GAME FOLDER"
+                         FontSize="11"
                          FontWeight="Bold"
-                         LetterSpacing="0.8"
+                         LetterSpacing="0.9"
                          Foreground="{DynamicResource InkSecondaryBrush}" />
 
               <Border Background="{DynamicResource RecessedWellBrush}"
                       BorderBrush="{DynamicResource WellBorderBrush}"
                       BorderThickness="1"
                       CornerRadius="9"
-                      Padding="10,4">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBox Grid.Column="0"
+                      Padding="11,7">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <Path Grid.Column="0"
+                        Data="M 1,3.5 C 1,2.67 1.67,2 2.5,2 L 6.5,2 L 8.2,3.8 L 13.5,3.8 C 14.33,3.8 15,4.47 15,5.3 L 15,12.5 C 15,13.33 14.33,14 13.5,14 L 2.5,14 C 1.67,14 1,13.33 1,12.5 Z"
+                        Stroke="{DynamicResource MarqueeGoldBrush}"
+                        StrokeThickness="1.5"
+                        StrokeJoin="Round"
+                        Width="15" Height="13"
+                        Stretch="Uniform"
+                        Margin="0,0,9,0"
+                        VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1"
+                           Classes="folderInput"
                            Text="{Binding CupheadDir}"
                            Watermark="Select your Cuphead folder…"
-                           Background="Transparent"
-                           BorderThickness="0"
-                           FontSize="13"
+                           FontSize="12.5"
                            VerticalAlignment="Center" />
-                  <Button Grid.Column="1"
+                  <Button Grid.Column="2"
                           Classes="linkBtn"
-                          Margin="8,0,0,0"
-                          Content="Locate…"
+                          Margin="10,0,0,0"
+                          Content="Change"
+                          FontSize="12.5"
                           FontWeight="SemiBold"
-                          Foreground="{DynamicResource MarqueeGoldBrush}"
+                          Foreground="{DynamicResource InkPrimaryBrush}"
                           Click="Browse_Click" />
                 </Grid>
               </Border>
@@ -342,39 +376,93 @@
                          Foreground="{DynamicResource AlertCrimsonBrush}" />
 
               <Grid ColumnDefinitions="*,10,*">
+                <!-- BepInEx Card -->
                 <Border Grid.Column="0"
                         Background="{DynamicResource RecessedWellBrush}"
                         BorderBrush="{DynamicResource WellBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="9"
                         Padding="12,9">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding BepInExCardTitle}"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource InkPrimaryBrush}" />
-                    <TextBlock Text="{Binding BepStatusText}"
-                               FontSize="12"
-                               Foreground="{DynamicResource InkSecondaryBrush}" />
-                  </StackPanel>
+                  <Grid ColumnDefinitions="Auto,*">
+                    <Grid Grid.Column="0" Width="18" Height="18" Margin="0,0,10,0" VerticalAlignment="Center">
+                      <Path IsVisible="{Binding IsBepGood}"
+                            Data="M 3,9.5 L 7.5,14 L 15,4.5"
+                            Stroke="{DynamicResource MugGreenBrush}"
+                            StrokeThickness="2.2"
+                            StrokeLineCap="Round"
+                            StrokeJoin="Round"
+                            Width="13" Height="13" Stretch="Uniform" />
+                      <Path IsVisible="{Binding IsBepWarn}"
+                            Data="M 9,3.5 L 9,10.5 M 9,14 L 9,14.3"
+                            Stroke="{DynamicResource MarqueeGoldBrush}"
+                            StrokeThickness="2.4"
+                            StrokeLineCap="Round"
+                            Width="13" Height="13" Stretch="Uniform" />
+                      <TextBlock IsVisible="{Binding IsBepNeutral}"
+                                 Text="–"
+                                 FontSize="14"
+                                 FontWeight="Bold"
+                                 Foreground="{DynamicResource InkMutedBrush}"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Spacing="1">
+                      <TextBlock Text="{Binding BepInExCardTitle}"
+                                 FontSize="13"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource InkPrimaryBrush}" />
+                      <TextBlock Text="{Binding BepStatusText}"
+                                 Classes="statusText"
+                                 Classes.good="{Binding IsBepGood}"
+                                 Classes.warn="{Binding IsBepWarn}"
+                                 FontSize="12" />
+                    </StackPanel>
+                  </Grid>
                 </Border>
 
+                <!-- Plugin Card -->
                 <Border Grid.Column="2"
                         Background="{DynamicResource RecessedWellBrush}"
                         BorderBrush="{DynamicResource WellBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="9"
                         Padding="12,9">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="CoopHead plugin"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource InkPrimaryBrush}" />
-                    <TextBlock Text="{Binding ModStatusText}"
-                               FontSize="12"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource InkSecondaryBrush}" />
-                  </StackPanel>
+                  <Grid ColumnDefinitions="Auto,*">
+                    <Grid Grid.Column="0" Width="18" Height="18" Margin="0,0,10,0" VerticalAlignment="Center">
+                      <Path IsVisible="{Binding IsModGood}"
+                            Data="M 3,9.5 L 7.5,14 L 15,4.5"
+                            Stroke="{DynamicResource MugGreenBrush}"
+                            StrokeThickness="2.2"
+                            StrokeLineCap="Round"
+                            StrokeJoin="Round"
+                            Width="13" Height="13" Stretch="Uniform" />
+                      <Path IsVisible="{Binding IsModWarn}"
+                            Data="M 9,3.5 L 9,10.5 M 9,14 L 9,14.3"
+                            Stroke="{DynamicResource MarqueeGoldBrush}"
+                            StrokeThickness="2.4"
+                            StrokeLineCap="Round"
+                            Width="13" Height="13" Stretch="Uniform" />
+                      <TextBlock IsVisible="{Binding IsModNeutral}"
+                                 Text="–"
+                                 FontSize="14"
+                                 FontWeight="Bold"
+                                 Foreground="{DynamicResource InkMutedBrush}"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Spacing="1">
+                      <TextBlock Text="CoopHead plugin"
+                                 FontSize="13"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource InkPrimaryBrush}" />
+                      <TextBlock Text="{Binding ModStatusText}"
+                                 Classes="statusText"
+                                 Classes.good="{Binding IsModGood}"
+                                 Classes.warn="{Binding IsModWarn}"
+                                 FontSize="12"
+                                 TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Grid>
                 </Border>
               </Grid>
             </StackPanel>
@@ -385,13 +473,13 @@
                   Background="{DynamicResource CardPlateBrush}"
                   BorderBrush="{DynamicResource BannerWarnBorderBrush}"
                   BorderThickness="1"
-                  CornerRadius="13"
-                  Padding="15,12">
-            <StackPanel Spacing="8">
+                  CornerRadius="12"
+                  Padding="14,11">
+            <StackPanel Spacing="7">
               <TextBlock Text="{Binding SteamLaunchOptionTitle}"
-                         FontSize="11.5"
+                         FontSize="11"
                          FontWeight="Bold"
-                         LetterSpacing="0.8"
+                         LetterSpacing="0.9"
                          Foreground="{DynamicResource MarqueeGoldBrush}" />
               <TextBlock Text="In Steam → Cuphead → Properties → General → Launch Options, paste this once so Proton loads BepInEx:"
                          FontSize="12"
@@ -418,73 +506,72 @@
             </StackPanel>
           </Border>
 
-          <!-- Centered 1-2-3 Quick Start Card -->
+          <!-- Compact Horizontal 1-2-3 Quick Start Card -->
           <Border Background="{DynamicResource CardPlateBrush}"
                   BorderBrush="{DynamicResource HairlineBorderBrush}"
                   BorderThickness="1"
-                  CornerRadius="13"
-                  Padding="15,13">
-            <StackPanel Spacing="10">
+                  CornerRadius="12"
+                  Padding="14,11">
+            <StackPanel Spacing="8">
               <TextBlock Text="HOW TO PLAY ONLINE"
-                         FontSize="11.5"
+                         FontSize="11"
                          FontWeight="Bold"
-                         LetterSpacing="0.8"
-                         HorizontalAlignment="Center"
+                         LetterSpacing="0.9"
                          Foreground="{DynamicResource InkSecondaryBrush}" />
 
-              <StackPanel HorizontalAlignment="Center" Spacing="0">
+              <Grid ColumnDefinitions="Auto,*,Auto,*,Auto">
                 <!-- Step 1 -->
-                <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Center">
-                  <Border Width="22" Height="22" CornerRadius="11"
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Border Width="20" Height="20" CornerRadius="10"
                           BorderBrush="{DynamicResource MarqueeGoldBrush}" BorderThickness="1.5">
-                    <TextBlock Text="1" FontSize="12" FontWeight="Bold"
+                    <TextBlock Text="1" FontSize="11.5" FontWeight="Bold"
                                Foreground="{DynamicResource MarqueeGoldBrush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Border>
-                  <TextBlock Text="Launch Cuphead here" FontSize="13.5" VerticalAlignment="Center" />
+                  <TextBlock Text="Launch game" FontSize="12.5" VerticalAlignment="Center" />
                 </StackPanel>
 
-                <!-- Centered vertical connector -->
-                <Rectangle Width="1.5" Height="12" HorizontalAlignment="Center"
-                           Fill="{DynamicResource HairlineBorderBrush}" Margin="0,3" />
+                <TextBlock Grid.Column="1" Text="→" FontSize="13"
+                           Foreground="{DynamicResource InkMutedBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
 
                 <!-- Step 2 -->
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                  <Border Width="22" Height="22" CornerRadius="11"
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Border Width="20" Height="20" CornerRadius="10"
                           BorderBrush="{DynamicResource MarqueeGoldBrush}" BorderThickness="1.5">
-                    <TextBlock Text="2" FontSize="12" FontWeight="Bold"
+                    <TextBlock Text="2" FontSize="11.5" FontWeight="Bold"
                                Foreground="{DynamicResource MarqueeGoldBrush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Border>
-                  <TextBlock Text="Pick MULTIPLAYER or press" FontSize="13.5" VerticalAlignment="Center" />
+                  <TextBlock Text="Press" FontSize="12.5" VerticalAlignment="Center" />
                   <Border Background="{DynamicResource KeycapFaceBrush}"
                           BorderBrush="{DynamicResource KeycapEdgeBrush}"
                           BorderThickness="0,0,0,2.5"
                           CornerRadius="5"
-                          Padding="7,1"
+                          Padding="6,1"
                           VerticalAlignment="Center">
                     <TextBlock Text="{Binding OverlayShortcutText}"
-                               FontSize="12.5"
+                               FontSize="11.5"
                                FontWeight="Bold"
                                Foreground="{DynamicResource KeycapInkBrush}" />
                   </Border>
                 </StackPanel>
 
-                <!-- Centered vertical connector -->
-                <Rectangle Width="1.5" Height="12" HorizontalAlignment="Center"
-                           Fill="{DynamicResource HairlineBorderBrush}" Margin="0,3" />
+                <TextBlock Grid.Column="3" Text="→" FontSize="13"
+                           Foreground="{DynamicResource InkMutedBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
 
                 <!-- Step 3 -->
-                <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Center">
-                  <Border Width="22" Height="22" CornerRadius="11"
+                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Border Width="20" Height="20" CornerRadius="10"
                           BorderBrush="{DynamicResource MarqueeGoldBrush}" BorderThickness="1.5">
-                    <TextBlock Text="3" FontSize="12" FontWeight="Bold"
+                    <TextBlock Text="3" FontSize="11.5" FontWeight="Bold"
                                Foreground="{DynamicResource MarqueeGoldBrush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Border>
-                  <TextBlock Text="Invite a friend on Steam" FontSize="13.5" VerticalAlignment="Center" />
+                  <TextBlock Text="Invite on Steam" FontSize="12.5" VerticalAlignment="Center" />
                 </StackPanel>
-              </StackPanel>
+              </Grid>
             </StackPanel>
           </Border>
 
@@ -492,23 +579,40 @@
           <Button Classes="enamelCta"
                   IsEnabled="{Binding CanPrimaryExecute}"
                   Click="Primary_Click">
-            <Grid Height="56">
+            <Grid Height="54">
               <Border Margin="0,5,0,0"
                       CornerRadius="12"
                       Background="{DynamicResource CupRedLipBrush}" />
               <Border x:Name="CtaFace"
-                      Height="52"
+                      Height="50"
                       VerticalAlignment="Top"
                       CornerRadius="12"
                       BorderBrush="{DynamicResource CtaCreamRimBrush}"
-                      BorderThickness="2.2">
-                <TextBlock Text="{Binding PrimaryButtonText}"
-                           FontSize="18"
-                           FontWeight="ExtraBold"
-                           LetterSpacing="1"
-                           Foreground="{DynamicResource CtaCreamRimBrush}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center" />
+                      BorderThickness="2">
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="10">
+                  <Path IsVisible="{Binding IsLaunchAction}"
+                        Data="M 0,0 L 12,7.5 L 0,15 Z"
+                        Fill="{DynamicResource CtaCreamRimBrush}"
+                        Width="12" Height="15"
+                        VerticalAlignment="Center" />
+                  <Path IsVisible="{Binding IsInstallAction}"
+                        Data="M 7,1 L 7,12 M 2,8 L 7,13 L 12,8 M 1,15.5 L 13,15.5"
+                        Stroke="{DynamicResource CtaCreamRimBrush}"
+                        StrokeThickness="2.2"
+                        StrokeLineCap="Round"
+                        StrokeJoin="Round"
+                        Width="14" Height="16"
+                        VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding PrimaryButtonText}"
+                             FontSize="17"
+                             FontWeight="ExtraBold"
+                             LetterSpacing="1"
+                             Foreground="{DynamicResource CtaCreamRimBrush}"
+                             VerticalAlignment="Center" />
+                </StackPanel>
               </Border>
             </Grid>
           </Button>
@@ -518,26 +622,56 @@
             <Button Grid.Column="0"
                     Classes="subtleBtn"
                     Margin="0,0,8,0"
-                    Content="{Binding UpdateButtonText}"
                     ToolTip.Tip="{Binding UpdateButtonToolTip}"
                     IsEnabled="{Binding CanUpdate}"
-                    Click="UpdateNow_Click" />
+                    Click="UpdateNow_Click">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Path Data="M 6.5,1 L 6.5,9.5 M 3,6.5 L 6.5,10 L 10,6.5 M 1.5,12.5 L 11.5,12.5"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.7"
+                      StrokeLineCap="Round"
+                      StrokeJoin="Round"
+                      Width="12" Height="13" Stretch="Uniform" />
+                <TextBlock Text="{Binding UpdateButtonText}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
             <Button Grid.Column="1"
                     Classes="subtleBtn"
                     Margin="0,0,8,0"
-                    Content="Repair"
                     IsEnabled="{Binding CanRepair}"
-                    Click="Repair_Click" />
+                    Click="Repair_Click">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Path Data="M 11,3.5 A 5,5 0 1 0 12,8.5 M 11,1 L 11,4 L 8,4"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.7"
+                      StrokeLineCap="Round"
+                      StrokeJoin="Round"
+                      Width="12" Height="12" Stretch="Uniform" />
+                <TextBlock Text="REPAIR" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
             <Button Grid.Column="2"
                     Classes="subtleBtn"
                     Margin="0,0,8,0"
-                    Content="Twin Test"
                     IsVisible="{Binding SupportsTwinTest}"
                     IsEnabled="{Binding CanTwinTest}"
-                    Click="TwinTest_Click" />
+                    Click="TwinTest_Click">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Path Data="M 1,3 L 8,3 L 8,11 L 1,11 Z M 5,1 L 12,1 L 12,9 L 9.5,9"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.5"
+                      StrokeJoin="Round"
+                      Width="12" Height="11" Stretch="Uniform" />
+                <TextBlock Text="TWIN TEST" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
             <Button Grid.Column="4"
                     Classes="linkBtn"
                     Content="{Binding OptionsToggleLabel}"
+                    FontSize="12.5"
                     Click="ToggleOptions_Click" />
           </Grid>
 
@@ -546,13 +680,13 @@
                   Background="{DynamicResource CardPlateBrush}"
                   BorderBrush="{DynamicResource HairlineBorderBrush}"
                   BorderThickness="1"
-                  CornerRadius="13"
-                  Padding="15,13">
-            <StackPanel Spacing="10">
+                  CornerRadius="12"
+                  Padding="14,12">
+            <StackPanel Spacing="9">
               <TextBlock Text="PLUGIN VERSION"
-                         FontSize="11.5"
+                         FontSize="11"
                          FontWeight="Bold"
-                         LetterSpacing="0.8"
+                         LetterSpacing="0.9"
                          Foreground="{DynamicResource InkSecondaryBrush}" />
 
               <Grid ColumnDefinitions="*,Auto">
@@ -570,22 +704,24 @@
               </Grid>
 
               <TextBlock Text="Latest updates on launch. A chosen version stays pinned until you change it."
-                         FontSize="12"
+                         FontSize="11.5"
                          TextWrapping="Wrap"
                          Foreground="{DynamicResource InkMutedBrush}" />
 
-              <CheckBox Content="Include beta releases (both players need the same version)"
-                        IsChecked="{Binding IncludeBeta}" />
-              <CheckBox Content="Reinstall BepInEx loader on Repair (preserves config)"
-                        IsChecked="{Binding ForceReinstallBepInEx}" />
-              <CheckBox Content="Also remove BepInEx when uninstalling"
-                        IsChecked="{Binding RemoveBepInExOnUninstall}" />
-              <CheckBox Content="Swap Host / Guest roles for Twin Test"
-                        IsVisible="{Binding SupportsTwinTest}"
-                        IsChecked="{Binding SwapTwinRoles}" />
+              <StackPanel Spacing="4">
+                <CheckBox Content="Include beta releases (both players need the same version)"
+                          IsChecked="{Binding IncludeBeta}" />
+                <CheckBox Content="Reinstall BepInEx loader on Repair (preserves config)"
+                          IsChecked="{Binding ForceReinstallBepInEx}" />
+                <CheckBox Content="Also remove BepInEx when uninstalling"
+                          IsChecked="{Binding RemoveBepInExOnUninstall}" />
+                <CheckBox Content="Swap Host / Guest roles for Twin Test"
+                          IsVisible="{Binding SupportsTwinTest}"
+                          IsChecked="{Binding SwapTwinRoles}" />
+              </StackPanel>
 
               <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Grid.Column="0" Text="Appearance" Margin="0,0,12,0" VerticalAlignment="Center" FontSize="13" />
+                <TextBlock Grid.Column="0" Text="Appearance" Margin="0,0,12,0" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" />
                 <ComboBox Grid.Column="1" SelectedIndex="{Binding AppearanceIndex}" HorizontalAlignment="Stretch">
                   <ComboBoxItem Content="Match OS" />
                   <ComboBoxItem Content="Projection Booth (Dark)" />
@@ -593,14 +729,14 @@
                 </ComboBox>
               </Grid>
 
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Classes="subtleBtn" Content="Copy Steam Launch Option" IsVisible="{Binding HasSteamLaunchOption}" Click="CopyLaunchOption_Click" />
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                <Button Classes="subtleBtn" Content="Copy Launch Option" IsVisible="{Binding HasSteamLaunchOption}" Click="CopyLaunchOption_Click" />
                 <Button Classes="subtleBtn" Content="Open BepInEx Logs" Click="OpenLogs_Click" />
-                <Button Classes="subtleBtn" Content="Uninstall" IsEnabled="{Binding CanUninstall}" Click="Uninstall_Click" />
+                <Button Classes="dangerBtn" Content="Uninstall" IsEnabled="{Binding CanUninstall}" Click="Uninstall_Click" />
               </StackPanel>
 
               <TextBlock Text="{Binding UpdateStatusSummary}"
-                         FontSize="11.5"
+                         FontSize="11"
                          TextWrapping="Wrap"
                          Foreground="{DynamicResource InkMutedBrush}" />
             </StackPanel>
@@ -617,17 +753,17 @@
           </Border>
 
           <!-- Footer -->
-          <Border BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+          <Border BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Grid.Column="0"
                          Text="Fan project · not affiliated with Studio MDHR"
-                         FontSize="12"
+                         FontSize="11.5"
                          Foreground="{DynamicResource InkMutedBrush}"
                          VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                <Button Classes="linkBtn" Content="Check for updates" FontSize="12" IsEnabled="{Binding CanCheckUpdates}" Click="RefreshUpdates_Click" />
-                <TextBlock Text="·" FontSize="12" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
-                <Button Classes="linkBtn" Content="GitHub" FontSize="12" Click="GitHub_Click" />
+                <Button Classes="linkBtn" Content="Check for updates" FontSize="11.5" IsEnabled="{Binding CanCheckUpdates}" Click="RefreshUpdates_Click" />
+                <TextBlock Text="·" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                <Button Classes="linkBtn" Content="GitHub" FontSize="11.5" Click="GitHub_Click" />
               </StackPanel>
             </Grid>
           </Border>

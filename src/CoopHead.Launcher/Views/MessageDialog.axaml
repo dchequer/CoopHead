@@ -10,6 +10,34 @@
         Background="{DynamicResource CardPlateBrush}"
         Foreground="{DynamicResource InkPrimaryBrush}"
         Title="CoopHead">
+  <Window.Styles>
+    <Style Selector="Button.dialogCancel">
+      <Setter Property="Background" Value="{DynamicResource SecondarySurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="16,7" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.dialogCancel:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SecondaryHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.dialogConfirm">
+      <Setter Property="Background" Value="{DynamicResource CupRedBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource CtaCreamRimBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="18,7" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.dialogConfirm:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource CupRedHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource CtaCreamRimBrush}" />
+    </Style>
+  </Window.Styles>
+
   <Border BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1.2" Padding="22,20">
     <StackPanel Spacing="14">
       <TextBlock x:Name="TitleBlock"
@@ -23,20 +51,13 @@
                  TextWrapping="Wrap" />
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,4,0,0">
         <Button x:Name="CancelButton"
+                Classes="dialogCancel"
                 Content="Cancel"
                 IsVisible="False"
-                Padding="16,7"
-                CornerRadius="8"
-                Background="{DynamicResource SecondarySurfaceBrush}"
-                Foreground="{DynamicResource InkPrimaryBrush}"
                 Click="Cancel_Click" />
         <Button x:Name="ConfirmButton"
+                Classes="dialogConfirm"
                 Content="OK"
-                Padding="18,7"
-                CornerRadius="8"
-                FontWeight="SemiBold"
-                Background="{DynamicResource CupRedBrush}"
-                Foreground="{DynamicResource CtaCreamRimBrush}"
                 Click="Confirm_Click" />
       </StackPanel>
     </StackPanel>
