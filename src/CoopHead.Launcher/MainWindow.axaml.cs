@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using CoopHead.Launcher.Services;
 using CoopHead.Launcher.ViewModels;
 using CoopHead.Launcher.Views;
@@ -60,6 +61,10 @@ namespace CoopHead.Launcher
             if (_vm.IsMacOS)
             {
                 ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.PreferSystemChrome;
+                if (OuterBorder != null)
+                {
+                    OuterBorder.BorderThickness = new Thickness(0);
+                }
             }
             else
             {
@@ -71,7 +76,14 @@ namespace CoopHead.Launcher
         {
             if (e.PropertyName == nameof(LauncherViewModel.CurrentBannerKind))
             {
-                ApplyBannerVisuals();
+                if (Dispatcher.UIThread.CheckAccess())
+                {
+                    ApplyBannerVisuals();
+                }
+                else
+                {
+                    Dispatcher.UIThread.Post(ApplyBannerVisuals);
+                }
             }
         }
 

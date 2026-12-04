@@ -7,13 +7,13 @@
       <ResourceDictionary.ThemeDictionaries>
         <!-- Projection Booth (Dark) -->
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="CanvasBaseBrush" Color="#EE16120E" />
+          <SolidColorBrush x:Key="CanvasBaseBrush" Color="#16120E" />
           <SolidColorBrush x:Key="CardPlateBrush" Color="#211B16" />
           <SolidColorBrush x:Key="RecessedWellBrush" Color="#120E0B" />
-          <SolidColorBrush x:Key="HairlineBorderBrush" Color="#1CF4EAD5" />
-          <SolidColorBrush x:Key="WellBorderBrush" Color="#17F4EAD5" />
-          <SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#10F4EAD5" />
-          <SolidColorBrush x:Key="SecondaryHoverBrush" Color="#1CF4EAD5" />
+          <SolidColorBrush x:Key="HairlineBorderBrush" Color="#22F4EAD5" />
+          <SolidColorBrush x:Key="WellBorderBrush" Color="#1DF4EAD5" />
+          <SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#12F4EAD5" />
+          <SolidColorBrush x:Key="SecondaryHoverBrush" Color="#20F4EAD5" />
           <SolidColorBrush x:Key="InkPrimaryBrush" Color="#F4EAD5" />
           <SolidColorBrush x:Key="InkSecondaryBrush" Color="#B3A389" />
           <SolidColorBrush x:Key="InkMutedBrush" Color="#7E705D" />
@@ -26,6 +26,8 @@
           <SolidColorBrush x:Key="MarqueeGoldBrush" Color="#E2AB2E" />
           <SolidColorBrush x:Key="MarqueeGoldAccentBrush" Color="#E2AB2E" />
           <SolidColorBrush x:Key="AlertCrimsonBrush" Color="#DF5A50" />
+          <SolidColorBrush x:Key="DangerBorderBrush" Color="#55DF5A50" />
+          <SolidColorBrush x:Key="DangerHoverBrush" Color="#26DF5A50" />
           <SolidColorBrush x:Key="BannerGoodStartBrush" Color="#1E3E2C" />
           <SolidColorBrush x:Key="BannerGoodEndBrush" Color="#162B1F" />
           <SolidColorBrush x:Key="BannerGoodBorderBrush" Color="#397B55" />
@@ -47,13 +49,13 @@
 
         <!-- Celluloid Cream (Light) -->
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="CanvasBaseBrush" Color="#F2F4ECDC" />
+          <SolidColorBrush x:Key="CanvasBaseBrush" Color="#F4ECDC" />
           <SolidColorBrush x:Key="CardPlateBrush" Color="#FCF8EE" />
           <SolidColorBrush x:Key="RecessedWellBrush" Color="#EAE0CA" />
-          <SolidColorBrush x:Key="HairlineBorderBrush" Color="#1F1F1812" />
-          <SolidColorBrush x:Key="WellBorderBrush" Color="#1C1F1812" />
-          <SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#0D1F1812" />
-          <SolidColorBrush x:Key="SecondaryHoverBrush" Color="#181F1812" />
+          <SolidColorBrush x:Key="HairlineBorderBrush" Color="#221F1812" />
+          <SolidColorBrush x:Key="WellBorderBrush" Color="#1E1F1812" />
+          <SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#0F1F1812" />
+          <SolidColorBrush x:Key="SecondaryHoverBrush" Color="#1A1F1812" />
           <SolidColorBrush x:Key="InkPrimaryBrush" Color="#1F1812" />
           <SolidColorBrush x:Key="InkSecondaryBrush" Color="#685947" />
           <SolidColorBrush x:Key="InkMutedBrush" Color="#8B7B67" />
@@ -66,6 +68,8 @@
           <SolidColorBrush x:Key="MarqueeGoldBrush" Color="#9E6A08" />
           <SolidColorBrush x:Key="MarqueeGoldAccentBrush" Color="#B98012" />
           <SolidColorBrush x:Key="AlertCrimsonBrush" Color="#C53930" />
+          <SolidColorBrush x:Key="DangerBorderBrush" Color="#55C53930" />
+          <SolidColorBrush x:Key="DangerHoverBrush" Color="#1AC53930" />
           <SolidColorBrush x:Key="BannerGoodStartBrush" Color="#E2F3E8" />
           <SolidColorBrush x:Key="BannerGoodEndBrush" Color="#D5EBDD" />
           <SolidColorBrush x:Key="BannerGoodBorderBrush" Color="#76BA91" />
@@ -85,10 +89,98 @@
           <SolidColorBrush x:Key="BadgeBorderBrush" Color="#73B98012" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+
+      <!-- Override Fluent accent blues so checkboxes/comboboxes/inputs belong to CoopHead -->
+      <SolidColorBrush x:Key="SystemControlHighlightAccentBrush" Color="#E2AB2E" />
+      <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#44E2AB2E" />
     </ResourceDictionary>
   </Application.Resources>
 
   <Application.Styles>
     <FluentTheme />
+
+    <!-- Warm-themed CheckBox -->
+    <Style Selector="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Padding" Value="8,2,0,2" />
+    </Style>
+    <Style Selector="CheckBox:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+    </Style>
+    <Style Selector="CheckBox /template/ Border#NormalRectangle">
+      <Setter Property="BorderBrush" Value="{DynamicResource WellBorderBrush}" />
+      <Setter Property="Background" Value="{DynamicResource RecessedWellBrush}" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="CheckBox:pointerover /template/ Border#NormalRectangle">
+      <Setter Property="BorderBrush" Value="{DynamicResource MarqueeGoldBrush}" />
+    </Style>
+    <Style Selector="CheckBox:checked /template/ Border#NormalRectangle">
+      <Setter Property="Background" Value="{DynamicResource MarqueeGoldAccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MarqueeGoldAccentBrush}" />
+    </Style>
+    <Style Selector="CheckBox:checked /template/ Path#CheckGlyph">
+      <Setter Property="Fill" Value="#16120E" />
+    </Style>
+
+    <!-- Warm-themed ComboBox -->
+    <Style Selector="ComboBox">
+      <Setter Property="Background" Value="{DynamicResource RecessedWellBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource WellBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="ComboBox:pointerover /template/ Border#Background">
+      <Setter Property="Background" Value="{DynamicResource SecondaryHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BadgeBorderBrush}" />
+    </Style>
+    <Style Selector="ComboBox /template/ Border#PopupBorder">
+      <Setter Property="Background" Value="{DynamicResource CardPlateBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="ComboBoxItem">
+      <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+      <Setter Property="FontSize" Value="12.5" />
+    </Style>
+    <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SecondaryHoverBrush}" />
+    </Style>
+    <Style Selector="ComboBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BadgeFillBrush}" />
+    </Style>
+
+    <!-- Seamless Folder TextBox inside recessed well -->
+    <Style Selector="TextBox.folderInput">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+    </Style>
+    <Style Selector="TextBox.folderInput /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.folderInput:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.folderInput:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <!-- Crisp ProgressBar -->
+    <Style Selector="ProgressBar">
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
   </Application.Styles>
 </Application>
