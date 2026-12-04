@@ -88,40 +88,54 @@ if [[ "$branch" != master && "$allow_non_master" == false && "$dry_run" == false
 fi
 
 head_commit="$(git rev-parse HEAD)"
-release_commit="$(gh release view "$tag" --json targetCommitish --jq '.targetCommitish')"
-[[ -n "$release_commit" ]] || { echo "Release $tag has no target commit." >&2; exit 1; }
-# Published tags identify the exact commit even if targetCommitish is a branch name.
-git fetch origin --tags --quiet
-if git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null 2>&1; then
-    release_commit="$(git rev-parse "refs/tags/$tag^{commit}")"
-elif [[ "$release_commit" =~ ^[[:xdigit:]]{7,40}$ ]]; then
-    release_commit="$(git rev-parse "$release_commit^{commit}")"
-else
-    echo "Cannot resolve target commit '$release_commit' for $tag." >&2
-    exit 1
-fi
-if [[ "$head_commit" != "$release_commit" ]]; then
-    echo "Release $tag targets $release_commit, but HEAD is $head_commit. Check out the release commit first." >&2
-    exit 1
-fi
-
-release_assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-has_asset() { grep -Fxq "$1" <<< "$release_assets"; }
-if [[ "$launcher_only" == false ]] && ! has_asset CoopHeadInstaller.exe; then
-    echo "Release $tag needs CoopHeadInstaller.exe before plugin attachment." >&2
-    exit 1
-fi
-if [[ "$skip_launcher" == true ]]; then
-    for asset in CoopHead-macOS.dmg CoopHead.app.zip; do
-        has_asset "$asset" || { echo "Release $tag is missing $asset; build the launcher instead." >&2; exit 1; }
-    done
-fi
-
+release_assets=""
 build_launcher=false
-if [[ "$with_launcher" == true || "$launcher_only" == true ]]; then
-    build_launcher=true
-elif [[ "$skip_launcher" == false ]] && { ! has_asset CoopHead-macOS.dmg || ! has_asset CoopHead.app.zip; }; then
-    build_launcher=true
+has_asset() { grep -Fxq "$1" <<< "$release_assets"; }
+
+if [[ "$dry_run" == false ]]; then
+    if ! gh release view "$tag" --json tagName >/dev/null 2>&1 && [[ "$launcher_only" == true ]]; then
+        if gh release view "launcher-v$version" --json tagName >/dev/null 2>&1; then
+            tag="launcher-v$version"
+        fi
+    fi
+
+    release_commit="$(gh release view "$tag" --json targetCommitish --jq '.targetCommitish')"
+    [[ -n "$release_commit" ]] || { echo "Release $tag has no target commit." >&2; exit 1; }
+    # Published tags identify the exact commit even if targetCommitish is a branch name.
+    git fetch origin --tags --quiet
+    if git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null 2>&1; then
+        release_commit="$(git rev-parse "refs/tags/$tag^{commit}")"
+    elif [[ "$release_commit" =~ ^[[:xdigit:]]{7,40}$ ]]; then
+        release_commit="$(git rev-parse "$release_commit^{commit}")"
+    else
+        echo "Cannot resolve target commit '$release_commit' for $tag." >&2
+        exit 1
+    fi
+    if [[ "$head_commit" != "$release_commit" ]]; then
+        echo "Release $tag targets $release_commit, but HEAD is $head_commit. Check out the release commit first." >&2
+        exit 1
+    fi
+
+    release_assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+    if [[ "$launcher_only" == false ]] && ! has_asset CoopHeadInstaller.exe; then
+        echo "Release $tag needs CoopHeadInstaller.exe before plugin attachment." >&2
+        exit 1
+    fi
+    if [[ "$skip_launcher" == true ]]; then
+        for asset in CoopHead-macOS.dmg CoopHead.app.zip; do
+            has_asset "$asset" || { echo "Release $tag is missing $asset; build the launcher instead." >&2; exit 1; }
+        done
+    fi
+
+    if [[ "$with_launcher" == true || "$launcher_only" == true ]]; then
+        build_launcher=true
+    elif [[ "$skip_launcher" == false ]] && { ! has_asset CoopHead-macOS.dmg || ! has_asset CoopHead.app.zip; }; then
+        build_launcher=true
+    fi
+else
+    if [[ "$with_launcher" == true || "$launcher_only" == true ]]; then
+        build_launcher=true
+    fi
 fi
 
 mkdir -p "$stage_dir"
@@ -170,7 +184,7 @@ EOF
     assets+=("$stage_dir/coophead-manifest.json")
 
     # The draft workflow may have built the Windows installer but not the plugin ZIP.
-    if ! has_asset "CoopHead-$version.zip"; then
+    if [[ "$dry_run" == false ]] && ! has_asset "CoopHead-$version.zip"; then
         zip_stage="$(mktemp -d "${TMPDIR:-/tmp}/coophead-release.XXXXXX")"
         trap 'rm -rf "$zip_stage"' EXIT
         mkdir -p "$zip_stage/scripts"

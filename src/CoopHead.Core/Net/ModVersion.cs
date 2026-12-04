@@ -70,5 +70,94 @@ namespace CoopHead.Core.Net
             }
             return n;
         }
+
+        /// <summary>
+        /// Scans a GitHub Releases API JSON array and returns the highest published vX.Y.Z plugin version
+        /// that is not a draft and includes coophead-manifest.json + CoopHead.Plugin.dll + CoopHead.Core.dll.
+        /// Ignores launcher-only releases (e.g. launcher-vX.Y.Z).
+        /// </summary>
+        public static string FindNewestPublishedPluginVersion(string releasesJson)
+        {
+            if (string.IsNullOrEmpty(releasesJson))
+            {
+                return string.Empty;
+            }
+
+            string best = string.Empty;
+            int depth = 0;
+            int objStart = -1;
+            bool inString = false;
+            bool escaped = false;
+
+            for (int i = 0; i < releasesJson.Length; i++)
+            {
+                char c = releasesJson[i];
+                if (inString)
+                {
+                    if (escaped)
+                    {
+                        escaped = false;
+                    }
+                    else if (c == '\\')
+                    {
+                        escaped = true;
+                    }
+                    else if (c == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                if (c == '"')
+                {
+                    inString = true;
+                }
+                else if (c == '{')
+                {
+                    if (depth == 0)
+                    {
+                        objStart = i;
+                    }
+                    depth++;
+                }
+                else if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0 && objStart >= 0)
+                    {
+                        string obj = releasesJson.Substring(objStart, i - objStart + 1);
+                        string candidate = ExtractInstallablePluginVersion(obj);
+                        if (candidate.Length > 0 && (best.Length == 0 || Compare(candidate, best) > 0))
+                        {
+                            best = candidate;
+                        }
+                        objStart = -1;
+                    }
+                }
+            }
+
+            return best;
+        }
+
+        private static string ExtractInstallablePluginVersion(string releaseJson)
+        {
+            if (System.Text.RegularExpressions.Regex.IsMatch(releaseJson, "\"draft\"\\s*:\\s*true", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                return string.Empty;
+            }
+            var tagMatch = System.Text.RegularExpressions.Regex.Match(releaseJson, "\"tag_name\"\\s*:\\s*\"v(\\d+\\.\\d+\\.\\d+)\"");
+            if (!tagMatch.Success)
+            {
+                return string.Empty;
+            }
+            if (releaseJson.IndexOf("coophead-manifest.json", StringComparison.Ordinal) < 0 ||
+                releaseJson.IndexOf("CoopHead.Plugin.dll", StringComparison.Ordinal) < 0 ||
+                releaseJson.IndexOf("CoopHead.Core.dll", StringComparison.Ordinal) < 0)
+            {
+                return string.Empty;
+            }
+            return tagMatch.Groups[1].Value;
+        }
     }
 }

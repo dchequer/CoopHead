@@ -120,15 +120,7 @@ namespace CoopHead.Plugin.UI
                     yield break;
                 }
 
-                string latest = string.Empty;
-                foreach (Match m in Regex.Matches(req.downloadHandler.text ?? string.Empty, "\"tag_name\"\\s*:\\s*\"v(\\d+\\.\\d+\\.\\d+)\""))
-                {
-                    string v = m.Groups[1].Value;
-                    if (latest.Length == 0 || ModVersion.Compare(v, latest) > 0)
-                    {
-                        latest = v;
-                    }
-                }
+                string latest = ModVersion.FindNewestPublishedPluginVersion(req.downloadHandler.text ?? string.Empty);
                 if (latest.Length == 0)
                 {
                     yield break;
