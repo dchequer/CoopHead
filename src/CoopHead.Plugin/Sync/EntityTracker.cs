@@ -29,9 +29,21 @@ namespace CoopHead.Plugin.Sync
             public readonly List<Animator> DisabledAnimators = new List<Animator>();
         }
 
-        private readonly EntityRegistry<AbstractCollidableObject> _registry = new EntityRegistry<AbstractCollidableObject>();
-        private readonly List<AbstractCollidableObject> _pending = new List<AbstractCollidableObject>();
-        private readonly List<AbstractCollidableObject> _deferredInactive = new List<AbstractCollidableObject>();
+        private sealed class DestroyNotifier : MonoBehaviour
+        {
+            public AbstractMonoBehaviour Target;
+            private void OnDestroy()
+            {
+                if (Target != null)
+                {
+                    Instance?.OnDestroyed(Target);
+                }
+            }
+        }
+
+        private readonly EntityRegistry<AbstractMonoBehaviour> _registry = new EntityRegistry<AbstractMonoBehaviour>();
+        private readonly List<AbstractMonoBehaviour> _pending = new List<AbstractMonoBehaviour>();
+        private readonly List<AbstractMonoBehaviour> _deferredInactive = new List<AbstractMonoBehaviour>();
         private readonly Dictionary<GameObject, SuppressedEntry> _suppressed = new Dictionary<GameObject, SuppressedEntry>();
         private CoopSessionManager _session;
         private bool _levelStarted;
@@ -39,7 +51,7 @@ namespace CoopHead.Plugin.Sync
 
         public static EntityTracker Instance { get; private set; }
 
-        public EntityRegistry<AbstractCollidableObject> Registry => _registry;
+        public EntityRegistry<AbstractMonoBehaviour> Registry => _registry;
         public int IgnoredSpawns { get; private set; }
         public int Swept { get; private set; }
         public int PoolSpawns { get; private set; }
@@ -101,18 +113,33 @@ namespace CoopHead.Plugin.Sync
                 + _registry.SceneHash.ToString("X8") + ", collisions " + _registry.Collisions + ").");
         }
 
-        /// <summary>Base Awake of every game component; only collidables awoken after Level.Start matter.</summary>
-        public void OnAwake(AbstractPausableComponent component)
+        /// <summary>Base Awake of every game component; tracks collidables and spawned gameplay AbstractMonoBehaviours.</summary>
+        public void OnAwake(AbstractMonoBehaviour component)
         {
-            if (!_levelStarted || EntityReplicator.CreatingMirror || !(component is AbstractCollidableObject c) || !Active)
+            if (!_levelStarted || EntityReplicator.CreatingMirror || component == null || !Active)
             {
                 return;
             }
-            if (!IsHost && !(c is Effect) && !IsIgnored(c))
+            if (!(component is AbstractCollidableObject))
             {
-                SuppressEagerly(c.gameObject);
+                // Defer to AbstractCollidableObject if the same GameObject carries one.
+                if (component.GetComponent<AbstractCollidableObject>() != null)
+                {
+                    return;
+                }
+                if (ShouldIgnoreNonCollidable(component))
+                {
+                    return;
+                }
             }
-            _pending.Add(c);
+            if (!IsHost && !(component is Effect) && !IsIgnored(component))
+            {
+                SuppressEagerly(component.gameObject);
+            }
+            if (!_pending.Contains(component))
+            {
+                _pending.Add(component);
+            }
         }
 
         /// <summary>ObjectPool.Spawn popped an existing pooled GameObject (no Awake re-run).</summary>
@@ -122,8 +149,12 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
-            AbstractCollidableObject c = go.GetComponent<AbstractCollidableObject>();
+            AbstractMonoBehaviour c = (AbstractMonoBehaviour)go.GetComponent<AbstractCollidableObject>() ?? go.GetComponent<AbstractMonoBehaviour>();
             if (c == null)
+            {
+                return;
+            }
+            if (!(c is AbstractCollidableObject) && ShouldIgnoreNonCollidable(c))
             {
                 return;
             }
@@ -132,7 +163,10 @@ namespace CoopHead.Plugin.Sync
                 SuppressEagerly(go);
             }
             PoolSpawns++;
-            _pending.Add(c);
+            if (!_pending.Contains(c))
+            {
+                _pending.Add(c);
+            }
         }
 
         /// <summary>ObjectPool.Recycle returned a pooled GameObject (no OnDestroy).</summary>
@@ -143,7 +177,7 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
             RestoreSuppressed(go);
-            AbstractCollidableObject c = go.GetComponent<AbstractCollidableObject>();
+            AbstractMonoBehaviour c = (AbstractMonoBehaviour)go.GetComponent<AbstractCollidableObject>() ?? go.GetComponent<AbstractMonoBehaviour>();
             if (c == null)
             {
                 return;
@@ -151,7 +185,7 @@ namespace CoopHead.Plugin.Sync
             _pending.Remove(c);
             _deferredInactive.Remove(c);
             uint id = _registry.Unregister(c);
-            if (IsHost && EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned)
+            if (IsHost && EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
             {
                 EntityReplicator.Instance?.HostDestroyed(id);
             }
@@ -185,7 +219,7 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
-        public void OnDestroyed(AbstractCollidableObject c)
+        public void OnDestroyed(AbstractMonoBehaviour c)
         {
             if (!_levelStarted || c == null)
             {
@@ -195,7 +229,7 @@ namespace CoopHead.Plugin.Sync
             _deferredInactive.Remove(c);
             _suppressed.Remove(c.gameObject);
             uint id = _registry.Unregister(c);
-            if (IsHost && EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned)
+            if (IsHost && EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
             {
                 EntityReplicator.Instance?.HostDestroyed(id);
             }
@@ -206,13 +240,37 @@ namespace CoopHead.Plugin.Sync
         {
             for (Transform t = c != null ? c.transform : null; t != null; t = t.parent)
             {
-                AbstractCollidableObject o = t.GetComponent<AbstractCollidableObject>();
-                if (o != null && _registry.TryGetId(o, out uint id))
+                AbstractMonoBehaviour[] monos = t.GetComponents<AbstractMonoBehaviour>();
+                for (int i = 0; i < monos.Length; i++)
                 {
-                    return id;
+                    if (monos[i] != null && _registry.TryGetId(monos[i], out uint id))
+                    {
+                        return id;
+                    }
                 }
             }
             return 0;
+        }
+
+        /// <summary>True if a guest MonoBehaviour is boss/enemy AI whose coroutines must not run locally.</summary>
+        public bool IsAiSuppressedOnGuest(AbstractMonoBehaviour mb)
+        {
+            if (mb == null || !(mb is AbstractPausableComponent) || IsIgnored(mb))
+            {
+                return false;
+            }
+            if (mb is Effect || mb is DamageReceiver || mb is AbstractPlayerController
+                || mb is AbstractSwitch || mb is LevelPlatform || mb is AbstractLevelHUDComponent
+                || mb is LevelEnd || mb is Cutscene)
+            {
+                return false;
+            }
+            if (mb is AbstractLevelEntity || mb.GetComponentInParent<AbstractLevelEntity>() != null)
+            {
+                return true;
+            }
+            uint id = NetIdOf(mb);
+            return id != 0;
         }
 
         public bool IsSuppressed(Component c)
@@ -227,7 +285,7 @@ namespace CoopHead.Plugin.Sync
             return false;
         }
 
-        public void UnsuppressIfPlayerOwned(AbstractCollidableObject c)
+        public void UnsuppressIfPlayerOwned(AbstractMonoBehaviour c)
         {
             if (c != null)
             {
@@ -317,8 +375,8 @@ namespace CoopHead.Plugin.Sync
             {
                 for (int i = _deferredInactive.Count - 1; i >= 0; i--)
                 {
-                    AbstractCollidableObject c = _deferredInactive[i];
-                    if (c == null || _registry.Contains(c) || IsIgnored(c) || HasRegisteredSpawnAncestor(c))
+                    AbstractMonoBehaviour c = _deferredInactive[i];
+                    if (c == null || _registry.Contains(c) || HasRegisteredOnSameGameObject(c.gameObject) || IsIgnored(c) || HasRegisteredSpawnAncestor(c))
                     {
                         _deferredInactive.RemoveAt(i);
                         continue;
@@ -328,12 +386,7 @@ namespace CoopHead.Plugin.Sync
                         continue;
                     }
                     _deferredInactive.RemoveAt(i);
-                    string key = PrefabKey(c);
-                    uint id = _registry.RegisterSpawn(key, c);
-                    if (id != 0)
-                    {
-                        EntityReplicator.Instance?.HostSpawned(id, c, key);
-                    }
+                    RegisterHostSpawn(c);
                 }
             }
 
@@ -342,7 +395,7 @@ namespace CoopHead.Plugin.Sync
                 _nextSweep = Time.realtimeSinceStartup + SweepInterval;
                 Swept += _registry.RemoveWhere(o => o == null, id =>
                 {
-                    if (IsHost && EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned)
+                    if (IsHost && EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
                     {
                         EntityReplicator.Instance?.HostDestroyed(id);
                     }
@@ -350,9 +403,40 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
-        private void Classify(AbstractCollidableObject c)
+        private void RegisterHostSpawn(AbstractMonoBehaviour c)
         {
-            if (c == null || _registry.Contains(c))
+            string key = PrefabKey(c);
+            uint id = _registry.RegisterSpawn(key, c);
+            if (id != 0)
+            {
+                if (!(c is AbstractCollidableObject) && c.GetComponent<DestroyNotifier>() == null)
+                {
+                    c.gameObject.AddComponent<DestroyNotifier>().Target = c;
+                }
+                EntityReplicator.Instance?.HostSpawned(id, c, key);
+            }
+        }
+
+        private bool HasRegisteredOnSameGameObject(GameObject go)
+        {
+            if (go == null)
+            {
+                return false;
+            }
+            AbstractMonoBehaviour[] monos = go.GetComponents<AbstractMonoBehaviour>();
+            for (int i = 0; i < monos.Length; i++)
+            {
+                if (monos[i] != null && _registry.Contains(monos[i]))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void Classify(AbstractMonoBehaviour c)
+        {
+            if (c == null || _registry.Contains(c) || HasRegisteredOnSameGameObject(c.gameObject))
             {
                 return;
             }
@@ -381,12 +465,7 @@ namespace CoopHead.Plugin.Sync
                     }
                     return;
                 }
-                string key = PrefabKey(c);
-                uint id = _registry.RegisterSpawn(key, c);
-                if (id != 0)
-                {
-                    EntityReplicator.Instance?.HostSpawned(id, c, key);
-                }
+                RegisterHostSpawn(c);
             }
             else
             {
@@ -416,21 +495,38 @@ namespace CoopHead.Plugin.Sync
             Destroy(go);
         }
 
-        private bool HasRegisteredSpawnAncestor(AbstractCollidableObject c)
+        private bool HasRegisteredSpawnAncestor(AbstractMonoBehaviour c)
         {
             for (Transform t = c.transform.parent; t != null; t = t.parent)
             {
-                AbstractCollidableObject parent = t.GetComponent<AbstractCollidableObject>();
-                if (parent != null && _registry.TryGetId(parent, out uint id) && EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned)
+                AbstractMonoBehaviour[] parents = t.GetComponents<AbstractMonoBehaviour>();
+                for (int i = 0; i < parents.Length; i++)
                 {
-                    return true;
+                    AbstractMonoBehaviour parent = parents[i];
+                    if (parent != null && _registry.TryGetId(parent, out uint id) && EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
+                    {
+                        return true;
+                    }
                 }
             }
             return false;
         }
 
-        /// <summary>Players, their bullets, supers and weapons, and visual effects aren't gameplay entities.</summary>
-        public static bool IsIgnored(AbstractCollidableObject c)
+        private static bool ShouldIgnoreNonCollidable(AbstractMonoBehaviour m)
+        {
+            if (m == null || m.transform.parent != null)
+            {
+                return true;
+            }
+            if (m.GetComponentInChildren<Renderer>(true) == null && m.GetComponentInChildren<Collider2D>(true) == null)
+            {
+                return true;
+            }
+            return IsIgnored(m);
+        }
+
+        /// <summary>Players, their bullets, supers and weapons, UI, and visual effects aren't gameplay entities.</summary>
+        public static bool IsIgnored(AbstractMonoBehaviour c)
         {
             if (c is Effect)
             {
@@ -447,11 +543,21 @@ namespace CoopHead.Plugin.Sync
                     return true; // hurts enemies only: a player's bullet, super or charm
                 }
             }
-            if (c.CompareTag("PlayerProjectile") || c.GetComponentInParent<AbstractPlayerController>() != null)
+            if (c.CompareTag("PlayerProjectile") || c.CompareTag("Player") || c.GetComponentInParent<AbstractPlayerController>() != null)
             {
                 return true;
             }
-            for (Type t = c.GetType(); t != null && t != typeof(AbstractCollidableObject); t = t.BaseType)
+            if (!(c is AbstractCollidableObject))
+            {
+                if (c is AbstractPlayerController || c is AbstractLevelHUDComponent || c is LevelEnd
+                    || c is Cutscene || c is SceneLoader || c is ScrollingSprite || c is ScrollingAnimatedSprite
+                    || c is PlatformingLevelEnemySpawner || c is CupheadLevelCamera || c is LevelAudio
+                    || c.GetComponent<RectTransform>() != null || c.GetComponentInParent<Canvas>() != null)
+                {
+                    return true;
+                }
+            }
+            for (Type t = c.GetType(); t != null && t != typeof(AbstractMonoBehaviour); t = t.BaseType)
             {
                 string name = t.Name;
                 if (name.StartsWith("Weapon", StringComparison.Ordinal)
@@ -463,7 +569,18 @@ namespace CoopHead.Plugin.Sync
                     || name.StartsWith("AbstractPlane", StringComparison.Ordinal)
                     || name.StartsWith("Charm", StringComparison.Ordinal)
                     || name.StartsWith("ArcadePlayer", StringComparison.Ordinal)
-                    || name.StartsWith("ArcadeWeapon", StringComparison.Ordinal))
+                    || name.StartsWith("ArcadeWeapon", StringComparison.Ordinal)
+                    || (!(c is AbstractCollidableObject) && (name.StartsWith("LevelGUI", StringComparison.Ordinal)
+                        || name.StartsWith("LevelGameOver", StringComparison.Ordinal)
+                        || name.StartsWith("LevelPause", StringComparison.Ordinal)
+                        || name.StartsWith("LevelNewPlayer", StringComparison.Ordinal)
+                        || name.StartsWith("LevelHUD", StringComparison.Ordinal)
+                        || name.StartsWith("LevelIntro", StringComparison.Ordinal)
+                        || name.StartsWith("LevelKO", StringComparison.Ordinal)
+                        || name.StartsWith("LevelAudio", StringComparison.Ordinal)
+                        || name.StartsWith("SpeechBubble", StringComparison.Ordinal)
+                        || name.StartsWith("Cuphead", StringComparison.Ordinal)
+                        || name.StartsWith("Dialoguer", StringComparison.Ordinal))))
                 {
                     return true;
                 }
@@ -472,7 +589,7 @@ namespace CoopHead.Plugin.Sync
         }
 
         /// <summary>"Type/PrefabName": the same prefab on both PCs (clones lose the "(Clone)" suffix).</summary>
-        public static string PrefabKey(AbstractCollidableObject c)
+        public static string PrefabKey(AbstractMonoBehaviour c)
         {
             string name = c.gameObject.name;
             int clone = name.IndexOf("(Clone)", StringComparison.Ordinal);

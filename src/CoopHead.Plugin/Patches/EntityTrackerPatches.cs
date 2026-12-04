@@ -6,14 +6,14 @@ using UnityEngine;
 
 namespace CoopHead.Plugin.Patches
 {
-    // EntityTracker feed: base Awake catches newly instantiated collidables, and ObjectPool patches catch
-    // pooled spawns/recycles that reuse existing GameObjects without re-running Awake.
-    [HarmonyPatch(typeof(AbstractPausableComponent))]
+    // EntityTracker feed: base Awake catches newly instantiated AbstractMonoBehaviours (both collidables
+    // and non-collidable gameplay/VFX spawns), and ObjectPool patches catch pooled spawns/recycles.
+    [HarmonyPatch(typeof(AbstractMonoBehaviour))]
     internal static class EntityTrackerAwakePatches
     {
         [HarmonyPatch("Awake")]
         [HarmonyPostfix]
-        private static void Awake_Postfix(AbstractPausableComponent __instance)
+        private static void Awake_Postfix(AbstractMonoBehaviour __instance)
         {
             EntityTracker tracker = EntityTracker.Instance;
             if (tracker != null && CoopSessionManager.Instance != null && CoopSessionManager.Instance.IsActive)
@@ -91,7 +91,7 @@ namespace CoopHead.Plugin.Patches
     {
         [HarmonyPatch("checkCollision")]
         [HarmonyPrefix]
-        internal static bool CheckCollision_Prefix(AbstractCollidableObject __instance, Collider2D col, CollisionPhase phase, out AbstractCollidableObject __state)
+        internal static bool CheckCollision_Prefix(AbstractCollidableObject __instance, Collider2D col, CollisionPhase phase, out AbstractMonoBehaviour __state)
         {
             __state = EntityReplicator.CollidingEntity;
             CoopSessionManager session = CoopSessionManager.Instance;
@@ -121,7 +121,7 @@ namespace CoopHead.Plugin.Patches
             {
                 return true;
             }
-            AbstractCollidableObject targetEntity = tracker.Registry.TryGet(id, out AbstractCollidableObject ownerObj) && ownerObj != null
+            AbstractMonoBehaviour targetEntity = tracker.Registry.TryGet(id, out AbstractMonoBehaviour ownerObj) && ownerObj != null
                 ? ownerObj
                 : __instance;
             if (col != null && !EntityReplicator.ReplayingGuestHit && IsHazardForProxy(targetEntity, id))
@@ -136,13 +136,13 @@ namespace CoopHead.Plugin.Patches
             return true;
         }
 
-        private static bool IsHazardForProxy(AbstractCollidableObject c, uint id)
+        private static bool IsHazardForProxy(AbstractMonoBehaviour c, uint id)
         {
             if (c is LevelPlatform || c is AbstractSwitch)
             {
                 return false;
             }
-            if (EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned)
+            if (EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
             {
                 return true;
             }
@@ -151,7 +151,7 @@ namespace CoopHead.Plugin.Patches
 
         [HarmonyPatch("checkCollision")]
         [HarmonyPostfix]
-        internal static void CheckCollision_Postfix(AbstractCollidableObject __state)
+        internal static void CheckCollision_Postfix(AbstractMonoBehaviour __state)
         {
             EntityReplicator.CollidingEntity = __state;
         }
@@ -164,14 +164,14 @@ namespace CoopHead.Plugin.Patches
     {
         [HarmonyPatch("checkCollision")]
         [HarmonyPrefix]
-        private static bool CheckCollision_Prefix(AbstractProjectile __instance, Collider2D col, CollisionPhase phase, out AbstractCollidableObject __state)
+        private static bool CheckCollision_Prefix(AbstractProjectile __instance, Collider2D col, CollisionPhase phase, out AbstractMonoBehaviour __state)
         {
             return EntityCollisionPatches.CheckCollision_Prefix(__instance, col, phase, out __state);
         }
 
         [HarmonyPatch("checkCollision")]
         [HarmonyPostfix]
-        private static void CheckCollision_Postfix(AbstractCollidableObject __state)
+        private static void CheckCollision_Postfix(AbstractMonoBehaviour __state)
         {
             EntityCollisionPatches.CheckCollision_Postfix(__state);
         }
@@ -193,7 +193,7 @@ namespace CoopHead.Plugin.Patches
         private static void TakeDamage_Postfix(PlayerDamageReceiver __instance, int __state)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            AbstractCollidableObject hazard = EntityReplicator.CollidingEntity;
+            AbstractMonoBehaviour hazard = EntityReplicator.CollidingEntity;
             if (session == null || !session.IsActive || session.IsHost || hazard == null || __state < 0)
             {
                 return;
