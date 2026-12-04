@@ -22,7 +22,6 @@ namespace CoopHead.Plugin.Patches
                 WorldSyncController.Instance?.ResetLevel();
                 ScoreSync.ResetLevel();
                 PlayerSyncController.Instance?.ResetSceneState();
-                UnityEngine.Random.InitState(SceneCoordinator.CurrentLevelSeed);
             }
         }
 
