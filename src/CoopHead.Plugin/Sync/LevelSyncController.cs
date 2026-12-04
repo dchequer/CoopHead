@@ -204,9 +204,6 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
-            int nextSeed = UnityEngine.Random.Range(int.MinValue, int.MaxValue);
-            UnityEngine.Random.InitState(nextSeed);
-
             bool hasBossProps = TryGetBossProps(out object _, out BossPropsDescriptor _, out int stateIndex, out float currentHealth);
             if (hasBossProps)
             {
@@ -214,8 +211,7 @@ namespace CoopHead.Plugin.Sync
                 _lastSentBossHealth = currentHealth;
             }
 
-            PacketWriter w = new PacketWriter(20);
-            w.WriteInt32(nextSeed);
+            PacketWriter w = new PacketWriter(16);
             w.WriteBool(hasBossProps);
             if (hasBossProps)
             {
@@ -317,9 +313,6 @@ namespace CoopHead.Plugin.Sync
 
         private void OnBossPhaseSync(PacketReader reader)
         {
-            int nextSeed = reader.ReadInt32();
-            UnityEngine.Random.InitState(nextSeed);
-
             bool hasBossProps = reader.ReadBool();
             int hostStateIndex = hasBossProps ? reader.ReadInt32() : 0;
             float hostHealth = hasBossProps ? reader.ReadSingle() : 0f;
@@ -520,7 +513,7 @@ namespace CoopHead.Plugin.Sync
         private static DamageReceiver ResolveByNetId(uint netId, string key)
         {
             EntityTracker tracker = EntityTracker.Instance;
-            if (netId == 0 || tracker == null || !tracker.Registry.TryGet(netId, out AbstractCollidableObject entity) || entity == null)
+            if (netId == 0 || tracker == null || !tracker.Registry.TryGet(netId, out AbstractMonoBehaviour entity) || entity == null)
             {
                 return null;
             }

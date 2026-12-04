@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using CoopHead.Plugin.Session;
@@ -76,7 +77,7 @@ namespace CoopHead.Plugin.Patches
         /// Stops AI coroutines and Update/FixedUpdate on a boss body or host mirror while keeping
         /// Animator, Renderer, Collider2D, DamageReceiver, and collision/parry handlers working.
         /// </summary>
-        public static void SilenceComponentTree(AbstractCollidableObject root)
+        public static void SilenceComponentTree(AbstractMonoBehaviour root)
         {
             if (root == null)
             {
@@ -97,6 +98,30 @@ namespace CoopHead.Plugin.Patches
                     c.enabled = false;
                 }
             }
+        }
+    }
+
+    // Animation events on replicated Animators (e.g. FrogsLevelTall.OnMorphAnimationComplete or
+    // VeggiesLevelOnion.StartCrying) fire even when Behaviour.enabled == false; prevent silenced guest
+    // enemy components from starting local AI/attack coroutines.
+    [HarmonyPatch(typeof(MonoBehaviour))]
+    internal static class GuestCoroutineSuppressionPatches
+    {
+        [HarmonyPatch("StartCoroutine", new[] { typeof(IEnumerator) })]
+        [HarmonyPrefix]
+        private static bool StartCoroutine_Prefix(MonoBehaviour __instance, ref Coroutine __result)
+        {
+            if (GuestAiSuppression.IsGuestSession()
+                && Level.Current != null
+                && Level.Current.LevelType != Level.Type.Tutorial
+                && __instance is AbstractMonoBehaviour mb
+                && EntityTracker.Instance != null
+                && EntityTracker.Instance.IsAiSuppressedOnGuest(mb))
+            {
+                __result = null;
+                return false;
+            }
+            return true;
         }
     }
 

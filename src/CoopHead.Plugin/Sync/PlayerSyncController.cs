@@ -1034,7 +1034,7 @@ namespace CoopHead.Plugin.Sync
                     // already gone here, the partner's parry still stands on their screen.
                     AbstractProjectile proj = null;
                     EntityTracker tracker = EntityTracker.Instance;
-                    if (targetNetId != 0 && tracker != null && tracker.Registry.TryGet(targetNetId, out AbstractCollidableObject entity))
+                    if (targetNetId != 0 && tracker != null && tracker.Registry.TryGet(targetNetId, out AbstractMonoBehaviour entity))
                     {
                         proj = entity as AbstractProjectile;
                     }
