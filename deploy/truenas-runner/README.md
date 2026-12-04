@@ -22,7 +22,7 @@ Personal Access Tokens live on your **GitHub Profile / Account**:
 Copy the `Managed` folder (`~15 MB`) from any Cuphead install (Windows, macOS, or Linux) onto a TrueNAS dataset:
 
 ```text
-/mnt/pool/coophead-deps/
+/mnt/storage/coophead-deps/
 └── Cuphead_Data/
     └── Managed/
         ├── Assembly-CSharp.dll
