@@ -62,16 +62,16 @@ Categories from the original 46-`Level`-subclass / ~850-script audit mapped to h
 
 ---
 
-## 5. Dead Code & Cleanup Candidates
+## 5. Dead Code & Cleanup Status
 
 - **Why `[HarmonyPatch]` classes show `0` C# references:** All `[HarmonyPatch]` classes under `src/CoopHead.Plugin/Patches/` are discovered and applied at runtime by `CoopPlugin.Awake()` via `_harmony.CreateClassProcessor(type).Patch()` — `0` direct callers in IDE reference counts does **not** mean a patch class is dead.
-- **Confirmed unreferenced symbols (`0` callers across `src/` and `tests/`):**
-  - `GameAccess` (`src/CoopHead.Plugin/Reflection/GameAccess.cs`): 17 unused reflection fields/methods (`MapOnPlayerJoined`, `SlotCanJoin`, `PlayerDataInventories`, `InvWeapons`, `InvSupers`, `InvCharms`, `ShopCurrentItem`, `MapDialogueStartSpeechBubble`, `MapUIPauseUI`, `SceneLoaderOut`, `ParryEffectParryAttack`, `StatsOnPreRevive`, `StatsOnRevive`, `StatsOnPartnerStealHealth`, `LevelDeathEffect`, `PlaneDeathEffect`, `CameraBounds`).
-  - `PacketWriter.WriteInt16(short)` (`src/CoopHead.Core/Net/PacketIO.cs`).
-  - `EntityReplicator.IsMirror(AbstractCollidableObject)` (`src/CoopHead.Plugin/Sync/EntityReplicator.cs`), left unused after `OnLocalPlayerHitBy` was broadened to cover both `Scene` and `Spawned` entities.
-- **Thin-Guest redundancy candidates (verify before removing):**
-  - `UnityEngine.Random.InitState(...)` RNG seed syncing (`SceneCoordinator.CurrentLevelSeed`, `LevelSyncPatches.Awake_Prefix` / `CreatePlayers_Prefix`, `BossPhaseSync` seed in `LevelSyncController`) is no longer needed for boss AI determinism under Thin-Guest (kept harmlessly for any minor non-AI client parity until W1–W2 finishes).
-  - `GuestHazardHitPatches` (`EntityTrackerPatches.cs`): fallback only when a collidable triggers `PlayerDamageReceiver.TakeDamage` without going through `TryHandleGuestHazardCollision`.
+- **Removed in `CoopProtocol.Version = 12` (`gameplay/thin-guest`):**
+  - `GameAccess` (`src/CoopHead.Plugin/Reflection/GameAccess.cs`): removed the 17 unused reflection fields/methods (`MapOnPlayerJoined`, `SlotCanJoin`, `PlayerDataInventories`, `InvWeapons`, `InvSupers`, `InvCharms`, `ShopCurrentItem`, `MapDialogueStartSpeechBubble`, `MapUIPauseUI`, `SceneLoaderOut`, `ParryEffectParryAttack`, `StatsOnPreRevive`, `StatsOnRevive`, `StatsOnPartnerStealHealth`, `LevelDeathEffect`, `PlaneDeathEffect`, `CameraBounds`).
+  - `PacketIO` (`src/CoopHead.Core/Net/PacketIO.cs`): removed unused `WriteInt16` and `ReadInt16`.
+  - `EntityReplicator` (`src/CoopHead.Plugin/Sync/EntityReplicator.cs`): removed unused `IsMirror(AbstractCollidableObject)` and `_mirrorObjects`.
+  - Obsolete Puppet-Mode mid-level RNG seed reseeding (`UnityEngine.Random.InitState` in `LevelSyncController` `BossPhaseSync`, `SceneCoordinator.ReleaseLevelBarrier`, and `LevelSyncPatches.Awake_Prefix`), retaining `CurrentLevelSeed` only for deterministic `CreatePlayers` Astral Cookie tie-breaking.
+- **Intentional fallbacks kept:**
+  - `GuestHazardHitPatches` (`EntityTrackerPatches.cs`): fallback when a collidable triggers `PlayerDamageReceiver.TakeDamage` without going through `TryHandleGuestHazardCollision`.
 
 ---
 
