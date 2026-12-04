@@ -27,7 +27,7 @@ on:
         default: ""
         type: string
       rebuild_launchers:
-        description: "Build and attach new Windows/macOS launchers even if their code did not change"
+        description: "Build and attach new Windows/macOS/Linux launchers even if their code did not change"
         required: false
         default: false
         type: boolean
@@ -50,12 +50,12 @@ jobs:
       prev_tag: ${{ steps.meta.outputs.prev_tag }}
       commit_short: ${{ steps.meta.outputs.commit_short }}
       existing_draft_id: ${{ steps.meta.outputs.existing_draft_id }}
-      installer_standalone: ${{ steps.meta.outputs.installer_standalone }}
       build_plugin: ${{ steps.meta.outputs.build_plugin }}
       build_windows_job: ${{ steps.meta.outputs.build_windows_job }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
-      windows_installer_changed: ${{ steps.meta.outputs.windows_installer_changed }}
+      windows_launcher_changed: ${{ steps.meta.outputs.windows_launcher_changed }}
       macos_launcher_changed: ${{ steps.meta.outputs.macos_launcher_changed }}
+      linux_launcher_changed: ${{ steps.meta.outputs.linux_launcher_changed }}
     steps:
       - name: Checkout full history & tags
         uses: actions/checkout@v4
@@ -165,11 +165,7 @@ jobs:
 
           existing_draft_id = draft_ids_by_tag.get(tag, "")
 
-          # 3. Check whether CoopHead.Installer builds standalone (thin) and whether Windows plugin DLLs should build.
-          installer_csproj = pathlib.Path("src/CoopHead.Installer/CoopHead.Installer.csproj").read_text(encoding="utf-8")
-          is_standalone = not bool(re.search(r"CoopHead\.Plugin\.csproj|BuildPluginAndBepInExPayloads", installer_csproj))
-          installer_standalone = "true" if is_standalone else "false"
-
+          # 3. Check whether Windows plugin DLLs should build (Cuphead Managed assemblies via secret or self-hosted runner).
           enable_var = os.environ["VARS_ENABLE_PLUGIN"].strip().lower()
           runner_var = os.environ["VARS_PLUGIN_RUNNER"].strip()
           has_secret = bool(os.environ.get("CUPHEAD_MANAGED_ZIP_B64", "").strip())
@@ -181,27 +177,32 @@ jobs:
           else:
               build_plugin = "false"
 
-          # 3b. Only ship new launcher builds when launcher code changed since the last published release.
-          # Otherwise the draft re-attaches the previous release's launcher files unchanged (publish-draft),
-          # so releases/latest/download/<launcher> keeps working without a pointless new installer.
+          # 3b. Only ship new launcher builds when shared launcher or platform packaging code changed since prev_tag.
+          # Otherwise publish-draft re-attaches the previous release's launcher files byte-for-byte.
           force_launchers = os.environ.get("INPUT_REBUILD_LAUNCHERS", "").strip().lower() == "true"
-          windows_paths = ["src/CoopHead.Installer/", "src/CoopHead.Core/Installer/",
-                           "scripts/windows/build-installer.ps1", "Directory.Build.props", "global.json"]
-          macos_paths = ["src/CoopHead.Launcher.Mac/", "scripts/macos/build-launcher.sh",
-                         "scripts/macos/render-icon.swift"]
+          shared_launcher_paths = [
+              "src/CoopHead.Launcher/",
+              "src/CoopHead.Core/Installer/",
+              "Directory.Build.props",
+              "global.json",
+          ]
+          windows_paths = shared_launcher_paths + ["scripts/windows/build-launcher.ps1"]
+          macos_paths = shared_launcher_paths + ["scripts/macos/build-launcher.sh", "scripts/macos/render-icon.swift"]
+          linux_paths = shared_launcher_paths + ["scripts/linux/build-launcher.sh"]
 
           def changed_since_prev(paths):
               if force_launchers or not prev_tag:
                   return "true"
               diff = run(["git", "diff", "--name-only", prev_tag, sha, "--", *paths], check=False)
               if diff.returncode != 0:
-                  return "true"  # prev tag missing locally etc.: build to be safe
+                  return "true"
               return "true" if diff.stdout.strip() else "false"
 
-          windows_installer_changed = changed_since_prev(windows_paths)
+          windows_launcher_changed = changed_since_prev(windows_paths)
           macos_launcher_changed = changed_since_prev(macos_paths)
+          linux_launcher_changed = changed_since_prev(linux_paths)
 
-          build_windows_job = "true" if (build_plugin == "true" or (installer_standalone == "true" and windows_installer_changed == "true")) else "false"
+          build_windows_job = "true" if (build_plugin == "true" or windows_launcher_changed == "true") else "false"
 
           # 4. Assemble release notes: workflow_dispatch input, [release-notes] trailer/block, RELEASE_NOTES.md, + GitHub --generate-notes.
           custom_sections = []
@@ -249,35 +250,23 @@ jobs:
           if prerelease == "true":
               parts.insert(0, "> **Beta (pre-release).** Install it with the launcher's *Include beta releases* option. Both players need this exact version.")
           parts.append(generated_body)
-          unchanged = [name for name, flag in [("Windows installer", windows_installer_changed),
-                                               ("macOS launcher", macos_launcher_changed)] if flag != "true"]
+          unchanged = [name for name, flag in [("Windows launcher", windows_launcher_changed),
+                                               ("macOS launcher", macos_launcher_changed),
+                                               ("Linux launcher", linux_launcher_changed)] if flag != "true"]
           if unchanged and prev_tag:
-              parts.append("_" + " and ".join(unchanged) + " unchanged since " + prev_tag +
+              parts.append("_" + ", ".join(unchanged) + " unchanged since " + prev_tag +
                            ": the same files are attached again so existing download links keep working._")
           if build_plugin != "true":
-              if installer_standalone == "true":
-                  parts.append(
-                      "> **Draft Note (Plugin DLLs Not Built):** "
-                      "The launchers are attached, but `CoopHead.Plugin.dll`, "
-                      "`CoopHead.Core.dll`, `coophead-manifest.json`, and `CoopHead-" + version + ".zip` "
-                      "were skipped because Cuphead `Managed/` assemblies (`CUPHEAD_MANAGED_ZIP_B64` secret "
-                      "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Before publishing, run "
-                      "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on Windows, "
-                      "or `./scripts/macos/attach-release.sh --version " + version + "` on macOS with Cuphead and BepInEx: "
-                      "it uploads the plugin files and removes this note. Without them, launchers cannot find updates."
-                  )
-              else:
-                  parts.append(
-                      "> **Draft Note (Windows Plugin & Installer Not Built):** "
-                      "Cuphead `Managed/` assemblies are not in git, and neither `CUPHEAD_MANAGED_ZIP_B64`, "
-                      "`ENABLE_PLUGIN_RELEASE`, nor `PLUGIN_RUNNER` is configured yet. "
-                      "Upload `CoopHead.Plugin.dll`, `CoopHead.Core.dll`, `coophead-manifest.json`, "
-                      "`CoopHeadInstaller.exe`, and `CoopHead-" + version + ".zip` before publishing: run "
-                      "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on a PC with Cuphead "
-                      "(or configure `CUPHEAD_MANAGED_ZIP_B64`). On macOS, once the Windows installer "
-                      "is attached, run `./scripts/macos/attach-release.sh --version " + version + "`. "
-                      "Either script also removes this note."
-                  )
+              parts.append(
+                  "> **Draft Note (Plugin DLLs Not Built):** "
+                  "The launchers are attached, but `CoopHead.Plugin.dll`, "
+                  "`CoopHead.Core.dll`, `coophead-manifest.json`, and `CoopHead-" + version + ".zip` "
+                  "were skipped because Cuphead `Managed/` assemblies (`CUPHEAD_MANAGED_ZIP_B64` secret "
+                  "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Before publishing, run "
+                  "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on Windows, "
+                  "or `./scripts/macos/attach-release.sh --version " + version + "` on macOS with Cuphead and BepInEx: "
+                  "it uploads the plugin files and removes this note. Without them, launchers cannot find updates."
+              )
 
           pathlib.Path("release-notes.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
 
@@ -288,19 +277,18 @@ jobs:
                   ("prev_tag", prev_tag),
                   ("commit_short", commit_short),
                   ("existing_draft_id", existing_draft_id),
-                  ("installer_standalone", installer_standalone),
                   ("build_plugin", build_plugin),
                   ("build_windows_job", build_windows_job),
                   ("prerelease", prerelease),
-                  ("windows_installer_changed", windows_installer_changed),
+                  ("windows_launcher_changed", windows_launcher_changed),
                   ("macos_launcher_changed", macos_launcher_changed),
+                  ("linux_launcher_changed", linux_launcher_changed),
               ]:
                   out.write(f"{k}={v}\n")
 
           print(
               f"Prepared draft release {tag} (prev={prev_tag or 'none'}, "
-              f"installer_standalone={installer_standalone}, build_plugin={build_plugin}, "
-              f"existing_draft_id={existing_draft_id or 'none'})"
+              f"build_plugin={build_plugin}, existing_draft_id={existing_draft_id or 'none'})"
           )
           PY
 
@@ -319,8 +307,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate macOS shell scripts
-        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh scripts/macos/attach-release.sh
+      - name: Validate shell scripts
+        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh scripts/macos/attach-release.sh scripts/linux/build-launcher.sh
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
@@ -342,7 +330,7 @@ jobs:
         run: dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release --no-restore --verbosity normal
 
   build-macos:
-    name: Build macOS Launcher (Universal DMG + ZIP)
+    name: Build macOS Launcher (DMG + ZIP)
     needs: prepare
     # Skipped when the launcher did not change; publish-draft re-attaches the previous release's files.
     if: needs.prepare.outputs.macos_launcher_changed == 'true'
@@ -351,37 +339,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Inspect Swift toolchain
-        id: swift-env
-        run: |
-          {
-            echo "swift_version=$(swift --version | head -n 1 | tr -cs '[:alnum:]._-' '_')"
-            echo "arch=$(uname -m)"
-          } >> "$GITHUB_OUTPUT"
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
 
-      - name: Cache SwiftPM build artifacts
+      - name: Cache NuGet packages
         uses: actions/cache@v4
         with:
-          path: src/CoopHead.Launcher.Mac/.build
-          key: ${{ runner.os }}-${{ steps.swift-env.outputs.arch }}-${{ steps.swift-env.outputs.swift_version }}-swiftpm-${{ hashFiles('src/CoopHead.Launcher.Mac/Package.swift', 'src/CoopHead.Launcher.Mac/Sources/**', 'src/CoopHead.Launcher.Mac/Tests/**') }}
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
           restore-keys: |
-            ${{ runner.os }}-${{ steps.swift-env.outputs.arch }}-${{ steps.swift-env.outputs.swift_version }}-swiftpm-
+            ${{ runner.os }}-nuget-
 
-      - name: Build universal CoopHead.app, DMG, and ZIP
+      - name: Build CoopHead.app, DMG, and ZIP
         env:
           # Optional Developer ID signing identity stored in repo secrets; defaults to ad-hoc '-'.
           CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
         run: |
           ./scripts/macos/build-launcher.sh \
             --version "${{ needs.prepare.outputs.version }}" \
-            --universal \
+            --rid osx-arm64 \
+            --skip-tests \
             --dmg \
             --zip
 
       - name: Verify macOS release artifacts
         run: |
-          lipo -archs dist/CoopHead.app/Contents/MacOS/CoopHeadLauncher
           codesign --verify --deep --strict dist/CoopHead.app
+          plutil -lint dist/CoopHead.app/Contents/Info.plist
           ls -lh dist/CoopHead-macOS.dmg dist/CoopHead.app.zip
 
       - name: Upload macOS release assets
@@ -391,6 +377,47 @@ jobs:
           path: |
             dist/CoopHead-macOS.dmg
             dist/CoopHead.app.zip
+          retention-days: 3
+
+  build-linux:
+    name: Build Linux Launcher (AppImage)
+    needs: prepare
+    if: needs.prepare.outputs.linux_launcher_changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Install appimagetool & build Linux AppImage
+        run: |
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+          ./scripts/linux/build-launcher.sh \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --skip-tests \
+            --appimage
+          ./dist/CoopHead-linux-x64.AppImage --appimage-extract-and-run --self-check || ./dist/CoopHead.AppDir/AppRun --self-check
+          ls -lh dist/CoopHead-linux-x64.AppImage
+
+      - name: Upload Linux release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release-assets
+          path: dist/CoopHead-linux-x64.AppImage
           retention-days: 3
 
   build-windows-plugin:
@@ -486,18 +513,10 @@ jobs:
             -AllowNonMaster `
             -AllowDirty
 
-      - name: Publish standalone thin CoopHeadInstaller.exe
-        if: needs.prepare.outputs.build_plugin != 'true' && needs.prepare.outputs.installer_standalone == 'true'
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-          dotnet publish src\CoopHead.Installer\CoopHead.Installer.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
-            -p:PublishSingleFile=true `
-            -p:Version="${{ needs.prepare.outputs.version }}" `
-            -o dist
+      - name: Publish standalone CoopHeadInstaller.exe
+        if: needs.prepare.outputs.build_plugin != 'true'
+        shell: pwsh
+        run: .\scripts\windows\build-launcher.ps1 -SkipPlugin -SkipTests -SkipSelfCheck -Version "${{ needs.prepare.outputs.version }}"
 
       - name: Run CoopHeadInstaller.exe --self-check
         shell: powershell
@@ -521,8 +540,8 @@ jobs:
           $stage = "dist\release-win"
           if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
           New-Item -ItemType Directory -Force $stage | Out-Null
-          # Only a changed installer is shipped; otherwise publish-draft re-attaches the previous one.
-          if ("${{ needs.prepare.outputs.windows_installer_changed }}" -eq "true") {
+          # Only a changed launcher is shipped; otherwise publish-draft re-attaches the previous one.
+          if ("${{ needs.prepare.outputs.windows_launcher_changed }}" -eq "true") {
             Copy-Item "dist\CoopHeadInstaller.exe" $stage
           }
           if ("${{ needs.prepare.outputs.build_plugin }}" -eq "true") {
@@ -543,8 +562,8 @@ jobs:
 
   publish-draft:
     name: Create or Refresh GitHub Draft Release
-    needs: [prepare, dotnet-tests, build-macos, build-windows-plugin]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-tests.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-windows-plugin.result == 'success' || needs.build-windows-plugin.result == 'skipped') }}
+    needs: [prepare, dotnet-tests, build-macos, build-linux, build-windows-plugin]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-tests.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') && (needs.build-windows-plugin.result == 'success' || needs.build-windows-plugin.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download generated release notes
@@ -558,6 +577,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: macos-release-assets
+          path: release-assets
+
+      - name: Download Linux release asset
+        if: needs.build-linux.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-release-assets
           path: release-assets
 
       - name: Download Windows release assets
@@ -576,8 +602,9 @@ jobs:
           # This job has no checkout, so gh cannot infer the repository from .git.
           GH_REPO: ${{ github.repository }}
           PREV_TAG: ${{ needs.prepare.outputs.prev_tag }}
-          WINDOWS_INSTALLER_CHANGED: ${{ needs.prepare.outputs.windows_installer_changed }}
+          WINDOWS_LAUNCHER_CHANGED: ${{ needs.prepare.outputs.windows_launcher_changed }}
           MACOS_LAUNCHER_CHANGED: ${{ needs.prepare.outputs.macos_launcher_changed }}
+          LINUX_LAUNCHER_CHANGED: ${{ needs.prepare.outputs.linux_launcher_changed }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
           set -euo pipefail
@@ -595,8 +622,9 @@ jobs:
               fi
             done
           }
-          if [[ "$WINDOWS_INSTALLER_CHANGED" != "true" ]]; then carry_forward CoopHeadInstaller.exe; fi
+          if [[ "$WINDOWS_LAUNCHER_CHANGED" != "true" ]]; then carry_forward CoopHeadInstaller.exe; fi
           if [[ "$MACOS_LAUNCHER_CHANGED" != "true" ]]; then carry_forward CoopHead-macOS.dmg CoopHead.app.zip; fi
+          if [[ "$LINUX_LAUNCHER_CHANGED" != "true" ]]; then carry_forward CoopHead-linux-x64.AppImage; fi
 
           ls -lh release-assets
           shopt -s nullglob

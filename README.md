@@ -11,17 +11,16 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 ## Repository Layout
 - `src/CoopHead.Core` — Pure `net35`/`net9.0` protocol codecs, `ITransport`, `LocalUdpTransport`, `SnapshotInterpolator`, and save chunking/wallet helpers.
 - `src/CoopHead.Plugin` — BepInEx 5 (`net35`) Harmony plugin (`SteamP2PTransport`, `CoopLobbyOverlay`, input/save/scene/player/level sync).
-- `src/CoopHead.Installer` — Windows WPF standalone installer/launcher (`net9.0-windows`).
-- `src/CoopHead.Launcher.Mac` — Native macOS SwiftUI launcher/installer (`CoopHead.app`) with adaptive Dark/Light themes, on-demand BepInEx Universal install, auto-update, and Twin Test launch.
-- `tests/CoopHead.Tests` — Automated xUnit tests for protocol serialization, reliable UDP under packet loss, interpolation, chunking, and shared wallet rules.
-- `scripts/` — platform subdirectories: `scripts/windows/` (PowerShell scripts + `Twin Test.cmd` for Windows installation, two-window testing, and releases) and `scripts/macos/` (`dev.sh`, `build-launcher.sh`, `attach-release.sh`, and `Twin Test.command` for macOS development, packaging, release attachment, and local testing).
+- `src/CoopHead.Launcher` — Cross-platform Avalonia 11 (`.NET 9`) launcher/installer for Windows, macOS, and Linux / Steam Deck (adaptive Dark/Light themes, on-demand SHA-256-verified BepInEx install, release channel + version picker, auto-update, Proton launch option helper, and Twin Test launch).
+- `tests/CoopHead.Tests` — Automated xUnit tests for protocol serialization, reliable UDP under packet loss, interpolation, chunking, shared wallet rules, and multi-platform installer/Steam discovery.
+- `scripts/` — platform subdirectories: `scripts/windows/` (`build-launcher.ps1`, `publish-update.ps1`, `twin-test.ps1`, `Twin Test.cmd`), `scripts/macos/` (`dev.sh`, `build-launcher.sh`, `attach-release.sh`, `Twin Test.command`), and `scripts/linux/` (`build-launcher.sh`).
 
 ## Building & Testing
 ```sh
 dotnet build CoopHead.Dev.slnf --configuration Release
 dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj --configuration Release
 ```
-`CoopHead.Dev.slnf` builds the plugin, core, and tests on Windows and macOS. The full `CoopHead.sln` also builds the Windows WPF installer. The tests can run without Cuphead; building the plugin needs the game assemblies and BepInEx 5.
+`CoopHead.Dev.slnf` builds the plugin, core, launcher, and tests on Windows, macOS, and Linux. The full `CoopHead.sln` matches the same cross-platform solution. The tests and launcher build without Cuphead; building `CoopHead.Plugin` needs the game assemblies and BepInEx 5.
 
 The Cuphead folder is detected automatically from Steam (the Windows registry or macOS Steam folder, plus `libraryfolders.vdf`). To override it, set `CupheadDir` to the Steam game folder (env var or `-p:CupheadDir=...`) or create a git-ignored `Directory.Build.user.props` containing `<Project><PropertyGroup><CupheadDir>/path/to/Cuphead</CupheadDir></PropertyGroup></Project>`.
 
@@ -33,8 +32,7 @@ Install the .NET 9 SDK and the macOS Steam edition of Cuphead first. From the re
 
 ```sh
 ./scripts/macos/dev.sh test             # xUnit tests; Cuphead is not needed
-./scripts/macos/dev.sh launcher-test    # Swift unit tests for the macOS launcher
-./scripts/macos/dev.sh launcher         # builds dist/CoopHead.app (pass --dmg for DMG)
+./scripts/macos/dev.sh launcher         # builds dist/CoopHead.app (pass --dmg / --zip)
 ./scripts/macos/dev.sh install-bepinex  # BepInEx 5.4.23.6 macOS universal, verified by SHA-256
 ./scripts/macos/dev.sh build            # plugin build and deployment into Cuphead
 ./scripts/macos/dev.sh twin             # starts two local UDP game instances through BepInEx
@@ -42,16 +40,24 @@ Install the .NET 9 SDK and the macOS Steam edition of Cuphead first. From the re
 
 The macOS game folder contains `Cuphead.app`; `CupheadDir` points to its **parent folder**, not to the app bundle. For a nonstandard Steam library, use `export CupheadDir='/path/to/steamapps/common/Cuphead'` before running the commands. The twin test starts one gamepad instance and one keyboard instance; arrange their windows manually. `./scripts/macos/dev.sh twin --swap-roles` swaps host and guest. You can also double-click `scripts/macos/Twin Test.command` in Finder. The macOS launcher leaves your game display preferences alone.
 
-The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. The WPF installer is built on Windows. On macOS, `scripts/macos/attach-release.sh --version X.Y.Z` attaches locally built plugin files to an existing GitHub release and keeps its macOS launcher assets unchanged. It builds the launcher only if an asset is missing; pass `--with-launcher` to replace existing assets or `--launcher-only` to attach just the macOS DMG and ZIP. Building plugin files requires Cuphead and BepInEx 5.
+The Windows `scripts/windows/Twin Test.cmd` offers automatic window placement and settings backup. On macOS, `scripts/macos/attach-release.sh --version X.Y.Z` attaches locally built plugin files to an existing GitHub release and keeps its macOS launcher assets unchanged. It builds the launcher only if an asset is missing; pass `--with-launcher` to replace existing assets or `--launcher-only` to attach just the macOS DMG and ZIP. Building plugin files requires Cuphead and BepInEx 5.
 
-In either launcher, open **Advanced options** (Windows) or **Options** (macOS) and choose a **Plugin version**. The list contains published releases with complete plugin assets. **Latest (automatic)** keeps the existing update-on-launch behavior. Choosing a specific version pins Install, Repair, Update, and Launch to that release, including when a newer release appears. The launcher saves your choice and warns when the pinned version is behind Latest. Select Latest again to resume automatic updates.
+In the launcher, open **Options** and choose a **Plugin version**. The list contains published releases with complete plugin assets. **Latest (auto-update)** keeps the existing update-on-launch behavior. Choosing a specific version pins Install, Repair, Update, and Launch to that release, including when a newer release appears. The launcher saves your choice and warns when the pinned version is behind Latest. Select Latest again to resume automatic updates.
 
-### Building the Installer (Windows)
+### Building the Launcher (Windows, macOS & Linux)
 ```powershell
-.\scripts\windows\build-installer.ps1             # builds plugin + tests + installer
-.\scripts\windows\build-installer.ps1 -SkipPlugin # builds installer standalone (no Cuphead DLLs needed)
+# Windows
+.\scripts\windows\build-launcher.ps1             # builds plugin + tests + CoopHeadInstaller.exe
+.\scripts\windows\build-launcher.ps1 -SkipPlugin # builds standalone CoopHeadInstaller.exe (no Cuphead DLLs needed)
 ```
-Outputs a compact framework-dependent single-file `dist\CoopHeadInstaller.exe` (`.NET 9` WPF; Windows automatically prompts to install the `.NET 9 Desktop Runtime` if missing). On **Install CoopHead**, the installer downloads BepInEx `5.4.23.6` (x64) and the latest CoopHead release on demand with SHA-256 verification, caching the BepInEx archive in `%LOCALAPPDATA%\CoopHead\cache` for offline repairs/reinstalls.
+```sh
+# macOS
+./scripts/macos/build-launcher.sh --dmg --zip    # tests + dist/CoopHead.app + DMG + ZIP
+
+# Linux / Steam Deck (Proton)
+./scripts/linux/build-launcher.sh --appimage     # tests + AppDir + dist/CoopHead-linux-x64.AppImage
+```
+Outputs trimmed, self-contained launchers (`dist\CoopHeadInstaller.exe` on Windows, `dist/CoopHead.app` / `.dmg` / `.app.zip` on macOS, and `dist/CoopHead-linux-x64.AppImage` on Linux) with zero `.NET` runtime prerequisite for players. On Linux/Steam Deck, Cuphead runs through Steam Play / Proton using `WINEDLLOVERRIDES="winhttp=n,b" %command%` (one-click Copy in the launcher). On **Install CoopHead**, the launcher downloads BepInEx `5.4.23.6` (`win_x64` for Windows/Proton, `macos_universal` for macOS) and the chosen CoopHead release on demand with SHA-256 verification, caching the BepInEx archive locally for offline repairs/reinstalls.
 
 ### Shipping Plugin Updates (Windows, no new installer needed)
 ```powershell

@@ -10,15 +10,14 @@ Options:
   --with-launcher      Rebuild and replace macOS assets even if already attached
   --launcher-only      Rebuild macOS assets without building plugin files
   --skip-launcher      Require and keep existing macOS assets
-  --skip-tests         Skip .NET and Swift tests
+  --skip-tests         Skip .NET tests
   --dry-run            Build and stage assets without uploading or editing the release
   --allow-dirty        Permit uncommitted changes
   --allow-non-master   Permit running outside master
   -h, --help           Show this help text
 
 By default, existing macOS assets are kept byte-for-byte. Missing macOS assets
-are built and attached. Requires GitHub CLI (gh), the .NET 9 SDK for plugin
-files, and a macOS Swift toolchain when building the launcher. Building the
+are built and attached. Requires GitHub CLI (gh) and the .NET 9 SDK. Building the
 plugin also requires Cuphead and BepInEx 5; see scripts/macos/dev.sh.
 The release must point at the checked-out commit. A complete plugin attachment
 also needs CoopHeadInstaller.exe already on the release.
@@ -129,7 +128,7 @@ mkdir -p "$stage_dir"
 assets=()
 if [[ "$build_launcher" == true ]]; then
     echo "Building macOS launcher for $tag..."
-    launcher_args=(--version "$version" --universal --dmg --zip)
+    launcher_args=(--version "$version" --dmg --zip)
     if [[ "$skip_tests" == true ]]; then launcher_args+=(--skip-tests); fi
     "$repo_root/scripts/macos/build-launcher.sh" "${launcher_args[@]}"
     cp "$repo_root/dist/CoopHead-macOS.dmg" "$repo_root/dist/CoopHead.app.zip" "$stage_dir/"
