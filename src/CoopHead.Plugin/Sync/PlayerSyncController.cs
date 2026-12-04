@@ -1259,7 +1259,7 @@ namespace CoopHead.Plugin.Sync
         }
 
         private static AbstractProjectile FindClosestParryableProjectile(string nameHint, Vector2 pos)
-            => FindClosestComponent<AbstractProjectile>(nameHint, pos, 90000f, p => p.CanParry && !(EntityTracker.Instance != null && EntityTracker.Instance.IsInert(p)));
+            => FindClosestComponent<AbstractProjectile>(nameHint, pos, 90000f, p => p.CanParry && !(EntityTracker.Instance != null && EntityTracker.Instance.IsSuppressed(p)));
 
         private static ParrySwitch FindClosestParrySwitch(string nameHint, Vector2 pos)
             => FindClosestComponent<ParrySwitch>(nameHint, pos, 40000f, s => s.enabled && s.IsParryable && !(s is PlayerDeathParrySwitch));
@@ -1462,6 +1462,7 @@ namespace CoopHead.Plugin.Sync
                     GameAccess.LevelPlayerOnChaliceRevive?.Invoke(lc.motor, null);
                 }
             }
+            GameAccess.PlayerIsReviving?.SetValue(player, false);
             _activeDeathEffects.Remove(player.id);
         }
 
