@@ -236,5 +236,28 @@ namespace CoopHead.Plugin
         public static readonly MethodInfo DeathEffectOnParrySwitch = AccessTools.Method(typeof(PlayerDeathEffect), "OnParrySwitch");
         public static readonly MethodInfo DeathEffectReviveOutOfFrame = AccessTools.Method(typeof(PlayerDeathEffect), "ReviveOutOfFrame");
         public static readonly MethodInfo DeathEffectOnReviveParryAnimComplete = AccessTools.Method(typeof(PlayerDeathEffect), "OnReviveParryAnimComplete");
+
+        // Thin-Guest: ObjectPool, AbstractProjectile, VelocityManager forces, CupheadLevelCamera
+        public static readonly MethodInfo ProjectileAllowCollisionPlayer = AccessTools.PropertyGetter(typeof(AbstractProjectile), "allowCollisionPlayer");
+        public static readonly MethodInfo ProjectilePlayerSafeTime = AccessTools.PropertyGetter(typeof(AbstractProjectile), "PlayerSafeTime");
+        public static readonly FieldInfo ObjectPoolSpawnedObjects = AccessTools.Field(typeof(ObjectPool), "spawnedObjects");
+        public static readonly FieldInfo LevelMotorVelocityManager = AccessTools.Field(typeof(LevelPlayerMotor), "velocityManager");
+        public static readonly FieldInfo VelMgrGroundForce = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager), "<GroundForce>k__BackingField");
+        public static readonly FieldInfo VelMgrAirForce = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager), "<AirForce>k__BackingField");
+        public static readonly FieldInfo VelMgrForces = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager), "forces");
+        public static readonly FieldInfo ForceYAxis = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager.Force), "yAxisForce");
+        public static readonly FieldInfo ForceEnabled = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager.Force), "enabled");
+        public static readonly FieldInfo ForceValue = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager.Force), "value");
+        public static readonly FieldInfo CameraLocked = AccessTools.Field(typeof(CupheadLevelCamera), "<cameraLocked>k__BackingField");
+        public static readonly FieldInfo CameraAutoScrolling = AccessTools.Field(typeof(CupheadLevelCamera), "<autoScrolling>k__BackingField");
+        public static readonly FieldInfo CameraLeft = AccessTools.Field(typeof(CupheadLevelCamera), "<Left>k__BackingField");
+        public static readonly FieldInfo CameraRight = AccessTools.Field(typeof(CupheadLevelCamera), "<Right>k__BackingField");
+        public static readonly FieldInfo CameraBottom = AccessTools.Field(typeof(CupheadLevelCamera), "<Bottom>k__BackingField");
+        public static readonly FieldInfo CameraTop = AccessTools.Field(typeof(CupheadLevelCamera), "<Top>k__BackingField");
+        public static readonly FieldInfo CameraTargetPos = AccessTools.Field(typeof(CupheadLevelCamera), "targetPos");
+        public static readonly FieldInfo CameraBounds = AccessTools.Field(typeof(CupheadLevelCamera), "bounds");
+        public static readonly FieldInfo CameraBasePosition = AccessTools.Field(typeof(AbstractCupheadGameCamera), "_position");
+        public static readonly MethodInfo CameraMove = AccessTools.Method(typeof(AbstractCupheadGameCamera), "Move");
+        public static readonly MethodInfo CameraSetZoom = AccessTools.Method(typeof(AbstractCupheadGameCamera), "set_zoom", new[] { typeof(float) });
     }
 }
