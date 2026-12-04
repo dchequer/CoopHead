@@ -15,7 +15,9 @@ namespace CoopHead.Core.Sync
         AuthoritativeOutcome,
         SaveMutation,
         /// <summary>Host running a world trigger the guest requested (WorldTriggerRequest, packet 16).</summary>
-        WorldTrigger
+        WorldTrigger,
+        /// <summary>Player, UI, or host-forwarded world SFX/VFX that must play locally and not be muted or echoed.</summary>
+        WorldAudioVfx
     }
 
     /// <summary>

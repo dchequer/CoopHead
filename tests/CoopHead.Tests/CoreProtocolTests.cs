@@ -196,11 +196,11 @@ namespace CoopHead.Tests
             Assert.Equal(27, (byte)PacketType.DialogueAction);
             Assert.Equal(35, (byte)PacketType.ParryHit);
 
-            // v5 keeps every v4 ID and adds new ones (docs/SYNC_CONTRACT.md section 8).
-            Assert.Equal(10, CoopProtocol.Version);
+            // v11 keeps existing IDs, renames 22/29 to SceneReady/SceneGo, and adds WorldSfx..CameraState (50-53).
+            Assert.Equal(11, CoopProtocol.Version);
             Assert.Equal(16, (byte)PacketType.WorldTriggerRequest);
-            Assert.Equal(22, (byte)PacketType.SceneLoadedReady);
-            Assert.Equal(29, (byte)PacketType.LevelStartSync);
+            Assert.Equal(22, (byte)PacketType.SceneReady);
+            Assert.Equal(29, (byte)PacketType.SceneGo);
             Assert.Equal(30, (byte)PacketType.PlayerSnapshot);
             Assert.Equal(36, (byte)PacketType.EquipCardInput);
             Assert.Equal(37, (byte)PacketType.ScoreContribution);
@@ -208,6 +208,10 @@ namespace CoopHead.Tests
             Assert.Equal(47, (byte)PacketType.EntitySpawnDestroy);
             Assert.Equal(48, (byte)PacketType.EntityStateBatch);
             Assert.Equal(49, (byte)PacketType.GuestHazardHit);
+            Assert.Equal(50, (byte)PacketType.WorldSfx);
+            Assert.Equal(51, (byte)PacketType.WorldVfx);
+            Assert.Equal(52, (byte)PacketType.PlayerForces);
+            Assert.Equal(53, (byte)PacketType.CameraState);
             Assert.Equal(60, (byte)PacketType.DebugStats);
 
             // Phase 3 typed UI intents: these enum values are on the wire.
