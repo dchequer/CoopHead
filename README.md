@@ -13,7 +13,7 @@ Online co-op mod for **Cuphead** (Unity 2017.4.9f1 Mono x64) over **Steamworks P
 - `src/CoopHead.Plugin` — BepInEx 5 (`net35`) Harmony plugin (`SteamP2PTransport`, `CoopLobbyOverlay`, input/save/scene/player/level sync).
 - `src/CoopHead.Launcher` — Cross-platform Avalonia 11 (`.NET 9`) launcher/installer for Windows, macOS, and Linux / Steam Deck (adaptive Dark/Light themes, on-demand SHA-256-verified BepInEx install, release channel + version picker, auto-update, Proton launch option helper, and Twin Test launch).
 - `tests/CoopHead.Tests` — Automated xUnit tests for protocol serialization, reliable UDP under packet loss, interpolation, chunking, shared wallet rules, and multi-platform installer/Steam discovery.
-- `scripts/` — platform subdirectories: `scripts/windows/` (`build-launcher.ps1`, `publish-update.ps1`, `twin-test.ps1`, `Twin Test.cmd`), `scripts/macos/` (`dev.sh`, `build-launcher.sh`, `attach-release.sh`, `Twin Test.command`), and `scripts/linux/` (`build-launcher.sh`).
+- `scripts/` — platform subdirectories with symmetric `dev` + `build-launcher` workflows: `scripts/windows/` (`dev.ps1`, `build-launcher.ps1`, `install-bepinex.ps1`, `publish-update.ps1`, `twin-test.ps1`, `Twin Test.cmd`), `scripts/macos/` (`dev.sh`, `build-launcher.sh`, `attach-release.sh`, `Twin Test.command`), and `scripts/linux/` (`dev.sh`, `build-launcher.sh`).
 
 ## Building & Testing
 ```sh
@@ -30,12 +30,27 @@ Building `CoopHead.Plugin` automatically deploys `CoopHead.Plugin.dll` and `Coop
 
 Install the .NET 9 SDK and the macOS Steam edition of Cuphead first. From the repository root:
 
+```powershell
+# Windows
+.\scripts\windows\dev.ps1 test             # xUnit tests; Cuphead is not needed
+.\scripts\windows\dev.ps1 install-bepinex  # BepInEx 5.4.23.6 (x64), verified by SHA-256
+.\scripts\windows\dev.ps1 build            # plugin build and deployment into Cuphead
+.\scripts\windows\dev.ps1 twin             # starts two local UDP game instances
+.\scripts\windows\dev.ps1 launcher         # builds dist\CoopHeadInstaller.exe
+```
 ```sh
-./scripts/macos/dev.sh test             # xUnit tests; Cuphead is not needed
-./scripts/macos/dev.sh launcher         # builds dist/CoopHead.app (pass --dmg / --zip)
-./scripts/macos/dev.sh install-bepinex  # BepInEx 5.4.23.6 macOS universal, verified by SHA-256
-./scripts/macos/dev.sh build            # plugin build and deployment into Cuphead
-./scripts/macos/dev.sh twin             # starts two local UDP game instances through BepInEx
+# macOS
+./scripts/macos/dev.sh test                # xUnit tests; Cuphead is not needed
+./scripts/macos/dev.sh launcher            # builds dist/CoopHead.app (pass --dmg / --zip)
+./scripts/macos/dev.sh install-bepinex     # BepInEx 5.4.23.6 macOS universal, verified by SHA-256
+./scripts/macos/dev.sh build               # plugin build and deployment into Cuphead
+./scripts/macos/dev.sh twin                # starts two local UDP game instances through BepInEx
+
+# Linux / Steam Deck (Proton)
+./scripts/linux/dev.sh test                # xUnit tests; Cuphead is not needed
+./scripts/linux/dev.sh install-bepinex     # BepInEx 5.4.23.6 (win-x64 for Proton), verified by SHA-256
+./scripts/linux/dev.sh build               # builds solution and deploys plugin into Cuphead when found
+./scripts/linux/dev.sh launcher --appimage # builds dist/CoopHead-linux-x64.AppImage
 ```
 
 The macOS game folder contains `Cuphead.app`; `CupheadDir` points to its **parent folder**, not to the app bundle. For a nonstandard Steam library, use `export CupheadDir='/path/to/steamapps/common/Cuphead'` before running the commands. The twin test starts one gamepad instance and one keyboard instance; arrange their windows manually. `./scripts/macos/dev.sh twin --swap-roles` swaps host and guest. You can also double-click `scripts/macos/Twin Test.command` in Finder. The macOS launcher leaves your game display preferences alone.

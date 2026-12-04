@@ -31,6 +31,11 @@ on:
         required: false
         default: false
         type: boolean
+      force_plugin_release:
+        description: "Create a full vX.Y.Z release even when only launcher files changed"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: release-draft
@@ -47,7 +52,9 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      release_kind: ${{ steps.meta.outputs.release_kind }}
       prev_tag: ${{ steps.meta.outputs.prev_tag }}
+      prev_launcher_tag: ${{ steps.meta.outputs.prev_launcher_tag }}
       commit_short: ${{ steps.meta.outputs.commit_short }}
       existing_draft_id: ${{ steps.meta.outputs.existing_draft_id }}
       build_plugin: ${{ steps.meta.outputs.build_plugin }}
@@ -70,6 +77,7 @@ jobs:
           INPUT_VERSION: ${{ inputs.version || '' }}
           INPUT_RELEASE_NOTES: ${{ inputs.release_notes || '' }}
           INPUT_REBUILD_LAUNCHERS: ${{ inputs.rebuild_launchers || false }}
+          INPUT_FORCE_PLUGIN_RELEASE: ${{ inputs.force_plugin_release || false }}
           VARS_ENABLE_PLUGIN: ${{ vars.ENABLE_PLUGIN_RELEASE || '' }}
           VARS_PLUGIN_RUNNER: ${{ vars.PLUGIN_RUNNER || '' }}
           CUPHEAD_MANAGED_ZIP_B64: ${{ secrets.CUPHEAD_MANAGED_ZIP_B64 }}
@@ -108,12 +116,24 @@ jobs:
           channel = read_prop("CoopHeadChannel", "stable").lower()
           prerelease = "true" if channel == "beta" else "false"
 
-          # 2. Collect published vX.Y.Z tags and existing GitHub Releases (including drafts).
-          published_versions = set()
+          # 2. Collect published vX.Y.Z and launcher-vX.Y.Z tags plus GitHub Releases (including drafts).
+          published_mod_tags = {}       # (maj, min, pat) -> "vX.Y.Z"
+          published_launcher_tags = {}  # (maj, min, pat) -> "vX.Y.Z" or "launcher-vX.Y.Z"
+
+          def record_tag(tag_name):
+              m_mod = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag_name)
+              if m_mod:
+                  vt = tuple(int(x) for x in m_mod.groups())
+                  published_mod_tags[vt] = tag_name
+                  published_launcher_tags[vt] = tag_name
+                  return
+              m_ln = re.fullmatch(r"launcher-v(\d+)\.(\d+)\.(\d+)", tag_name)
+              if m_ln:
+                  vt = tuple(int(x) for x in m_ln.groups())
+                  published_launcher_tags.setdefault(vt, tag_name)
+
           for line in run(["git", "tag", "-l"]).stdout.splitlines():
-              m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", line.strip())
-              if m:
-                  published_versions.add(tuple(int(x) for x in m.groups()))
+              record_tag(line.strip())
 
           draft_ids_by_tag = {}
           rel_res = run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"], check=False)
@@ -124,13 +144,13 @@ jobs:
                       if rel.get("draft"):
                           if tag_name and tag_name not in draft_ids_by_tag:
                               draft_ids_by_tag[tag_name] = str(rel["id"])
-                      else:
-                          m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag_name)
-                          if m:
-                              published_versions.add(tuple(int(x) for x in m.groups()))
+                      elif tag_name:
+                          record_tag(tag_name)
 
-          highest = max(published_versions) if published_versions else None
-          prev_tag = f"v{highest[0]}.{highest[1]}.{highest[2]}" if highest else ""
+          highest_all = max(published_launcher_tags) if published_launcher_tags else None
+          highest_mod = max(published_mod_tags) if published_mod_tags else None
+          prev_tag = published_mod_tags[highest_mod] if highest_mod else ""
+          prev_launcher_tag = published_launcher_tags[highest_all] if highest_all else ""
 
           explicit_ver = os.environ["INPUT_VERSION"].strip()
           bump = os.environ["INPUT_VERSION_BUMP"].strip() or "patch"
@@ -141,8 +161,8 @@ jobs:
               version = explicit_ver
           elif bump == "explicit":
               raise SystemExit("version_bump='explicit' requires setting the 'version' input (e.g. 0.2.0).")
-          elif highest:
-              maj, min_, pat = highest
+          elif highest_all:
+              maj, min_, pat = highest_all
               if bump == "major":
                   version = f"{maj + 1}.0.0"
               elif bump == "minor":
@@ -159,25 +179,47 @@ jobs:
                   version = base_version
 
           ver_tuple = tuple(int(x) for x in version.split("."))
-          tag = f"v{version}"
-          if ver_tuple in published_versions:
-              raise SystemExit(f"Published release/tag {tag} already exists. Provide a higher explicit version.")
+
+          def changed_since(ref_tag, paths, force=False):
+              if force or not ref_tag:
+                  return "true"
+              diff = run(["git", "diff", "--name-only", ref_tag, sha, "--", *paths], check=False)
+              if diff.returncode != 0:
+                  return "true"
+              return "true" if diff.stdout.strip() else "false"
+
+          # 3. Determine whether plugin gameplay/netcode changed since prev_mod_tag.
+          force_plugin_release = os.environ.get("INPUT_FORCE_PLUGIN_RELEASE", "").strip().lower() == "true"
+          plugin_paths = [
+              "src/CoopHead.Plugin/",
+              "src/CoopHead.Core/Net/",
+              "src/CoopHead.Core/Save/",
+              "src/CoopHead.Core/CoopHead.Core.csproj",
+              "Directory.Build.props",
+          ]
+          plugin_changed = changed_since(prev_tag, plugin_paths, force=force_plugin_release)
+          release_kind = "full" if (plugin_changed == "true" or not prev_tag) else "launcher"
+          tag = f"v{version}" if release_kind == "full" else f"launcher-v{version}"
+
+          if ver_tuple in published_launcher_tags:
+              raise SystemExit(f"Published release/tag {published_launcher_tags[ver_tuple]} already exists for {version}. Provide a higher explicit version.")
 
           existing_draft_id = draft_ids_by_tag.get(tag, "")
 
-          # 3. Check whether Windows plugin DLLs should build (Cuphead Managed assemblies via secret or self-hosted runner).
           enable_var = os.environ["VARS_ENABLE_PLUGIN"].strip().lower()
           runner_var = os.environ["VARS_PLUGIN_RUNNER"].strip()
           has_secret = bool(os.environ.get("CUPHEAD_MANAGED_ZIP_B64", "").strip())
 
-          if enable_var == "false":
+          if release_kind == "launcher":
+              build_plugin = "false"
+          elif enable_var == "false":
               build_plugin = "false"
           elif enable_var == "true" or runner_var != "" or has_secret:
               build_plugin = "true"
           else:
               build_plugin = "false"
 
-          # 3b. Only ship new launcher builds when shared launcher or platform packaging code changed since prev_tag.
+          # 3b. Only ship new launcher builds when shared launcher or platform packaging code changed since prev_launcher_tag.
           # Otherwise publish-draft re-attaches the previous release's launcher files byte-for-byte.
           force_launchers = os.environ.get("INPUT_REBUILD_LAUNCHERS", "").strip().lower() == "true"
           shared_launcher_paths = [
@@ -190,17 +232,9 @@ jobs:
           macos_paths = shared_launcher_paths + ["scripts/macos/build-launcher.sh", "scripts/macos/render-icon.swift"]
           linux_paths = shared_launcher_paths + ["scripts/linux/build-launcher.sh"]
 
-          def changed_since_prev(paths):
-              if force_launchers or not prev_tag:
-                  return "true"
-              diff = run(["git", "diff", "--name-only", prev_tag, sha, "--", *paths], check=False)
-              if diff.returncode != 0:
-                  return "true"
-              return "true" if diff.stdout.strip() else "false"
-
-          windows_launcher_changed = changed_since_prev(windows_paths)
-          macos_launcher_changed = changed_since_prev(macos_paths)
-          linux_launcher_changed = changed_since_prev(linux_paths)
+          windows_launcher_changed = changed_since(prev_launcher_tag, windows_paths, force=force_launchers)
+          macos_launcher_changed = changed_since(prev_launcher_tag, macos_paths, force=force_launchers)
+          linux_launcher_changed = changed_since(prev_launcher_tag, linux_paths, force=force_launchers)
 
           build_windows_job = "true" if (build_plugin == "true" or windows_launcher_changed == "true") else "false"
 
@@ -226,37 +260,40 @@ jobs:
               if snippet:
                   custom_sections.append(snippet)
 
+          notes_prev_tag = prev_launcher_tag or prev_tag
           gen_cmd = [
               "gh", "api", "--method", "POST", f"repos/{repo}/releases/generate-notes",
               "-f", f"tag_name={tag}",
               "-f", f"target_commitish={sha}",
           ]
-          if prev_tag:
-              gen_cmd.extend(["-f", f"previous_tag_name={prev_tag}"])
+          if notes_prev_tag:
+              gen_cmd.extend(["-f", f"previous_tag_name={notes_prev_tag}"])
           gen_res = run(gen_cmd, check=False)
 
           generated_body = ""
           if gen_res.returncode == 0 and gen_res.stdout.strip():
               generated_body = (json.loads(gen_res.stdout).get("body") or "").strip()
           if not generated_body:
-              log_range = f"{prev_tag}..{sha}" if prev_tag else sha
+              log_range = f"{notes_prev_tag}..{sha}" if notes_prev_tag else sha
               log_res = run(["git", "log", log_range, "--no-merges", "--pretty=format:- %s (%h)", "-n", "30"], check=False)
               commits = log_res.stdout.strip() or f"- CoopHead {version} ({commit_short})"
               generated_body = f"## Changes\n{commits}"
 
           parts = []
+          if release_kind == "launcher":
+              parts.append(f"> **Launcher-only release.** Updates the Windows, macOS, and Linux launchers without changing the CoopHead plugin (`{prev_tag}`).")
+          elif prerelease == "true":
+              parts.append("> **Beta (pre-release).** Install it with the launcher's *Include beta releases* option. Both players need this exact version.")
           if custom_sections:
               parts.append("## Highlights\n\n" + "\n\n".join(custom_sections))
-          if prerelease == "true":
-              parts.insert(0, "> **Beta (pre-release).** Install it with the launcher's *Include beta releases* option. Both players need this exact version.")
           parts.append(generated_body)
           unchanged = [name for name, flag in [("Windows launcher", windows_launcher_changed),
                                                ("macOS launcher", macos_launcher_changed),
                                                ("Linux launcher", linux_launcher_changed)] if flag != "true"]
-          if unchanged and prev_tag:
-              parts.append("_" + ", ".join(unchanged) + " unchanged since " + prev_tag +
+          if unchanged and prev_launcher_tag:
+              parts.append("_" + ", ".join(unchanged) + " unchanged since " + prev_launcher_tag +
                            ": the same files are attached again so existing download links keep working._")
-          if build_plugin != "true":
+          if release_kind == "full" and build_plugin != "true":
               parts.append(
                   "> **Draft Note (Plugin DLLs Not Built):** "
                   "The launchers are attached, but `CoopHead.Plugin.dll`, "
@@ -274,7 +311,9 @@ jobs:
               for k, v in [
                   ("version", version),
                   ("tag", tag),
+                  ("release_kind", release_kind),
                   ("prev_tag", prev_tag),
+                  ("prev_launcher_tag", prev_launcher_tag),
                   ("commit_short", commit_short),
                   ("existing_draft_id", existing_draft_id),
                   ("build_plugin", build_plugin),
@@ -287,8 +326,9 @@ jobs:
                   out.write(f"{k}={v}\n")
 
           print(
-              f"Prepared draft release {tag} (prev={prev_tag or 'none'}, "
-              f"build_plugin={build_plugin}, existing_draft_id={existing_draft_id or 'none'})"
+              f"Prepared {release_kind} draft release {tag} (prev_mod={prev_tag or 'none'}, "
+              f"prev_launcher={prev_launcher_tag or 'none'}, build_plugin={build_plugin}, "
+              f"existing_draft_id={existing_draft_id or 'none'})"
           )
           PY
 
@@ -308,7 +348,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate shell scripts
-        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh scripts/macos/attach-release.sh scripts/linux/build-launcher.sh
+        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh scripts/macos/attach-release.sh scripts/linux/build-launcher.sh scripts/linux/dev.sh
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
@@ -598,10 +638,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_KIND: ${{ needs.prepare.outputs.release_kind }}
           EXISTING_DRAFT_ID: ${{ needs.prepare.outputs.existing_draft_id }}
           # This job has no checkout, so gh cannot infer the repository from .git.
           GH_REPO: ${{ github.repository }}
-          PREV_TAG: ${{ needs.prepare.outputs.prev_tag }}
+          PREV_LAUNCHER_TAG: ${{ needs.prepare.outputs.prev_launcher_tag }}
           WINDOWS_LAUNCHER_CHANGED: ${{ needs.prepare.outputs.windows_launcher_changed }}
           MACOS_LAUNCHER_CHANGED: ${{ needs.prepare.outputs.macos_launcher_changed }}
           LINUX_LAUNCHER_CHANGED: ${{ needs.prepare.outputs.linux_launcher_changed }}
@@ -611,14 +652,14 @@ jobs:
           mkdir -p release-assets
 
           # Launchers that did not change since the last release: attach the previous release's files
-          # byte-for-byte (no rebuild), so releases/latest/download/... links never break.
+          # byte-for-byte (no rebuild), so download links and self-update digests stay intact.
           carry_forward() {
-            if [[ -z "$PREV_TAG" ]]; then return; fi
+            if [[ -z "$PREV_LAUNCHER_TAG" ]]; then return; fi
             for asset in "$@"; do
               if [[ ! -f "release-assets/$asset" ]]; then
-                gh release download "$PREV_TAG" --pattern "$asset" --dir release-assets \
-                  && echo "Re-attached $asset from $PREV_TAG" \
-                  || echo "::warning::$asset not found in $PREV_TAG; the draft will not include it."
+                gh release download "$PREV_LAUNCHER_TAG" --pattern "$asset" --dir release-assets \
+                  && echo "Re-attached $asset from $PREV_LAUNCHER_TAG" \
+                  || echo "::warning::$asset not found in $PREV_LAUNCHER_TAG; the draft will not include it."
               fi
             done
           }
@@ -635,13 +676,18 @@ jobs:
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${EXISTING_DRAFT_ID}"
           fi
 
-          prerelease_flag=()
-          if [[ "$PRERELEASE" == "true" ]]; then prerelease_flag=(--prerelease); fi
+          extra_flags=()
+          title="CoopHead ${VERSION}"
+          if [[ "$PRERELEASE" == "true" ]]; then extra_flags+=(--prerelease); fi
+          if [[ "$RELEASE_KIND" == "launcher" ]]; then
+            extra_flags+=(--latest=false)
+            title="CoopHead Launcher ${VERSION}"
+          fi
 
           gh release create "$TAG" \
             --draft \
-            "${prerelease_flag[@]}" \
-            --title "CoopHead ${VERSION}" \
+            "${extra_flags[@]}" \
+            --title "$title" \
             --notes-file release-notes.md \
             --target "$GITHUB_SHA" \
             "${assets[@]}"

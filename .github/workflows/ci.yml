@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate shell scripts
-        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh scripts/macos/attach-release.sh scripts/linux/build-launcher.sh
+        run: bash -n scripts/macos/build-launcher.sh scripts/macos/dev.sh scripts/macos/attach-release.sh scripts/linux/build-launcher.sh scripts/linux/dev.sh
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4

@@ -36,14 +36,22 @@ param(
     [switch]$SkipTests,
     [switch]$AllowDirty,
     [switch]$AllowNonMaster,
-    # Add the plugin files to a release that already exists (e.g. one the Draft Release workflow made
-    # without plugin DLLs, because GitHub runners don't have Cuphead) and remove its "Draft Note".
-    [switch]$AttachToRelease
+    # Add the plugin files to a release that already exists (keeps CoopHeadInstaller.exe unchanged unless -WithLauncher).
+    [switch]$AttachToRelease,
+    [switch]$WithLauncher,
+    [switch]$SkipLauncher,
+    [switch]$LauncherOnly
 )
 
 $ErrorActionPreference = "Stop"
 if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
     throw "This script only runs on Windows (publishes the Windows launcher and plugin release)."
+}
+if ($SkipLauncher -and ($WithLauncher -or $LauncherOnly)) {
+    throw "-SkipLauncher cannot be combined with -WithLauncher or -LauncherOnly."
+}
+if ($LauncherOnly -and -not $AttachToRelease) {
+    throw "-LauncherOnly is only supported with -AttachToRelease."
 }
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $updateDir = Join-Path $repoRoot "dist\update"
@@ -119,15 +127,57 @@ try {
     }
     Write-Host "Publishing CoopHead $Version (tag $tag, commit $commit)"
 
-    Write-Host "1/3 Building plugin + installer $Version..."
-    $buildArgs = @{ Configuration = $Configuration; Version = $Version }
-    if ($SkipTests) { $buildArgs.SkipTests = $true }
-    & (Join-Path $PSScriptRoot "build-launcher.ps1") @buildArgs
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $buildLauncher = $true
+    $existingInstallerOnRelease = $false
+    if ($AttachToRelease) {
+        $existingAssets = @(gh release view $tag --json assets --jq '.assets[].name' 2>$null)
+        $existingInstallerOnRelease = $existingAssets -contains "CoopHeadInstaller.exe"
+        if ($SkipLauncher) {
+            if (-not $existingInstallerOnRelease) {
+                throw "Release $tag is missing CoopHeadInstaller.exe; drop -SkipLauncher to build it."
+            }
+            $buildLauncher = $false
+        } elseif ($WithLauncher -or $LauncherOnly -or -not $existingInstallerOnRelease) {
+            $buildLauncher = $true
+        } else {
+            # Default on -AttachToRelease: preserve CI-built CoopHeadInstaller.exe byte-for-byte.
+            $buildLauncher = $false
+        }
+    }
 
-    Write-Host "2/3 Writing update manifest and download zip..."
     if (Test-Path $updateDir) { Remove-Item $updateDir -Recurse -Force }
     New-Item -ItemType Directory -Force $updateDir | Out-Null
+
+    if ($buildLauncher) {
+        Write-Host "1/3 Building launcher ($Version)..."
+        $buildArgs = @{ Configuration = $Configuration; Version = $Version }
+        if ($SkipTests -or $LauncherOnly) { $buildArgs.SkipTests = $true }
+        if ($LauncherOnly) { $buildArgs.SkipPlugin = $true }
+        & (Join-Path $PSScriptRoot "build-launcher.ps1") @buildArgs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } elseif (-not $LauncherOnly) {
+        Write-Host "1/3 Keeping existing CoopHeadInstaller.exe on $tag; building CoopHead.Plugin $Version..."
+        dotnet build (Join-Path $repoRoot "src\CoopHead.Plugin\CoopHead.Plugin.csproj") -c $Configuration -p:CopyToCupheadPlugins=false "-p:Version=$Version"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if (-not $SkipTests) {
+            dotnet test (Join-Path $repoRoot "tests\CoopHead.Tests\CoopHead.Tests.csproj") -c $Configuration
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+    }
+
+    if ($LauncherOnly) {
+        $installerExe = Join-Path $repoRoot "dist\CoopHeadInstaller.exe"
+        if ($DryRun) {
+            Write-Host "Dry run: built $installerExe (release NOT updated)."
+            return
+        }
+        gh release upload $tag $installerExe --clobber
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Write-Host "Done! Updated CoopHeadInstaller.exe on $tag."
+        return
+    }
+
+    Write-Host "2/3 Writing update manifest and download zip..."
 
     $now = (Get-Date).ToUniversalTime()
     $fileEntries = @()
@@ -157,7 +207,13 @@ try {
     # Download package for testers: installer + double-click two-window test.
     $stage = Join-Path $updateDir "zip"
     New-Item -ItemType Directory -Force (Join-Path $stage "scripts") | Out-Null
-    Copy-Item (Join-Path $repoRoot "dist\CoopHeadInstaller.exe") $stage
+    $installerExe = Join-Path $repoRoot "dist\CoopHeadInstaller.exe"
+    if ($AttachToRelease -and -not $buildLauncher) {
+        gh release download $tag --pattern CoopHeadInstaller.exe --dir $stage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } else {
+        Copy-Item $installerExe $stage
+    }
     Copy-Item (Join-Path $PSScriptRoot "Twin Test.cmd") $stage
     Copy-Item (Join-Path $PSScriptRoot "twin-test.ps1") (Join-Path $stage "scripts")
     $readme = @"
@@ -182,9 +238,9 @@ CoopHead $Version
     }
 
     if ($AttachToRelease) {
-        Write-Host "3/3 Uploading plugin files to existing release $tag..."
-        # The CI-built CoopHeadInstaller.exe stays; only what the runner could not build is added.
+        Write-Host "3/3 Uploading assets to existing release $tag..."
         $assets = @($manifestPath, $zipPath) + ($files | ForEach-Object { Join-Path $updateDir $_ })
+        if ($buildLauncher) { $assets += (Join-Path $repoRoot "dist\CoopHeadInstaller.exe") }
         gh release upload $tag @assets --clobber
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
