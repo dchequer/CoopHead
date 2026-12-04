@@ -31,23 +31,19 @@ namespace CoopHead.Core.Installer
     {
         public const string InstalledManifestFileName = "coophead-installed.json";
 
-        private static readonly string[] BepInExRootFiles =
-        {
-            "winhttp.dll",
-            "doorstop_config.ini",
-            ".doorstop_version",
-            "changelog.txt"
-        };
-
         public static string GetPluginDirectory(string cupheadDir) =>
             Path.Combine(cupheadDir, "BepInEx", "plugins", "CoopHead");
 
-        public static InstallStatus Inspect(string cupheadDir)
+        public static string GetBepInExLogPath(string cupheadDir) =>
+            Path.Combine(cupheadDir, "BepInEx", "LogOutput.log");
+
+        public static InstallStatus Inspect(string cupheadDir, IPlatformDriver? driver = null)
         {
+            IPlatformDriver activeDriver = driver ?? PlatformDrivers.Current;
             var status = new InstallStatus
             {
-                IsValidGameDirectory = SteamLibraryLocator.IsValidCupheadDirectory(cupheadDir),
-                IsGameRunning = IsCupheadRunning(cupheadDir)
+                IsValidGameDirectory = activeDriver.IsValidCupheadDirectory(cupheadDir),
+                IsGameRunning = activeDriver.IsCupheadRunning(cupheadDir)
             };
 
             if (!status.IsValidGameDirectory)
@@ -55,9 +51,7 @@ namespace CoopHead.Core.Installer
                 return status;
             }
 
-            string winhttp = Path.Combine(cupheadDir, "winhttp.dll");
-            string bepCore = Path.Combine(cupheadDir, "BepInEx", "core", "BepInEx.dll");
-            status.IsBepInExInstalled = File.Exists(winhttp) && File.Exists(bepCore);
+            status.IsBepInExInstalled = activeDriver.IsBepInExInstalled(cupheadDir);
 
             string pluginDll = Path.Combine(GetPluginDirectory(cupheadDir), "CoopHead.Plugin.dll");
             string coreDll = Path.Combine(GetPluginDirectory(cupheadDir), "CoopHead.Core.dll");
@@ -102,51 +96,16 @@ namespace CoopHead.Core.Installer
             }
         }
 
-        public static bool IsCupheadRunning(string? cupheadDir = null)
-        {
-            try
-            {
-                Process[] procs = Process.GetProcessesByName("Cuphead");
-                if (procs.Length == 0)
-                {
-                    return false;
-                }
-                if (string.IsNullOrWhiteSpace(cupheadDir))
-                {
-                    return true;
-                }
-
-                string normalizedDir = Path.GetFullPath(cupheadDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                foreach (Process p in procs)
-                {
-                    try
-                    {
-                        string? exePath = p.MainModule?.FileName;
-                        if (!string.IsNullOrEmpty(exePath) && exePath.StartsWith(normalizedDir, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return true;
-                        }
-                    }
-                    catch
-                    {
-                        // If MainModule is inaccessible, assume it may match.
-                        return true;
-                    }
-                }
-                return false;
-            }
-            catch
-            {
-                return false;
-            }
-        }
+        public static bool IsCupheadRunning(string? cupheadDir = null, IPlatformDriver? driver = null) =>
+            (driver ?? PlatformDrivers.Current).IsCupheadRunning(cupheadDir);
 
         /// <summary>Installs BepInEx (if needed) and the given plugin payload bytes.</summary>
         public static void Install(
             string cupheadDir,
             ModInstallerPayloads payloads,
             bool forceReinstallBepInEx,
-            Action<int, string>? onProgress = null)
+            Action<int, string>? onProgress = null,
+            IPlatformDriver? driver = null)
         {
             if (payloads.CoopHeadPluginDllBytes.Length == 0 || payloads.CoopHeadCoreDllBytes.Length == 0)
             {
@@ -158,7 +117,7 @@ namespace CoopHead.Core.Installer
                 ["CoopHead.Plugin.dll"] = payloads.CoopHeadPluginDllBytes,
                 ["CoopHead.Core.dll"] = payloads.CoopHeadCoreDllBytes
             };
-            Install(cupheadDir, payloads.BepInExZipBytes, files, manifest: null, forceReinstallBepInEx, onProgress);
+            Install(cupheadDir, payloads.BepInExZipBytes, files, manifest: null, forceReinstallBepInEx, onProgress, driver);
         }
 
         /// <summary>
@@ -171,13 +130,15 @@ namespace CoopHead.Core.Installer
             IDictionary<string, byte[]> pluginFiles,
             UpdateManifest? manifest,
             bool forceReinstallBepInEx,
-            Action<int, string>? onProgress = null)
+            Action<int, string>? onProgress = null,
+            IPlatformDriver? driver = null)
         {
-            if (!SteamLibraryLocator.IsValidCupheadDirectory(cupheadDir))
+            IPlatformDriver activeDriver = driver ?? PlatformDrivers.Current;
+            if (!activeDriver.IsValidCupheadDirectory(cupheadDir))
             {
                 throw new InvalidOperationException("Selected folder is not a valid Cuphead installation.");
             }
-            if (IsCupheadRunning(cupheadDir))
+            if (activeDriver.IsCupheadRunning(cupheadDir))
             {
                 throw new InvalidOperationException("Cuphead is currently running. Please close the game before installing.");
             }
@@ -196,7 +157,7 @@ namespace CoopHead.Core.Installer
                 }
             }
 
-            InstallStatus current = Inspect(cupheadDir);
+            InstallStatus current = Inspect(cupheadDir, activeDriver);
             if (!current.IsBepInExInstalled || forceReinstallBepInEx)
             {
                 if (bepInExZipBytes.Length == 0)
@@ -204,8 +165,9 @@ namespace CoopHead.Core.Installer
                     throw new InvalidOperationException("BepInEx archive is missing.");
                 }
 
-                onProgress?.Invoke(20, "Installing BepInEx 5 (x64) mod loader...");
+                onProgress?.Invoke(20, $"Installing {activeDriver.BepInExSpec.DisplayLabel} mod loader...");
                 ExtractBepInExSafely(cupheadDir, bepInExZipBytes);
+                activeDriver.PostExtractBepInEx(cupheadDir);
             }
             else
             {
@@ -261,13 +223,15 @@ namespace CoopHead.Core.Installer
         public static void Uninstall(
             string cupheadDir,
             bool removeBepInEx,
-            Action<int, string>? onProgress = null)
+            Action<int, string>? onProgress = null,
+            IPlatformDriver? driver = null)
         {
+            IPlatformDriver activeDriver = driver ?? PlatformDrivers.Current;
             if (string.IsNullOrWhiteSpace(cupheadDir) || !Directory.Exists(cupheadDir))
             {
                 throw new InvalidOperationException("Cuphead directory does not exist.");
             }
-            if (IsCupheadRunning(cupheadDir))
+            if (activeDriver.IsCupheadRunning(cupheadDir))
             {
                 throw new InvalidOperationException("Cuphead is currently running. Please close the game before uninstalling.");
             }
@@ -282,7 +246,7 @@ namespace CoopHead.Core.Installer
             if (removeBepInEx)
             {
                 onProgress?.Invoke(75, "Removing BepInEx loader files...");
-                foreach (string rootFile in BepInExRootFiles)
+                foreach (string rootFile in activeDriver.BepInExRootFiles)
                 {
                     string filePath = Path.Combine(cupheadDir, rootFile);
                     if (File.Exists(filePath))
@@ -308,6 +272,9 @@ namespace CoopHead.Core.Installer
             {
                 fullRoot += Path.DirectorySeparatorChar;
             }
+            StringComparison rootComparison = OperatingSystem.IsLinux()
+                ? StringComparison.Ordinal
+                : StringComparison.OrdinalIgnoreCase;
 
             using var ms = new MemoryStream(zipBytes);
             using var archive = new ZipArchive(ms, ZipArchiveMode.Read);
@@ -319,9 +286,16 @@ namespace CoopHead.Core.Installer
                     continue;
                 }
 
-                string relativePath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                string normalizedForward = entry.FullName.Replace('\\', '/');
+                if (normalizedForward.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.StartsWith("._", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string relativePath = normalizedForward.Replace('/', Path.DirectorySeparatorChar);
                 string destination = Path.GetFullPath(Path.Combine(cupheadDir, relativePath));
-                if (!destination.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                if (!destination.StartsWith(fullRoot, rootComparison))
                 {
                     throw new InvalidDataException("Unsafe zip entry path: " + entry.FullName);
                 }
@@ -333,7 +307,7 @@ namespace CoopHead.Core.Installer
                 }
 
                 // Preserve existing BepInEx configuration files on upgrades/reinstalls.
-                bool isConfig = relativePath.StartsWith("BepInEx" + Path.DirectorySeparatorChar + "config" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                bool isConfig = normalizedForward.StartsWith("bepinex/config/", StringComparison.OrdinalIgnoreCase);
                 if (isConfig && File.Exists(destination))
                 {
                     continue;

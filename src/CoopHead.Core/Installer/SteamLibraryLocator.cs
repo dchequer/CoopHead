@@ -3,9 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
 
 namespace CoopHead.Core.Installer
 {
@@ -13,9 +11,25 @@ namespace CoopHead.Core.Installer
     {
         public const string CupheadAppId = "268910";
 
-        public static string FindCupheadDirectory()
+        public static string FindCupheadDirectory() => FindCupheadDirectory(PlatformDrivers.Current);
+
+        public static string FindCupheadDirectory(
+            IPlatformDriver driver,
+            IEnumerable<string>? steamRootsOverride = null,
+            string? cupheadDirEnvOverride = null)
         {
-            foreach (string steamPath in GetSteamRootCandidates())
+            string? envOverride = cupheadDirEnvOverride ?? Environment.GetEnvironmentVariable("CupheadDir");
+            if (!string.IsNullOrWhiteSpace(envOverride))
+            {
+                string normalizedOverride = driver.NormalizeSelection(envOverride);
+                if (driver.IsValidCupheadDirectory(normalizedOverride))
+                {
+                    return normalizedOverride;
+                }
+            }
+
+            IEnumerable<string> roots = steamRootsOverride ?? driver.GetSteamRootCandidates();
+            foreach (string steamPath in roots)
             {
                 foreach (string libraryPath in GetLibraryFolders(steamPath))
                 {
@@ -26,7 +40,7 @@ namespace CoopHead.Core.Installer
                         if (!string.IsNullOrEmpty(installDir))
                         {
                             string fromManifest = Path.Combine(libraryPath, "steamapps", "common", installDir);
-                            if (IsValidCupheadDirectory(fromManifest))
+                            if (driver.IsValidCupheadDirectory(fromManifest))
                             {
                                 return fromManifest;
                             }
@@ -34,23 +48,16 @@ namespace CoopHead.Core.Installer
                     }
 
                     string defaultPath = Path.Combine(libraryPath, "steamapps", "common", "Cuphead");
-                    if (IsValidCupheadDirectory(defaultPath))
+                    if (driver.IsValidCupheadDirectory(defaultPath))
                     {
                         return defaultPath;
                     }
                 }
             }
 
-            foreach (string fallback in new[]
+            foreach (string fallback in driver.GetFallbackGameDirectories())
             {
-                @"C:\Program Files (x86)\Steam\steamapps\common\Cuphead",
-                @"C:\Program Files\Steam\steamapps\common\Cuphead",
-                @"D:\SteamLibrary\steamapps\common\Cuphead",
-                @"D:\Games\SteamLibrary\steamapps\common\Cuphead",
-                @"E:\SteamLibrary\steamapps\common\Cuphead"
-            })
-            {
-                if (IsValidCupheadDirectory(fallback))
+                if (driver.IsValidCupheadDirectory(fallback))
                 {
                     return fallback;
                 }
@@ -59,17 +66,11 @@ namespace CoopHead.Core.Installer
             return string.Empty;
         }
 
-        public static bool IsValidCupheadDirectory(string? path)
-        {
-            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
-            {
-                return false;
-            }
+        public static bool IsValidCupheadDirectory(string? path) =>
+            IsValidCupheadDirectory(path, PlatformDrivers.Current);
 
-            string exe = Path.Combine(path, "Cuphead.exe");
-            string managedAsm = Path.Combine(path, "Cuphead_Data", "Managed", "Assembly-CSharp.dll");
-            return File.Exists(exe) && File.Exists(managedAsm);
-        }
+        public static bool IsValidCupheadDirectory(string? path, IPlatformDriver driver) =>
+            driver.IsValidCupheadDirectory(path);
 
         public static List<string> GetLibraryFolders(string steamRoot)
         {
@@ -79,7 +80,11 @@ namespace CoopHead.Core.Installer
                 return libraries;
             }
 
-            string normalizedRoot = Path.GetFullPath(steamRoot);
+            StringComparison pathCmp = OperatingSystem.IsLinux()
+                ? StringComparison.Ordinal
+                : StringComparison.OrdinalIgnoreCase;
+
+            string normalizedRoot = Path.GetFullPath(steamRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             libraries.Add(normalizedRoot);
 
             string vdfPath = Path.Combine(normalizedRoot, "steamapps", "libraryfolders.vdf");
@@ -90,8 +95,8 @@ namespace CoopHead.Core.Installer
 
             foreach (string lib in ParseLibraryFoldersVdf(File.ReadAllText(vdfPath)))
             {
-                string full = Path.GetFullPath(lib);
-                if (!libraries.Exists(x => string.Equals(x, full, StringComparison.OrdinalIgnoreCase)))
+                string full = Path.GetFullPath(lib).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (!libraries.Exists(x => string.Equals(x, full, pathCmp)))
                 {
                     libraries.Add(full);
                 }
@@ -108,18 +113,18 @@ namespace CoopHead.Core.Installer
                 return results;
             }
 
-            // Modern Steam VDF: "path" "D:\\Games\\SteamLibrary"
+            // Modern Steam VDF: "path" "D:\\Games\\SteamLibrary" or "/home/deck/.local/share/Steam"
             foreach (Match m in Regex.Matches(vdfContent, "\"path\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase))
             {
                 string raw = m.Groups[1].Value.Replace(@"\\", @"\");
-                if (!string.IsNullOrWhiteSpace(raw))
+                if (!string.IsNullOrWhiteSpace(raw) && !results.Contains(raw))
                 {
                     results.Add(raw);
                 }
             }
 
-            // Legacy Steam VDF: "1" "D:\\SteamLibrary"
-            foreach (Match m in Regex.Matches(vdfContent, "^\\s*\"\\d+\"\\s+\"([A-Za-z]:[^\"]+)\"", RegexOptions.Multiline))
+            // Legacy Steam VDF: "1" "D:\\SteamLibrary" or "1" "/mnt/games/SteamLibrary"
+            foreach (Match m in Regex.Matches(vdfContent, "^\\s*\"\\d+\"\\s+\"((?:/|[A-Za-z]:)[^\"]+)\"", RegexOptions.Multiline))
             {
                 string raw = m.Groups[1].Value.Replace(@"\\", @"\");
                 if (!string.IsNullOrWhiteSpace(raw) && !results.Contains(raw))
@@ -139,45 +144,6 @@ namespace CoopHead.Core.Installer
             }
             Match m = Regex.Match(acfContent, $"\"{Regex.Escape(key)}\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase);
             return m.Success ? m.Groups[1].Value.Replace(@"\\", @"\") : null;
-        }
-
-        private static IEnumerable<string> GetSteamRootCandidates()
-        {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                foreach (string? reg in new[]
-                {
-                    ReadRegistryString(Registry.CurrentUser, @"Software\Valve\Steam", "SteamPath"),
-                    ReadRegistryString(Registry.CurrentUser, @"Software\Valve\Steam", "SteamExe") is string exe ? Path.GetDirectoryName(exe) : null,
-                    ReadRegistryString(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
-                    ReadRegistryString(Registry.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath")
-                })
-                {
-                    if (!string.IsNullOrWhiteSpace(reg) && Directory.Exists(reg) && seen.Add(reg))
-                    {
-                        yield return reg;
-                    }
-                }
-            }
-        }
-
-        private static string? ReadRegistryString(RegistryKey hive, string subKey, string valueName)
-        {
-            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                return null;
-            }
-            try
-            {
-                using RegistryKey? key = hive.OpenSubKey(subKey);
-                return key?.GetValue(valueName) as string;
-            }
-            catch
-            {
-                return null;
-            }
         }
     }
 }

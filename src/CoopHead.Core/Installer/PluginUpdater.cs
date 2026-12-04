@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -49,6 +50,10 @@ namespace CoopHead.Core.Installer
         public const string BepInExWinX64Url = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip";
         public const string BepInExWinX64Sha256 = "6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755";
         public const long BepInExWinX64Size = 642076;
+
+        public const string BepInExMacOsUniversalArchiveName = "BepInEx_macos_universal_5.4.23.6.zip";
+        public const string BepInExMacOsUniversalUrl = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_macos_universal_5.4.23.6.zip";
+        public const string BepInExMacOsUniversalSha256 = "2e711e21f6570da964fce4654b1976500dbe043f61778bce0008500078564638";
 
         public static readonly string[] RequiredFiles = { "CoopHead.Plugin.dll", "CoopHead.Core.dll" };
 
@@ -127,6 +132,9 @@ namespace CoopHead.Core.Installer
         }
 
         public const string InstallerFileName = "CoopHeadInstaller.exe";
+        public const string MacLauncherZipFileName = "CoopHead.app.zip";
+        public const string MacLauncherDmgFileName = "CoopHead-macOS.dmg";
+        public const string LinuxAppImageFileName = "CoopHead-linux-x64.AppImage";
 
         /// <summary>The launcher exe attached to the latest release: where to get it and its SHA-256.</summary>
         public sealed class InstallerAsset
@@ -141,7 +149,10 @@ namespace CoopHead.Core.Installer
         /// launcher byte-for-byte when it didn't change, so comparing SHA-256 (not version numbers) tells
         /// whether the running launcher is outdated. Returns null when the release has no launcher or digest.
         /// </summary>
-        public async Task<InstallerAsset?> FetchLatestInstallerAsync(bool includePrereleases = false, CancellationToken ct = default)
+        public Task<InstallerAsset?> FetchLatestInstallerAsync(bool includePrereleases = false, CancellationToken ct = default) =>
+            FetchLatestInstallerAsync(InstallerFileName, includePrereleases, ct);
+
+        public async Task<InstallerAsset?> FetchLatestInstallerAsync(string assetFileName, bool includePrereleases = false, CancellationToken ct = default)
         {
             if (includePrereleases)
             {
@@ -164,7 +175,7 @@ namespace CoopHead.Core.Installer
                     {
                         continue;
                     }
-                    InstallerAsset? asset = ParseInstallerAsset(candidate);
+                    InstallerAsset? asset = ParseInstallerAsset(candidate, assetFileName);
                     if (asset != null && IsPublishedVersionTag(asset.Tag))
                     {
                         Version v = Version.Parse(asset.Tag.Substring(1));
@@ -184,10 +195,10 @@ namespace CoopHead.Core.Installer
                 return null;
             }
             using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            return ParseInstallerAsset(document.RootElement);
+            return ParseInstallerAsset(document.RootElement, assetFileName);
         }
 
-        private static InstallerAsset? ParseInstallerAsset(JsonElement release)
+        private static InstallerAsset? ParseInstallerAsset(JsonElement release, string assetFileName)
         {
             string tag = release.TryGetProperty("tag_name", out JsonElement t) ? t.GetString() ?? string.Empty : string.Empty;
             if (!release.TryGetProperty("assets", out JsonElement assets) || assets.ValueKind != JsonValueKind.Array)
@@ -196,7 +207,7 @@ namespace CoopHead.Core.Installer
             }
             foreach (JsonElement asset in assets.EnumerateArray())
             {
-                if (asset.GetProperty("name").GetString() != InstallerFileName)
+                if (asset.GetProperty("name").GetString() != assetFileName)
                 {
                     continue;
                 }
@@ -319,19 +330,40 @@ namespace CoopHead.Core.Installer
         /// when its SHA-256 matches, or downloads from GitHub, verifies SHA-256, and writes the cache atomically.
         /// </summary>
         public Task<byte[]> DownloadAndVerifyBepInExAsync(string? cacheDirectory = null, CancellationToken ct = default) =>
-            DownloadAndVerifyBepInExAsync(cacheDirectory, BepInExWinX64Url, BepInExWinX64Sha256, BepInExWinX64Size, ct);
+            DownloadAndVerifyBepInExAsync(PlatformDrivers.WindowsBepInEx, cacheDirectory, ct);
+
+        public Task<byte[]> DownloadAndVerifyBepInExAsync(
+            BepInExPackageSpec spec,
+            string? cacheDirectory = null,
+            CancellationToken ct = default) =>
+            DownloadAndVerifyBepInExAsync(
+                cacheDirectory,
+                spec.DownloadUrl,
+                spec.ExpectedSha256,
+                spec.ExpectedSize,
+                spec.ArchiveName,
+                ct);
+
+        internal Task<byte[]> DownloadAndVerifyBepInExAsync(
+            string? cacheDirectory,
+            string url,
+            string expectedSha256,
+            long expectedSize = 0,
+            CancellationToken ct = default) =>
+            DownloadAndVerifyBepInExAsync(cacheDirectory, url, expectedSha256, expectedSize, BepInExWinX64ArchiveName, ct);
 
         internal async Task<byte[]> DownloadAndVerifyBepInExAsync(
             string? cacheDirectory,
             string url,
             string expectedSha256,
-            long expectedSize = 0,
+            long expectedSize,
+            string archiveName,
             CancellationToken ct = default)
         {
             string resolvedCacheDir = string.IsNullOrWhiteSpace(cacheDirectory)
                 ? GetDefaultBepInExCacheDirectory()
                 : cacheDirectory;
-            string cachePath = Path.Combine(resolvedCacheDir, BepInExWinX64ArchiveName);
+            string cachePath = Path.Combine(resolvedCacheDir, archiveName);
 
             if (File.Exists(cachePath))
             {
@@ -358,20 +390,20 @@ namespace CoopHead.Core.Installer
             if (!response.IsSuccessStatusCode)
             {
                 throw new InvalidOperationException(
-                    $"Could not download {BepInExWinX64ArchiveName} ({(int)response.StatusCode}).");
+                    $"Could not download {archiveName} ({(int)response.StatusCode}).");
             }
             byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
 
             if (expectedSize > 0 && bytes.LongLength != expectedSize)
             {
                 throw new InvalidDataException(
-                    $"{BepInExWinX64ArchiveName}: size mismatch (expected {expectedSize}, got {bytes.LongLength}).");
+                    $"{archiveName}: size mismatch (expected {expectedSize}, got {bytes.LongLength}).");
             }
             string actualHash = ComputeSha256(bytes);
             if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
-                    $"{BepInExWinX64ArchiveName}: SHA-256 mismatch, download is corrupt or was tampered with.");
+                    $"{archiveName}: SHA-256 mismatch, download is corrupt or was tampered with.");
             }
 
             try
@@ -379,7 +411,7 @@ namespace CoopHead.Core.Installer
                 Directory.CreateDirectory(resolvedCacheDir);
                 string tempPath = Path.Combine(
                     resolvedCacheDir,
-                    $"{BepInExWinX64ArchiveName}.{Guid.NewGuid():N}.tmp");
+                    $"{archiveName}.{Guid.NewGuid():N}.tmp");
                 try
                 {
                     await File.WriteAllBytesAsync(tempPath, bytes, ct).ConfigureAwait(false);
@@ -407,7 +439,7 @@ namespace CoopHead.Core.Installer
 
         public static UpdateManifest ParseManifest(string json)
         {
-            UpdateManifest? manifest = JsonSerializer.Deserialize<UpdateManifest>(json, JsonOptions);
+            UpdateManifest? manifest = JsonSerializer.Deserialize(json, CoopHeadJsonContext.Default.UpdateManifest);
             if (manifest == null)
             {
                 throw new InvalidDataException("Update manifest is empty.");
@@ -416,7 +448,8 @@ namespace CoopHead.Core.Installer
             return manifest;
         }
 
-        public static string SerializeManifest(UpdateManifest manifest) => JsonSerializer.Serialize(manifest, JsonOptions);
+        public static string SerializeManifest(UpdateManifest manifest) =>
+            JsonSerializer.Serialize(manifest, CoopHeadJsonContext.Default.UpdateManifest);
 
         public static void Validate(UpdateManifest manifest)
         {
@@ -505,6 +538,15 @@ namespace CoopHead.Core.Installer
             string ext = Path.GetExtension(name).ToLowerInvariant();
             return ext == ".dll" || ext == ".pdb" || ext == ".json" || ext == ".txt";
         }
+    }
+
+    [JsonSourceGenerationOptions(
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+        WriteIndented = true)]
+    [JsonSerializable(typeof(UpdateManifest))]
+    internal sealed partial class CoopHeadJsonContext : JsonSerializerContext
+    {
     }
 }
 #endif

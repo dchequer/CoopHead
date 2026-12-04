@@ -298,9 +298,9 @@ namespace CoopHead.Tests
                 m1.Files.Add(new UpdateFile { Name = "CoopHead.Extra.dll", Sha256 = PluginUpdater.ComputeSha256(extra), Size = extra.Length });
                 handler1.Routes[$"{Base}/download/r1/CoopHead.Extra.dll"] = extra;
                 var files1 = await new PluginUpdater(new HttpClient(handler1), Base).DownloadFilesAsync(m1);
-                ModInstaller.Install(gameDir, Array.Empty<byte>(), files1, m1, forceReinstallBepInEx: false);
+                ModInstaller.Install(gameDir, Array.Empty<byte>(), files1, m1, forceReinstallBepInEx: false, driver: PlatformDrivers.Windows);
 
-                InstallStatus s1 = ModInstaller.Inspect(gameDir);
+                InstallStatus s1 = ModInstaller.Inspect(gameDir, PlatformDrivers.Windows);
                 Assert.True(s1.IsCoopHeadInstalled);
                 Assert.Equal(m1.Version, s1.InstalledPluginVersion);
                 Assert.True(PluginUpdater.IsInstalledUpToDate(gameDir, m1));
@@ -309,7 +309,7 @@ namespace CoopHead.Tests
                 var (handler2, m2) = BuildRelease("r2", Encoding.UTF8.GetBytes("p2"), Encoding.UTF8.GetBytes("c1"));
                 Assert.False(PluginUpdater.IsInstalledUpToDate(gameDir, m2));
                 var files2 = await new PluginUpdater(new HttpClient(handler2), Base).DownloadFilesAsync(m2);
-                ModInstaller.Install(gameDir, Array.Empty<byte>(), files2, m2, forceReinstallBepInEx: false);
+                ModInstaller.Install(gameDir, Array.Empty<byte>(), files2, m2, forceReinstallBepInEx: false, driver: PlatformDrivers.Windows);
 
                 string pluginDir = ModInstaller.GetPluginDirectory(gameDir);
                 Assert.True(PluginUpdater.IsInstalledUpToDate(gameDir, m2));
@@ -449,6 +449,57 @@ namespace CoopHead.Tests
                 Assert.Single(onlineHandler.Requested);
                 Assert.Equal(validZip, File.ReadAllBytes(cachedPath));
                 Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp"));
+            }
+            finally
+            {
+                if (Directory.Exists(cacheDir))
+                {
+                    Directory.Delete(cacheDir, recursive: true);
+                }
+            }
+        }
+
+        [Fact]
+        public async Task LatestInstaller_FindsPlatformSpecificAssetByFileName()
+        {
+            byte[] appImage = Encoding.UTF8.GetBytes("appimage-bytes");
+            string sha = PluginUpdater.ComputeSha256(appImage);
+            var handler = new FakeHandler();
+            handler.Routes[Api + "/latest"] = Encoding.UTF8.GetBytes(
+                "{\"tag_name\":\"v0.2.7\",\"assets\":[" +
+                "{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + new string('1', 64) + "\",\"browser_download_url\":\"https://dl.test/win\"}," +
+                "{\"name\":\"CoopHead-linux-x64.AppImage\",\"digest\":\"sha256:" + sha + "\",\"browser_download_url\":\"https://dl.test/linux\"}]}");
+            handler.Routes["https://dl.test/linux"] = appImage;
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            PluginUpdater.InstallerAsset? linuxAsset = await updater.FetchLatestInstallerAsync(PluginUpdater.LinuxAppImageFileName);
+            Assert.NotNull(linuxAsset);
+            Assert.Equal("https://dl.test/linux", linuxAsset!.DownloadUrl);
+            Assert.Equal(appImage, await updater.DownloadInstallerAsync(linuxAsset));
+        }
+
+        [Fact]
+        public async Task DownloadAndVerifyBepInExAsync_CachesMacOsSpecSeparately()
+        {
+            string cacheDir = Path.Combine(Path.GetTempPath(), "CoopHeadBepMacCacheTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                byte[] macZip = Encoding.UTF8.GetBytes("PK-mac-universal");
+                var spec = new BepInExPackageSpec
+                {
+                    Version = PluginUpdater.BepInExVersion,
+                    ArchiveName = PluginUpdater.BepInExMacOsUniversalArchiveName,
+                    DownloadUrl = PluginUpdater.BepInExMacOsUniversalUrl,
+                    ExpectedSha256 = PluginUpdater.ComputeSha256(macZip),
+                    ExpectedSize = 0
+                };
+                var handler = new FakeHandler();
+                handler.Routes[PluginUpdater.BepInExMacOsUniversalUrl] = macZip;
+                var updater = new PluginUpdater(new HttpClient(handler), Base);
+
+                byte[] result = await updater.DownloadAndVerifyBepInExAsync(spec, cacheDir);
+                Assert.Equal(macZip, result);
+                Assert.True(File.Exists(Path.Combine(cacheDir, PluginUpdater.BepInExMacOsUniversalArchiveName)));
             }
             finally
             {
