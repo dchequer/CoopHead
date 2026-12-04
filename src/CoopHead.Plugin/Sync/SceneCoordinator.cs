@@ -210,11 +210,6 @@ namespace CoopHead.Plugin.Sync
             }
             _levelBarrierActive = false;
             Time.timeScale = 1f;
-            if (started)
-            {
-                // Both PCs leave the barrier with the same Random state (docs/SYNC_CONTRACT.md 4.2).
-                UnityEngine.Random.InitState(CurrentLevelSeed ^ 0x5EED);
-            }
             _session?.Log?.LogInfo("Level start barrier released (" + why + ") after "
                 + (Time.realtimeSinceStartup - _levelBarrierStart).ToString("F1") + " s.");
         }
