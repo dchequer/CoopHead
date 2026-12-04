@@ -4,7 +4,7 @@
     picks up the new plugin automatically (on "Install/Update" and on "Launch Cuphead").
 
 .DESCRIPTION
-    Platform: Windows only (PowerShell). Packages the Windows WPF installer and plugin release.
+    Platform: Windows only (PowerShell). Packages the Windows Avalonia launcher and plugin release.
 
     1. Picks the version: -Version if given, otherwise the latest vX.Y.Z release + 1 patch (0.1.0 -> 0.1.1).
     2. Builds the plugin and CoopHeadInstaller.exe stamped with that version, and runs the tests.
@@ -43,7 +43,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
-    throw "This script only runs on Windows (publishes the Windows WPF installer and plugin release)."
+    throw "This script only runs on Windows (publishes the Windows launcher and plugin release)."
 }
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $updateDir = Join-Path $repoRoot "dist\update"
@@ -122,7 +122,7 @@ try {
     Write-Host "1/3 Building plugin + installer $Version..."
     $buildArgs = @{ Configuration = $Configuration; Version = $Version }
     if ($SkipTests) { $buildArgs.SkipTests = $true }
-    & (Join-Path $PSScriptRoot "build-installer.ps1") @buildArgs
+    & (Join-Path $PSScriptRoot "build-launcher.ps1") @buildArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "2/3 Writing update manifest and download zip..."

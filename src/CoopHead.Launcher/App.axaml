@@ -1,0 +1,94 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CoopHead.Launcher.App"
+             RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <!-- Projection Booth (Dark) -->
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="CanvasBaseBrush" Color="#EE16120E" />
+          <SolidColorBrush x:Key="CardPlateBrush" Color="#211B16" />
+          <SolidColorBrush x:Key="RecessedWellBrush" Color="#120E0B" />
+          <SolidColorBrush x:Key="HairlineBorderBrush" Color="#1CF4EAD5" />
+          <SolidColorBrush x:Key="WellBorderBrush" Color="#17F4EAD5" />
+          <SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#10F4EAD5" />
+          <SolidColorBrush x:Key="SecondaryHoverBrush" Color="#1CF4EAD5" />
+          <SolidColorBrush x:Key="InkPrimaryBrush" Color="#F4EAD5" />
+          <SolidColorBrush x:Key="InkSecondaryBrush" Color="#B3A389" />
+          <SolidColorBrush x:Key="InkMutedBrush" Color="#7E705D" />
+          <SolidColorBrush x:Key="CupRedBrush" Color="#C8322E" />
+          <SolidColorBrush x:Key="CupRedHoverBrush" Color="#D93D38" />
+          <SolidColorBrush x:Key="CupRedPressBrush" Color="#A82420" />
+          <SolidColorBrush x:Key="CupRedLipBrush" Color="#7B1816" />
+          <SolidColorBrush x:Key="CtaCreamRimBrush" Color="#F4EAD5" />
+          <SolidColorBrush x:Key="MugGreenBrush" Color="#349B62" />
+          <SolidColorBrush x:Key="MarqueeGoldBrush" Color="#E2AB2E" />
+          <SolidColorBrush x:Key="MarqueeGoldAccentBrush" Color="#E2AB2E" />
+          <SolidColorBrush x:Key="AlertCrimsonBrush" Color="#DF5A50" />
+          <SolidColorBrush x:Key="BannerGoodStartBrush" Color="#1E3E2C" />
+          <SolidColorBrush x:Key="BannerGoodEndBrush" Color="#162B1F" />
+          <SolidColorBrush x:Key="BannerGoodBorderBrush" Color="#397B55" />
+          <SolidColorBrush x:Key="BannerWarnStartBrush" Color="#3D2E16" />
+          <SolidColorBrush x:Key="BannerWarnEndBrush" Color="#281E10" />
+          <SolidColorBrush x:Key="BannerWarnBorderBrush" Color="#8E6B23" />
+          <SolidColorBrush x:Key="BannerBadStartBrush" Color="#431E1C" />
+          <SolidColorBrush x:Key="BannerBadEndBrush" Color="#2A1413" />
+          <SolidColorBrush x:Key="BannerBadBorderBrush" Color="#8C3B35" />
+          <SolidColorBrush x:Key="BannerBusyStartBrush" Color="#2D251E" />
+          <SolidColorBrush x:Key="BannerBusyEndBrush" Color="#211B16" />
+          <SolidColorBrush x:Key="BannerBusyBorderBrush" Color="#4F4236" />
+          <SolidColorBrush x:Key="KeycapFaceBrush" Color="#F4EAD5" />
+          <SolidColorBrush x:Key="KeycapInkBrush" Color="#16120E" />
+          <SolidColorBrush x:Key="KeycapEdgeBrush" Color="#A5967B" />
+          <SolidColorBrush x:Key="BadgeFillBrush" Color="#24E2AB2E" />
+          <SolidColorBrush x:Key="BadgeBorderBrush" Color="#73E2AB2E" />
+        </ResourceDictionary>
+
+        <!-- Celluloid Cream (Light) -->
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="CanvasBaseBrush" Color="#F2F4ECDC" />
+          <SolidColorBrush x:Key="CardPlateBrush" Color="#FCF8EE" />
+          <SolidColorBrush x:Key="RecessedWellBrush" Color="#EAE0CA" />
+          <SolidColorBrush x:Key="HairlineBorderBrush" Color="#1F1F1812" />
+          <SolidColorBrush x:Key="WellBorderBrush" Color="#1C1F1812" />
+          <SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#0D1F1812" />
+          <SolidColorBrush x:Key="SecondaryHoverBrush" Color="#181F1812" />
+          <SolidColorBrush x:Key="InkPrimaryBrush" Color="#1F1812" />
+          <SolidColorBrush x:Key="InkSecondaryBrush" Color="#685947" />
+          <SolidColorBrush x:Key="InkMutedBrush" Color="#8B7B67" />
+          <SolidColorBrush x:Key="CupRedBrush" Color="#C42A2A" />
+          <SolidColorBrush x:Key="CupRedHoverBrush" Color="#D43636" />
+          <SolidColorBrush x:Key="CupRedPressBrush" Color="#A31F1F" />
+          <SolidColorBrush x:Key="CupRedLipBrush" Color="#781616" />
+          <SolidColorBrush x:Key="CtaCreamRimBrush" Color="#F4EAD5" />
+          <SolidColorBrush x:Key="MugGreenBrush" Color="#237D4B" />
+          <SolidColorBrush x:Key="MarqueeGoldBrush" Color="#9E6A08" />
+          <SolidColorBrush x:Key="MarqueeGoldAccentBrush" Color="#B98012" />
+          <SolidColorBrush x:Key="AlertCrimsonBrush" Color="#C53930" />
+          <SolidColorBrush x:Key="BannerGoodStartBrush" Color="#E2F3E8" />
+          <SolidColorBrush x:Key="BannerGoodEndBrush" Color="#D5EBDD" />
+          <SolidColorBrush x:Key="BannerGoodBorderBrush" Color="#76BA91" />
+          <SolidColorBrush x:Key="BannerWarnStartBrush" Color="#FBF0D6" />
+          <SolidColorBrush x:Key="BannerWarnEndBrush" Color="#F4E4BE" />
+          <SolidColorBrush x:Key="BannerWarnBorderBrush" Color="#D7B05A" />
+          <SolidColorBrush x:Key="BannerBadStartBrush" Color="#FCE7E5" />
+          <SolidColorBrush x:Key="BannerBadEndBrush" Color="#F5D7D4" />
+          <SolidColorBrush x:Key="BannerBadBorderBrush" Color="#DF8F89" />
+          <SolidColorBrush x:Key="BannerBusyStartBrush" Color="#EDE3CF" />
+          <SolidColorBrush x:Key="BannerBusyEndBrush" Color="#E4D8BF" />
+          <SolidColorBrush x:Key="BannerBusyBorderBrush" Color="#B7A68B" />
+          <SolidColorBrush x:Key="KeycapFaceBrush" Color="#F4EAD5" />
+          <SolidColorBrush x:Key="KeycapInkBrush" Color="#16120E" />
+          <SolidColorBrush x:Key="KeycapEdgeBrush" Color="#A5967B" />
+          <SolidColorBrush x:Key="BadgeFillBrush" Color="#24B98012" />
+          <SolidColorBrush x:Key="BadgeBorderBrush" Color="#73B98012" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+  </Application.Styles>
+</Application>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Platform: macOS only. Builds and packages CoopHead.app (and optionally CoopHead-macOS.dmg / CoopHead.app.zip) into dist/.
+# Platform: macOS only. Runs CoopHead.Tests and packages CoopHead.app (and optionally .dmg / .zip) into dist/.
 set -euo pipefail
 
 if [[ "$(uname -s)" != Darwin ]]; then
@@ -8,7 +8,6 @@ if [[ "$(uname -s)" != Darwin ]]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-pkg_dir="$repo_root/src/CoopHead.Launcher.Mac"
 props_file="$repo_root/Directory.Build.props"
 dist_dir="$repo_root/dist"
 
@@ -18,50 +17,31 @@ Usage: scripts/macos/build-launcher.sh [options]
 
 Options:
   --version X.Y.Z     Override bundle version (defaults to <Version> in Directory.Build.props)
-  --universal         Build a universal macOS binary (--arch arm64 --arch x86_64)
-  --skip-tests        Skip running CoopHeadLauncherTests before building
+  --rid RID           Target .NET RID (osx-arm64 or osx-x64; defaults to host arch)
   --dmg               Package dist/CoopHead-macOS.dmg
   --zip               Package dist/CoopHead.app.zip using ditto
-  --disable-sandbox   Pass --disable-sandbox to swift commands
+  --skip-tests        Skip running CoopHead.Tests before building
+  --skip-self-check   Skip running --self-check on the packaged app binary
   -h, --help          Show this help text
 EOF
 }
 
 read_props_version() {
     local props="$1"
-    local parsed=""
-    if [[ ! -f "$props" ]]; then
-        echo "Directory.Build.props not found at: $props" >&2
-        return 1
-    fi
-
-    if command -v xmllint >/dev/null 2>&1; then
-        parsed="$(xmllint --xpath 'string((/Project/PropertyGroup/Version)[1])' "$props" 2>/dev/null | tr -d '[:space:]' || true)"
-    fi
-    if [[ -z "$parsed" ]] && command -v python3 >/dev/null 2>&1; then
-        parsed="$(python3 -c '
+    python3 - "$props" <<'PY'
 import sys, xml.etree.ElementTree as ET
 tree = ET.parse(sys.argv[1])
 el = tree.find("./PropertyGroup/Version")
-print((el.text or "").strip() if el is not None else "")
-' "$props" 2>/dev/null || true)"
-    fi
-    if [[ -z "$parsed" ]]; then
-        parsed="$(sed -nE 's/^[[:space:]]*<Version>([^<]+)<\/Version>[[:space:]]*$/\1/p' "$props" | head -n 1 | tr -d '[:space:]')"
-    fi
-    if [[ -z "$parsed" ]]; then
-        echo "Could not read <Version> from $props; pass --version X.Y.Z." >&2
-        return 1
-    fi
-    printf '%s\n' "$parsed"
+print((el.text or "").strip() if el is not None else "0.1.0")
+PY
 }
 
 version=""
-skip_tests=false
+rid=""
 create_dmg=false
 create_zip=false
-universal=false
-swiftpm_flags=()
+skip_tests=false
+skip_self_check=false
 
 while [[ "$#" -gt 0 ]]; do
     case "$1" in
@@ -74,12 +54,13 @@ while [[ "$#" -gt 0 ]]; do
             [[ -n "$version" ]] || { echo 'Missing version value' >&2; exit 2; }
             shift
             ;;
-        --universal)
-            universal=true
-            shift
+        --rid)
+            rid="${2:?Missing RID}"
+            shift 2
             ;;
-        --skip-tests)
-            skip_tests=true
+        --rid=*)
+            rid="${1#--rid=}"
+            [[ -n "$rid" ]] || { echo 'Missing RID' >&2; exit 2; }
             shift
             ;;
         --dmg)
@@ -90,8 +71,12 @@ while [[ "$#" -gt 0 ]]; do
             create_zip=true
             shift
             ;;
-        --disable-sandbox)
-            swiftpm_flags+=(--disable-sandbox)
+        --skip-tests)
+            skip_tests=true
+            shift
+            ;;
+        --skip-self-check)
+            skip_self_check=true
             shift
             ;;
         -h|--help)
@@ -110,95 +95,41 @@ if [[ -z "$version" ]]; then
 fi
 bundle_short_version="${version%%+*}"
 
-# Select a matching macOS SDK if CommandLineTools' default symlink lags/leads the installed Swift compiler.
-resolve_sdk_args() {
-    local sdk_dir
-    if [[ -n "${SDKROOT:-}" && -d "$SDKROOT" ]]; then
-        return
+if [[ -z "$rid" ]]; then
+    if [[ "$(uname -m)" == "arm64" ]]; then
+        rid="osx-arm64"
+    else
+        rid="osx-x64"
     fi
-
-    local dev_dir=""
-    dev_dir="$(xcode-select -p 2>/dev/null || true)"
-    if [[ "$dev_dir" == *".app/"* ]] && command -v xcrun >/dev/null 2>&1; then
-        sdk_dir="$(xcrun --show-sdk-path 2>/dev/null || true)"
-        if [[ -n "$sdk_dir" && -d "$sdk_dir" ]]; then
-            export SDKROOT="$sdk_dir"
-            return
-        fi
-    fi
-
-    local compiler_major
-    compiler_major="$(sw_vers -productVersion | cut -d. -f1)"
-    for sdk_dir in \
-        "/Library/Developer/CommandLineTools/SDKs/MacOSX${compiler_major}.sdk" \
-        "/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk" \
-        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"; do
-        if [[ -d "$sdk_dir" ]]; then
-            export SDKROOT="$sdk_dir"
-            return
-        fi
-    done
-
-    if command -v xcrun >/dev/null 2>&1; then
-        sdk_dir="$(xcrun --show-sdk-path 2>/dev/null || true)"
-        if [[ -n "$sdk_dir" && -d "$sdk_dir" ]]; then
-            export SDKROOT="$sdk_dir"
-        fi
-    fi
-}
-
-resolve_sdk_args
-export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/coophead-clang-cache}"
-
-arch_flags=()
-arch_label=""
-if [[ "$universal" == true ]]; then
-    if ! swift build --help-hidden 2>/dev/null | grep -q -- '--arch'; then
-        echo "This Swift toolchain does not support '--arch' universal builds. Re-run without --universal or install Xcode / Swift 5.10+." >&2
-        exit 1
-    fi
-    arch_flags=(--arch arm64 --arch x86_64)
-    arch_label=" (universal: arm64 + x86_64)"
 fi
 
 if [[ "$skip_tests" == false ]]; then
-    echo '1/4 Running Swift unit tests...'
-    swift run ${swiftpm_flags[@]+"${swiftpm_flags[@]}"} --package-path "$pkg_dir" CoopHeadLauncherTests
+    echo '1/4 Running CoopHead.Tests...'
+    dotnet test "$repo_root/tests/CoopHead.Tests/CoopHead.Tests.csproj" -c Release
 else
     echo '1/4 Tests skipped.'
 fi
 
-echo "2/4 Building release binary v${version}${arch_label}..."
-if ! swift build ${swiftpm_flags[@]+"${swiftpm_flags[@]}"} ${arch_flags[@]+"${arch_flags[@]}"} --package-path "$pkg_dir" -c release --product CoopHeadLauncher; then
-    if [[ "$universal" == true ]]; then
-        echo 'Universal build (--arch arm64 --arch x86_64) failed. Re-run without --universal for a native-arch build.' >&2
-    fi
-    exit 1
-fi
-bin_dir="$(swift build ${swiftpm_flags[@]+"${swiftpm_flags[@]}"} ${arch_flags[@]+"${arch_flags[@]}"} --package-path "$pkg_dir" -c release --product CoopHeadLauncher --show-bin-path)"
-binary_path="$bin_dir/CoopHeadLauncher"
-if [[ ! -x "$binary_path" ]]; then
-    echo "Missing built executable: $binary_path" >&2
-    exit 1
-fi
-
-echo '3/4 Rendering AppIcon.icns and assembling dist/CoopHead.app...'
-mkdir -p "$dist_dir"
+publish_dir="$dist_dir/macos-publish-$rid"
 app_dir="$dist_dir/CoopHead.app"
-rm -rf "$app_dir"
-mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
+rm -rf "$publish_dir" "$app_dir"
+mkdir -p "$publish_dir" "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 
-cp "$binary_path" "$app_dir/Contents/MacOS/CoopHeadLauncher"
+echo "2/4 Publishing CoopHead.Launcher v${version} ($rid, trimmed self-contained)..."
+dotnet publish "$repo_root/src/CoopHead.Launcher/CoopHead.Launcher.csproj" \
+    -c Release \
+    -r "$rid" \
+    --self-contained true \
+    -p:PublishSingleFile=true \
+    -p:EnableCompressionInSingleFile=true \
+    -p:DebugType=none \
+    -p:DebugSymbols=false \
+    "-p:Version=$bundle_short_version" \
+    -o "$publish_dir"
+
+echo '3/4 Assembling and signing dist/CoopHead.app...'
+cp -R "$publish_dir"/* "$app_dir/Contents/MacOS/"
 chmod +x "$app_dir/Contents/MacOS/CoopHeadLauncher"
-
-if [[ "$universal" == true ]] && command -v lipo >/dev/null 2>&1; then
-    built_archs="$(lipo -archs "$app_dir/Contents/MacOS/CoopHeadLauncher" || true)"
-    echo "    Built architectures: ${built_archs:-unknown}"
-    if [[ "$built_archs" != *"arm64"* || "$built_archs" != *"x86_64"* ]]; then
-        echo "Expected universal binary (arm64 + x86_64), got: ${built_archs:-none}" >&2
-        exit 1
-    fi
-fi
 
 swift "$repo_root/scripts/macos/render-icon.swift" "$app_dir/Contents/Resources/AppIcon.icns"
 
@@ -246,6 +177,10 @@ if command -v codesign >/dev/null 2>&1; then
     else
         codesign --force --deep --options runtime --timestamp --sign "$codesign_identity" "$app_dir"
     fi
+fi
+
+if [[ "$skip_self_check" == false ]]; then
+    "$app_dir/Contents/MacOS/CoopHeadLauncher" --self-check
 fi
 
 outputs=("App: $app_dir")

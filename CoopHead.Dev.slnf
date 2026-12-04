@@ -3,6 +3,7 @@
     "path": "CoopHead.sln",
     "projects": [
       "src/CoopHead.Core/CoopHead.Core.csproj",
+      "src/CoopHead.Launcher/CoopHead.Launcher.csproj",
       "src/CoopHead.Plugin/CoopHead.Plugin.csproj",
       "tests/CoopHead.Tests/CoopHead.Tests.csproj"
     ]
