@@ -5,10 +5,12 @@ services:
     restart: unless-stopped
     environment:
       REPO_URL: https://github.com/dchequer/CoopHead
-      # Fine-grained PAT scoped ONLY to dchequer/CoopHead with "Administration: Read & write".
       ACCESS_TOKEN: ${GITHUB_RUNNER_PAT}
       RUNNER_NAME_PREFIX: truenas-coophead
       RUNNER_WORKDIR: /tmp/runner-work
+      # Non-root runner user cannot write /usr/share/dotnet; install .NET 9 inside writable RUNNER_WORKDIR.
+      DOTNET_INSTALL_DIR: /tmp/runner-work/.dotnet
+      DOTNET_ROOT: /tmp/runner-work/.dotnet
       LABELS: cuphead-deps
       EPHEMERAL: "true"
       RUN_AS_ROOT: "false"
@@ -17,6 +19,4 @@ services:
       CupheadDir: /cuphead-deps
     volumes:
       # Host folder containing Cuphead_Data/Managed/*.dll (~15 MB)
-      - /mnt/pool/coophead-deps:/cuphead-deps:ro
-    tmpfs:
-      - /tmp/runner-work:rw,nosuid,size=1g
+      - /mnt/storage/coophead-deps:/cuphead-deps:ro
