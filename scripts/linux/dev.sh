@@ -85,7 +85,25 @@ install_bepinex() {
         mv -f "$cached.tmp" "$cached"
     fi
 
-    unzip -oq "$cached" -d "$game_dir"
+    local scratch
+    scratch="$(mktemp -d "${TMPDIR:-/tmp}/coophead-bepinex.XXXXXX")"
+    trap 'rm -rf "$scratch"' RETURN
+    unzip -oq "$cached" -d "$scratch/unpacked"
+    python3 - "$scratch/unpacked" "$game_dir" <<'PY'
+import pathlib, shutil, sys
+src_root = pathlib.Path(sys.argv[1])
+dst_root = pathlib.Path(sys.argv[2])
+for src in src_root.rglob("*"):
+    rel = src.relative_to(src_root)
+    dst = dst_root / rel
+    if src.is_dir():
+        dst.mkdir(parents=True, exist_ok=True)
+        continue
+    if rel.as_posix().lower().startswith("bepinex/config/") and dst.exists():
+        continue
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+PY
     echo "Installed BepInEx $version (Proton x64) in $game_dir"
     echo 'Note: In Steam -> Cuphead -> Properties -> Launch Options, set: WINEDLLOVERRIDES="winhttp=n,b" %command%'
 }

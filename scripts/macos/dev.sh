@@ -64,7 +64,7 @@ require_mac_game() {
 
 install_bepinex() {
     require_mac_game
-    if [[ -f "$game_dir/BepInEx/core/BepInEx.dll" ]]; then
+    if [[ -f "$game_dir/run_bepinex.sh" && -f "$game_dir/libdoorstop.dylib" && -f "$game_dir/BepInEx/core/BepInEx.dll" ]]; then
         echo "BepInEx is already installed in $game_dir"
         return
     fi
@@ -72,22 +72,47 @@ install_bepinex() {
     local version=5.4.23.6
     local archive="BepInEx_macos_universal_${version}.zip"
     local sha256=2e711e21f6570da964fce4654b1976500dbe043f61778bce0008500078564638
-    local scratch
-    mkdir -p "$repo_root/dist"
-    scratch="$(mktemp -d "$repo_root/dist/bepinex.XXXXXX")"
-    trap 'rm -rf "$scratch"' RETURN
-    curl --fail --location --retry 2 \
-        "https://github.com/BepInEx/BepInEx/releases/download/v${version}/${archive}" \
-        --output "$scratch/$archive"
-    if [[ "$(openssl dgst -sha256 "$scratch/$archive" | awk '{print $NF}')" != "$sha256" ]]; then
-        echo 'BepInEx archive SHA-256 did not match the official release.' >&2
-        exit 1
+    local cache_dir="$HOME/Library/Application Support/CoopHead/cache"
+    mkdir -p "$cache_dir"
+    local cached="$cache_dir/$archive"
+
+    if [[ ! -f "$cached" ]] || [[ "$(openssl dgst -sha256 "$cached" | awk '{print $NF}')" != "$sha256" ]]; then
+        curl --fail --location --retry 2 \
+            "https://github.com/BepInEx/BepInEx/releases/download/v${version}/${archive}" \
+            --output "$cached.tmp"
+        if [[ "$(openssl dgst -sha256 "$cached.tmp" | awk '{print $NF}')" != "$sha256" ]]; then
+            rm -f "$cached.tmp"
+            echo 'BepInEx archive SHA-256 did not match the official release.' >&2
+            exit 1
+        fi
+        mv -f "$cached.tmp" "$cached"
     fi
-    unzip -oq "$scratch/$archive" -d "$game_dir"
-    if [[ ! -f "$game_dir/run_bepinex.sh" || ! -f "$game_dir/BepInEx/core/BepInEx.dll" ]]; then
+
+    local scratch
+    scratch="$(mktemp -d "${TMPDIR:-/tmp}/coophead-bepinex.XXXXXX")"
+    trap 'rm -rf "$scratch"' RETURN
+    unzip -oq "$cached" -d "$scratch/unpacked"
+    if [[ ! -f "$scratch/unpacked/run_bepinex.sh" || ! -f "$scratch/unpacked/BepInEx/core/BepInEx.dll" ]]; then
         echo 'The BepInEx archive did not contain the expected files.' >&2
         exit 1
     fi
+
+    python3 - "$scratch/unpacked" "$game_dir" <<'PY'
+import pathlib, shutil, sys
+src_root = pathlib.Path(sys.argv[1])
+dst_root = pathlib.Path(sys.argv[2])
+for src in src_root.rglob("*"):
+    rel = src.relative_to(src_root)
+    dst = dst_root / rel
+    if src.is_dir():
+        dst.mkdir(parents=True, exist_ok=True)
+        continue
+    if rel.as_posix().lower().startswith("bepinex/config/") and dst.exists():
+        continue
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+PY
+
     sed 's/^executable_name=".*"/executable_name="Cuphead.app"/' \
         "$game_dir/run_bepinex.sh" > "$scratch/run_bepinex.sh"
     if ! grep -q '^executable_name="Cuphead.app"' "$scratch/run_bepinex.sh"; then
@@ -95,7 +120,8 @@ install_bepinex() {
         exit 1
     fi
     cp "$scratch/run_bepinex.sh" "$game_dir/run_bepinex.sh"
-    chmod u+x "$game_dir/run_bepinex.sh"
+    chmod +x "$game_dir/run_bepinex.sh"
+    xattr -dr com.apple.quarantine "$game_dir/run_bepinex.sh" "$game_dir/libdoorstop.dylib" "$game_dir/BepInEx" >/dev/null 2>&1 || true
     echo "Installed BepInEx $version in $game_dir"
 }
 

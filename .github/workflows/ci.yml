@@ -83,6 +83,17 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
+      - name: Validate Windows PowerShell scripts
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($f in Get-ChildItem scripts\windows\*.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { throw "$($f.Name): $($errors[0].Message)" }
+          }
+
       - name: Build, test, package, and self-check Windows launcher
         if: matrix.rid == 'win-x64'
         shell: pwsh

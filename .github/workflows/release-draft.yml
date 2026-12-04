@@ -300,7 +300,7 @@ jobs:
                   "`CoopHead.Core.dll`, `coophead-manifest.json`, and `CoopHead-" + version + ".zip` "
                   "were skipped because Cuphead `Managed/` assemblies (`CUPHEAD_MANAGED_ZIP_B64` secret "
                   "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Before publishing, run "
-                  "`.\\scripts\\windows\\publish-update.ps1 -AttachToRelease -Version " + version + "` on Windows, "
+                  "`.\\scripts\\windows\\attach-release.ps1 -Version " + version + "` on Windows, "
                   "or `./scripts/macos/attach-release.sh --version " + version + "` on macOS with Cuphead and BepInEx: "
                   "it uploads the plugin files and removes this note. Without them, launchers cannot find updates."
               )
@@ -546,9 +546,11 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
-          .\scripts\windows\publish-update.ps1 `
+          .\scripts\windows\attach-release.ps1 `
             -Version "${{ needs.prepare.outputs.version }}" `
             -Configuration Release `
+            -WithLauncher `
+            -SkipTests `
             -DryRun `
             -AllowNonMaster `
             -AllowDirty
