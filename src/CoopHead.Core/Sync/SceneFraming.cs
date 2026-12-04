@@ -12,7 +12,7 @@ namespace CoopHead.Core.Sync
         public static bool IsSceneScoped(PacketType type)
         {
             byte id = (byte)type;
-            return id >= 20 && id <= 49;
+            return id >= 20 && id <= 53;
         }
 
         /// <summary>Returns a new payload: transitionId (4 bytes, little endian) followed by <paramref name="payload"/>.</summary>
