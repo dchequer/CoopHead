@@ -69,6 +69,67 @@ namespace CoopHead.Tests
         }
 
         [Fact]
+        public void EntityState_RoundTripsSpriteFlagsParryableAndChildren()
+        {
+            var states = new List<EntityState>
+            {
+                new EntityState
+                {
+                    NetId = 9,
+                    PosX = 10,
+                    PosY = -20,
+                    RotZ = 180,
+                    ScaleX = 1,
+                    ScaleY = 1,
+                    Active = true,
+                    ColliderEnabled = true,
+                    Parryable = true,
+                    FlipX = true,
+                    FlipY = true,
+                    SpriteHidden = true,
+                    Children = new List<EntityChildState>
+                    {
+                        new EntityChildState
+                        {
+                            Index = 2,
+                            Active = true,
+                            FlipX = false,
+                            FlipY = true,
+                            SpriteHidden = false,
+                            LocalPosX = 1.5f,
+                            LocalPosY = 250f,
+                            LocalRotZ = 45f,
+                            LocalScaleX = 1.2f,
+                            LocalScaleY = -1f
+                        }
+                    }
+                }
+            };
+
+            List<PacketWriter> packets = EntityWire.WriteBatches(5.5f, states);
+            Assert.Single(packets);
+            var read = new List<EntityState>();
+            EntityWire.ReadBatch(ReaderOf(packets[0]), read);
+            Assert.Single(read);
+            EntityState s = read[0];
+            Assert.True(s.Parryable);
+            Assert.True(s.FlipX);
+            Assert.True(s.FlipY);
+            Assert.True(s.SpriteHidden);
+            Assert.NotNull(s.Children);
+            Assert.Single(s.Children);
+            Assert.Equal(2, s.Children[0].Index);
+            Assert.True(s.Children[0].Active);
+            Assert.False(s.Children[0].FlipX);
+            Assert.True(s.Children[0].FlipY);
+            Assert.False(s.Children[0].SpriteHidden);
+            Assert.Equal(250f, s.Children[0].LocalPosY);
+            Assert.Equal(45f, s.Children[0].LocalRotZ);
+            Assert.Equal(1.2f, s.Children[0].LocalScaleX);
+            Assert.Equal(-1f, s.Children[0].LocalScaleY);
+        }
+
+        [Fact]
         public void EmptyBatch_SendsNothing()
         {
             Assert.Empty(EntityWire.WriteBatches(0f, new List<EntityState>()));

@@ -197,7 +197,7 @@ namespace CoopHead.Tests
             Assert.Equal(35, (byte)PacketType.ParryHit);
 
             // v11 keeps existing IDs, renames 22/29 to SceneReady/SceneGo, and adds WorldSfx..CameraState (50-53).
-            Assert.Equal(11, CoopProtocol.Version);
+            Assert.Equal(12, CoopProtocol.Version);
             Assert.Equal(16, (byte)PacketType.WorldTriggerRequest);
             Assert.Equal(22, (byte)PacketType.SceneReady);
             Assert.Equal(29, (byte)PacketType.SceneGo);

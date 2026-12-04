@@ -12,7 +12,9 @@ namespace CoopHead.Core.Net
         // v11 (Thin-Guest): Drop puppet AI (BossPattern/BossTargetSelected), add ObjectPool lifecycle,
         //     EntityState.Active, WorldSfx (50), WorldVfx (51), PlayerForces (52), CameraState (53), and rename
         //     22/29 to SceneReady/SceneGo while keeping wire IDs.
-        public const ushort Version = 11;
+        // v12: Dynamic EntityState Parryable + SpriteRenderer (FlipX/FlipY/SpriteHidden), non-collidable
+        //     AbstractMonoBehaviour spawns, and dirty child transform/sprite states.
+        public const ushort Version = 12;
         public const int MaxSaveChunkBytes = 16384;
     }
 
