@@ -465,8 +465,8 @@ namespace CoopHead.Launcher.Services
             {
                 string currentStr = GetCurrentLauncherVersion();
                 if (Version.TryParse(PluginUpdater.TrimBuildMetadata(currentStr), out Version? currentVer) &&
-                    PluginUpdater.IsPublishedVersionTag(latest.Tag) &&
-                    Version.TryParse(latest.Tag.AsSpan(1), out Version? latestVer))
+                    PluginUpdater.TryParseLauncherReleaseVersion(latest.Tag, out Version? latestVer) &&
+                    latestVer != null)
                 {
                     return latestVer > currentVer;
                 }

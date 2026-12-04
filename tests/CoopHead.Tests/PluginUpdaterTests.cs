@@ -509,5 +509,42 @@ namespace CoopHead.Tests
                 }
             }
         }
+
+        [Fact]
+        public async Task LatestInstaller_RecognizesDedicatedLauncherOnlyTagForStableAndBeta()
+        {
+            byte[] exe = Encoding.UTF8.GetBytes("launcher-only-v0.2.8");
+            string sha = PluginUpdater.ComputeSha256(exe);
+            var handler = new FakeHandler();
+            handler.Routes[Api + "?per_page=30"] = Encoding.UTF8.GetBytes(
+                "[" +
+                "{\"tag_name\":\"launcher-v0.2.9\",\"draft\":false,\"prerelease\":true,\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + new string('9', 64) + "\",\"browser_download_url\":\"https://dl.test/beta-launcher\"}]}," +
+                "{\"tag_name\":\"launcher-v0.2.8\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + sha + "\",\"browser_download_url\":\"https://dl.test/stable-launcher\"}]}," +
+                "{\"tag_name\":\"v0.2.7\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"CoopHeadInstaller.exe\",\"digest\":\"sha256:" + new string('7', 64) + "\",\"browser_download_url\":\"https://dl.test/full\"}]}" +
+                "]");
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            PluginUpdater.InstallerAsset? stable = await updater.FetchLatestInstallerAsync(PluginUpdater.InstallerFileName, includePrereleases: false);
+            Assert.NotNull(stable);
+            Assert.Equal("launcher-v0.2.8", stable!.Tag);
+
+            PluginUpdater.InstallerAsset? beta = await updater.FetchLatestInstallerAsync(PluginUpdater.InstallerFileName, includePrereleases: true);
+            Assert.NotNull(beta);
+            Assert.Equal("launcher-v0.2.9", beta!.Tag);
+        }
+
+        [Fact]
+        public void ModVersion_FindNewestPublishedPluginVersion_IgnoresLauncherOnlyAndIncompleteReleases()
+        {
+            string json = """
+                [
+                  {"tag_name":"launcher-v0.2.9","draft":false,"prerelease":true,"assets":[{"name":"CoopHeadInstaller.exe"}]},
+                  {"tag_name":"v0.2.8","draft":false,"prerelease":true,"assets":[{"name":"CoopHeadInstaller.exe"}]},
+                  {"tag_name":"v0.2.7","draft":true,"prerelease":true,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.2.6","draft":false,"prerelease":true,"assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]}
+                ]
+                """;
+            Assert.Equal("0.2.6", CoopHead.Core.Net.ModVersion.FindNewestPublishedPluginVersion(json));
+        }
     }
 }

@@ -154,39 +154,44 @@ namespace CoopHead.Core.Installer
 
         public async Task<InstallerAsset?> FetchLatestInstallerAsync(string assetFileName, bool includePrereleases = false, CancellationToken ct = default)
         {
-            if (includePrereleases)
+            using HttpResponseMessage listResponse = await _http.GetAsync(_releasesApiUrl + "?per_page=30", ct).ConfigureAwait(false);
+            if (listResponse.IsSuccessStatusCode)
             {
-                // Beta channel: the newest published release (pre-releases included) that carries a launcher.
-                using HttpResponseMessage listResponse = await _http.GetAsync(_releasesApiUrl + "?per_page=30", ct).ConfigureAwait(false);
-                if (!listResponse.IsSuccessStatusCode)
-                {
-                    return null;
-                }
                 using JsonDocument list = JsonDocument.Parse(await listResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
                 if (list.RootElement.ValueKind != JsonValueKind.Array)
                 {
                     return null;
                 }
                 InstallerAsset? best = null;
-                Version bestVersion = new Version(0, 0, 0);
+                Version? bestVersion = null;
                 foreach (JsonElement candidate in list.RootElement.EnumerateArray())
                 {
                     if (candidate.TryGetProperty("draft", out JsonElement draft) && draft.GetBoolean())
                     {
                         continue;
                     }
-                    InstallerAsset? asset = ParseInstallerAsset(candidate, assetFileName);
-                    if (asset != null && IsPublishedVersionTag(asset.Tag))
+                    if (!includePrereleases &&
+                        candidate.TryGetProperty("prerelease", out JsonElement pre) &&
+                        pre.GetBoolean())
                     {
-                        Version v = Version.Parse(asset.Tag.Substring(1));
-                        if (best == null || v > bestVersion)
-                        {
-                            best = asset;
-                            bestVersion = v;
-                        }
+                        continue;
+                    }
+                    InstallerAsset? asset = ParseInstallerAsset(candidate, assetFileName);
+                    if (asset != null &&
+                        TryParseLauncherReleaseVersion(asset.Tag, out Version? v) &&
+                        v != null &&
+                        (bestVersion == null || v > bestVersion))
+                    {
+                        best = asset;
+                        bestVersion = v;
                     }
                 }
                 return best;
+            }
+
+            if (includePrereleases)
+            {
+                return null;
             }
 
             using HttpResponseMessage response = await _http.GetAsync(_releasesApiUrl + "/latest", ct).ConfigureAwait(false);
@@ -286,6 +291,17 @@ namespace CoopHead.Core.Installer
         public static bool IsPublishedVersionTag(string tag) =>
             Regex.IsMatch(tag, @"^v[0-9]+\.[0-9]+\.[0-9]+$", RegexOptions.CultureInvariant) &&
             Version.TryParse(tag.Substring(1), out _);
+
+        public static bool TryParseLauncherReleaseVersion(string tag, out Version? version)
+        {
+            version = null;
+            if (string.IsNullOrWhiteSpace(tag))
+            {
+                return false;
+            }
+            Match m = Regex.Match(tag, @"^(?:launcher-)?v([0-9]+\.[0-9]+\.[0-9]+)$", RegexOptions.CultureInvariant);
+            return m.Success && Version.TryParse(m.Groups[1].Value, out version);
+        }
 
         /// <summary>Downloads every file listed in the manifest and verifies size + SHA-256.</summary>
         public async Task<Dictionary<string, byte[]>> DownloadFilesAsync(
