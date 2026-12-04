@@ -1,6 +1,6 @@
-# CoopHead v0.2 — Thin-Guest Sync Contract & Architecture (`CoopProtocol.Version = 11`)
+# CoopHead v0.2 — Thin-Guest Sync Contract & Architecture (`CoopProtocol.Version = 12`)
 
-> **Status:** Active implementation contract for `v0.2` promotion (`CoopProtocol.Version = 11`, built on `gameplay/thin-guest`).
+> **Status:** Active implementation contract for `v0.2` promotion (`CoopProtocol.Version = 12`, built on `gameplay/thin-guest`).
 > **Evolution:** Started from `v0.1.9` (`adb28d2`), delivered Phases 0–5c + `PatternSync` across `v0.2.0`–`v0.2.6`, and pivoted from Puppet Mode (`D4`) to **Thin-Guest** before promoting `v0.2` to **Latest** (`v0.1.9` remains Stable until World 1–2 verification completes).
 
 ---
@@ -18,7 +18,7 @@
 | D7 | **Forces & camera** | Host replicates `PlayerTwo`'s external `VelocityManager` forces (`PlayerForces`, `52`) and `CupheadLevelCamera` state (`CameraState`, `53`) generically — covering wind, magnets, conveyors, and Run & Gun camera locks without per-boss patches. |
 | D8 | **Replicated hazard motion & Guest hit/parry** | Mirrors extrapolate up to `0.25 s` (bodies `0.1 s`) using `Time.unscaledDeltaTime` (unaffected by Guest-local parry hit-stop). Guest takes hits instantly from local overlaps and reports `GuestHazardHit(netId)` (`49`); Guest parries pink mirrors optimistically and reports `ParryHit`/`ObjectParried(netId)`. |
 | D9 | **Joining & saves** | Guests only join while Host is on `scene_title` or `scene_slot_select` (`HandshakeRejectReason.HostInGame`). Guest writes to `coophead_mirror_<hostSteamId>.sav`. Shop wallets are per-player (vanilla co-op rules). |
-| D10 | **Protocol & docs cleanup** | Bundle Thin-Guest + `ObjectPool` + eager suppression into `CoopProtocol.Version = 11`, rename `PacketType` `22`/`29` to `SceneReady`/`SceneGo` (preserving wire IDs), and refresh [CHANGELOG.md](../CHANGELOG.md) + this contract for `v0.2` promotion. |
+| D10 | **Protocol & docs cleanup** | Bundle Thin-Guest + `ObjectPool` + eager suppression + sprite/child/non-collidable replication into `CoopProtocol.Version = 12`, rename `PacketType` `22`/`29` to `SceneReady`/`SceneGo` (preserving wire IDs), and refresh [CHANGELOG.md](../CHANGELOG.md) + this contract for `v0.2` promotion. |
 
 ---
 
@@ -142,7 +142,7 @@ stateDiagram-v2
 
 ---
 
-## 7. Wire Protocol (`CoopProtocol.Version = 11`)
+## 7. Wire Protocol (`CoopProtocol.Version = 12`)
 
 Packets `20–53` are automatically fenced by `uint transitionId` in `CoopSessionManager`. Existing wire IDs (`1–5`, `10–16`, `20–37`, `40–43`, `45–49`, `60`) remain intact; `38` (`BossPattern`) and `44` (`BossTargetSelected`) are retired.
 
@@ -153,7 +153,7 @@ Packets `20–53` are automatically fenced by `uint transitionId` in `CoopSessio
 | `20–29` | `SceneTransitionRequest`, `SceneTransitionExecute`, `SceneReady`, `PauseStateChanged`, `EquipStateChanged`, `MapInteractiveActivated`, `MapStartUIAction`, `DialogueAction`, `SharedConfirm`, `SceneGo` | Ch 0 | Both / H→G | Unified `transitionId`-fenced scene flow, single `Level.Start` barrier, symmetric UI intents |
 | `30–37` | `PlayerSnapshot` (Ch 1), `PlayerActionEvent`, `PlayerHealthEvent`, `PlayerRevived`, `GhostPosition` (Ch 1), `ParryHit`, `EquipCardInput`, `ScoreContribution` | Ch 1 / Ch 0 | Both | `RemotePlayerState` movement/actions, health/revive, parries, equip input, shared score |
 | `40–43` | `DealDamageToTarget`, `AuthoritativeReceiverHit`, `BossHealthSync`, `BossPhaseSync` | Ch 0 | G→H / H→G | `netId`-based enemy damage & authoritative HP/phase |
-| `45–49` | `ObjectParried`, `LevelOutcome`, `EntitySpawnDestroy`, `EntityStateBatch` (Ch 1, +`Active` flag), `GuestHazardHit` | Ch 0 / Ch 1 | Both / H→G / G→H | Generic entity/pool/boss replication, Guest hazard hits & parries, win/lose |
+| `45–49` | `ObjectParried`, `LevelOutcome`, `EntitySpawnDestroy`, `EntityStateBatch` (Ch 1, v12: `ushort` flags + `Parryable`, `FlipX`/`FlipY`/`SpriteHidden`, dirty `EntityChildState` list), `GuestHazardHit` | Ch 0 / Ch 1 | Both / H→G / G→H | Generic entity/non-collidable/pool/boss replication, Guest hazard hits & parries, win/lose |
 | `50` | `WorldSfx` | Ch 0 | H → G | **v11:** Non-player `AudioManager` play/loop/stop/pause/BGM-alt |
 | `51` | `WorldVfx` | Ch 1 | H → G | **v11:** Non-player `Effect` spawn (`prefabKey`, pos, scale, rotZ) |
 | `52` | `PlayerForces` | Ch 1 | H → G | **v11:** `PlayerTwo` `VelocityManager` external forces |
@@ -164,7 +164,7 @@ Packets `20–53` are automatically fenced by `uint transitionId` in `CoopSessio
 
 ## 8. Acceptance Gates for `v0.2` Promotion
 
-- **Automated (`CoopHead.Tests`):** All `CoopProtocol.Version = 11` wire round-trips (`EntityWire` +`Active`, `WorldWire` for `WorldSfx`/`WorldVfx`/`PlayerForces`/`CameraState`), `TransitionFence`, `SyncScope`, `RemotePlayerState`, and `ScoreTally` tests pass.
+- **Automated (`CoopHead.Tests`):** All `CoopProtocol.Version = 12` wire round-trips (`EntityWire` +`Active`/`Parryable`/`FlipX`/`FlipY`/`SpriteHidden`/child states, `WorldWire` for `WorldSfx`/`WorldVfx`/`PlayerForces`/`CameraState`), `TransitionFence`, `SyncScope`, `RemotePlayerState`, and `ScoreTally` tests pass.
 - **In-Game (Twin Test + Online Playtest on World 1–2):**
   - World 1 (`Veggies`, `Slime`, `Flower`, `Frogs`, `FlyingBlimp`, Run & Gun) + World 2 (`Dragon` cloud platforms & phase 3, `FlyingBird` feathers) match on both screens: bosses, pooled platforms/feathers, hazards, wind/camera locks, SFX/VFX, results scores, and Guest deaths/parries.
   - Zero double-played boss SFX/VFX on Guest and zero 1-frame phantom spawns/collisions.

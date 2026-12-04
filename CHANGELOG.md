@@ -4,7 +4,18 @@ All notable changes, architecture decisions, and live co-op bug root cause analy
 
 ---
 
-## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 11`, `gameplay/thin-guest`)
+## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 12`, `gameplay/thin-guest`)
+
+### Generic Thin-Guest Fixes & Cleanup (`CoopProtocol.Version = 12`)
+- **Non-Collidable `AbstractMonoBehaviour` Spawns & Guest Coroutine Suppression (`EntityTracker.cs`, `EntityTrackerPatches.cs`, `GuestAiSuppressionPatches.cs`, `EntityReplicator.cs`):**
+  - Widened spawned entity tracking from `AbstractCollidableObject` to gameplay `AbstractMonoBehaviour` prefabs (`VeggiesLevelOnionTearsStream`, `AbstractFrogsLevelSlotBullet` / `FrogsLevelTigerBullet`, etc.) while keeping deterministic scene-entity registration scoped to `AbstractCollidableObject`.
+  - Blocked `MonoBehaviour.StartCoroutine(IEnumerator)` on suppressed Guest enemy/entity components (`GuestCoroutineSuppressionPatches`) so replicated Animator events (e.g., `FrogsLevelTall.OnMorphAnimationComplete`, `VeggiesLevelOnion.StartCrying`) cannot start local AI loops or spawn duplicate attack waves on Guest.
+  - Added dirty child transform/sprite replication (`EntityChildState` in `EntityWire.cs`) for sub-parts animated in code rather than via root `Animator` (e.g., `FrogsLevelTigerBullet.bullet`, `FrogsLevelBisonBullet.flame`), and re-scanned colliders when an entity initially had `0` colliders at `Awake`.
+- **Dynamic `SpriteRenderer` & `Parryable` Sync + No-Op `OnCollisionPlayer` Filtering (`EntityWire.cs`, `EntityReplicator.cs`, `PacketType.cs`):**
+  - Bumped `CoopProtocol.Version` to `12`; expanded `EntitySpawnFlags` (`FlipX`, `FlipY`, `SpriteHidden`) and `EntityState` (`ushort` flags + dynamic `Parryable`, `FlipX`, `FlipY`, `SpriteHidden`). Fixes projectiles/enemies that call `SetParryable(true)` or set `SpriteRenderer.flipY` / `enabled = false` in `Start()` or `Die()` (e.g., `MausoleumLevelGhostBase`).
+  - Excluded `AbstractProjectile` subclasses with a 1-byte `ret` `OnCollisionPlayer` override (`HasNoOpOnCollisionPlayer`) and no `CollisionChild` from setting `CanHurt`, preventing non-damaging parryable projectiles (`Mausoleum` ghosts) from dealing false hazard hits on Guest.
+- **Dead & Obsolete Code Removal (`GameAccess.cs`, `PacketIO.cs`, `EntityReplicator.cs`, `LevelSyncController.cs`, `SceneCoordinator.cs`, `LevelSyncPatches.cs`):**
+  - Removed 17 unused reflection members from `GameAccess.cs`, unused `WriteInt16`/`ReadInt16` from `PacketIO.cs`, unused `_mirrorObjects`/`IsMirror` from `EntityReplicator.cs`, and obsolete Puppet-Mode mid-level `UnityEngine.Random.InitState` reseeding (`BossPhaseSync`, `ReleaseLevelBarrier`, `LevelLifecycleSyncPatches.Awake_Prefix`).
 
 ### Architectural Pivot (Puppet Mode -> Thin-Guest)
 - Replaced Puppet Mode (`v0.2.0`–`v0.2.6` on `master`, `CoopProtocol.Version = 10`) with the **Thin-Guest** architecture (`CoopProtocol.Version = 11`):
