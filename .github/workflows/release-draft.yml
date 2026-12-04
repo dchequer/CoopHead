@@ -58,7 +58,7 @@ jobs:
       commit_short: ${{ steps.meta.outputs.commit_short }}
       existing_draft_id: ${{ steps.meta.outputs.existing_draft_id }}
       build_plugin: ${{ steps.meta.outputs.build_plugin }}
-      build_windows_job: ${{ steps.meta.outputs.build_windows_job }}
+      plugin_runner: ${{ steps.meta.outputs.plugin_runner }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       windows_launcher_changed: ${{ steps.meta.outputs.windows_launcher_changed }}
       macos_launcher_changed: ${{ steps.meta.outputs.macos_launcher_changed }}
@@ -80,7 +80,6 @@ jobs:
           INPUT_FORCE_PLUGIN_RELEASE: ${{ inputs.force_plugin_release || false }}
           VARS_ENABLE_PLUGIN: ${{ vars.ENABLE_PLUGIN_RELEASE || '' }}
           VARS_PLUGIN_RUNNER: ${{ vars.PLUGIN_RUNNER || '' }}
-          CUPHEAD_MANAGED_ZIP_B64: ${{ secrets.CUPHEAD_MANAGED_ZIP_B64 }}
         run: |
           python3 - <<'PY'
           import json
@@ -208,16 +207,24 @@ jobs:
 
           enable_var = os.environ["VARS_ENABLE_PLUGIN"].strip().lower()
           runner_var = os.environ["VARS_PLUGIN_RUNNER"].strip()
-          has_secret = bool(os.environ.get("CUPHEAD_MANAGED_ZIP_B64", "").strip())
 
           if release_kind == "launcher":
               build_plugin = "false"
           elif enable_var == "false":
               build_plugin = "false"
-          elif enable_var == "true" or runner_var != "" or has_secret:
+          elif enable_var == "true" or runner_var != "":
               build_plugin = "true"
           else:
               build_plugin = "false"
+
+          if not runner_var:
+              plugin_runner_json = '["self-hosted","cuphead-deps"]'
+          elif runner_var.startswith("["):
+              json.loads(runner_var)
+              plugin_runner_json = runner_var
+          else:
+              labels = [x.strip() for x in runner_var.split(",") if x.strip()]
+              plugin_runner_json = json.dumps(labels[0] if len(labels) == 1 else labels)
 
           # 3b. Only ship new launcher builds when shared launcher or platform packaging code changed since prev_launcher_tag.
           # Otherwise publish-draft re-attaches the previous release's launcher files byte-for-byte.
@@ -235,8 +242,6 @@ jobs:
           windows_launcher_changed = changed_since(prev_launcher_tag, windows_paths, force=force_launchers)
           macos_launcher_changed = changed_since(prev_launcher_tag, macos_paths, force=force_launchers)
           linux_launcher_changed = changed_since(prev_launcher_tag, linux_paths, force=force_launchers)
-
-          build_windows_job = "true" if (build_plugin == "true" or windows_launcher_changed == "true") else "false"
 
           # 4. Assemble release notes: workflow_dispatch input, [release-notes] trailer/block, RELEASE_NOTES.md, + GitHub --generate-notes.
           custom_sections = []
@@ -298,8 +303,8 @@ jobs:
                   "> **Draft Note (Plugin DLLs Not Built):** "
                   "The launchers are attached, but `CoopHead.Plugin.dll`, "
                   "`CoopHead.Core.dll`, `coophead-manifest.json`, and `CoopHead-" + version + ".zip` "
-                  "were skipped because Cuphead `Managed/` assemblies (`CUPHEAD_MANAGED_ZIP_B64` secret "
-                  "or self-hosted `PLUGIN_RUNNER`) are not configured yet. Before publishing, run "
+                  "were skipped because the self-hosted plugin runner (`ENABLE_PLUGIN_RELEASE` / `PLUGIN_RUNNER`) "
+                  "is not enabled yet. Before publishing, run "
                   "`.\\scripts\\windows\\attach-release.ps1 -Version " + version + "` on Windows, "
                   "or `./scripts/macos/attach-release.sh --version " + version + "` on macOS with Cuphead and BepInEx: "
                   "it uploads the plugin files and removes this note. Without them, launchers cannot find updates."
@@ -317,7 +322,7 @@ jobs:
                   ("commit_short", commit_short),
                   ("existing_draft_id", existing_draft_id),
                   ("build_plugin", build_plugin),
-                  ("build_windows_job", build_windows_job),
+                  ("plugin_runner", plugin_runner_json),
                   ("prerelease", prerelease),
                   ("windows_launcher_changed", windows_launcher_changed),
                   ("macos_launcher_changed", macos_launcher_changed),
@@ -328,7 +333,7 @@ jobs:
           print(
               f"Prepared {release_kind} draft release {tag} (prev_mod={prev_tag or 'none'}, "
               f"prev_launcher={prev_launcher_tag or 'none'}, build_plugin={build_plugin}, "
-              f"existing_draft_id={existing_draft_id or 'none'})"
+              f"runner={plugin_runner_json}, existing_draft_id={existing_draft_id or 'none'})"
           )
           PY
 
@@ -460,17 +465,14 @@ jobs:
           path: dist/CoopHead-linux-x64.AppImage
           retention-days: 3
 
-  build-windows-plugin:
-    name: Build Windows Installer & Plugin
+  build-windows:
+    name: Build Windows Launcher (EXE)
     needs: prepare
-    if: needs.prepare.outputs.build_windows_job == 'true'
-    # Defaults to windows-latest using CUPHEAD_MANAGED_ZIP_B64; optional vars.PLUGIN_RUNNER supports a self-hosted runner.
-    runs-on: ${{ vars.PLUGIN_RUNNER || 'windows-latest' }}
+    if: needs.prepare.outputs.windows_launcher_changed == 'true'
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
@@ -485,129 +487,131 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
-      - name: Prepare Cuphead Managed & BepInEx references
-        if: needs.prepare.outputs.build_plugin == 'true'
-        shell: powershell
-        env:
-          CUPHEAD_MANAGED_ZIP_B64: ${{ secrets.CUPHEAD_MANAGED_ZIP_B64 }}
-          VAR_CUPHEAD_DIR: ${{ vars.CUPHEAD_DIR || '' }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          if ($env:CUPHEAD_MANAGED_ZIP_B64) {
-              Write-Host "Restoring Cuphead Managed assemblies from CUPHEAD_MANAGED_ZIP_B64 secret..."
-              $depsRoot = Join-Path $env:RUNNER_TEMP "cuphead-deps"
-              $extractDir = Join-Path $env:RUNNER_TEMP "cuphead-extract"
-              $zipPath = Join-Path $env:RUNNER_TEMP "cuphead-managed.zip"
-              if (Test-Path $depsRoot) { Remove-Item $depsRoot -Recurse -Force }
-              if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
-
-              [System.IO.File]::WriteAllBytes($zipPath, [System.Convert]::FromBase64String($env:CUPHEAD_MANAGED_ZIP_B64.Trim()))
-              Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
-              Remove-Item $zipPath -Force
-
-              $assemblyCSharp = Get-ChildItem -Path $extractDir -Filter "Assembly-CSharp.dll" -Recurse | Select-Object -First 1
-              if (-not $assemblyCSharp) {
-                  throw "CUPHEAD_MANAGED_ZIP_B64 did not contain Assembly-CSharp.dll."
-              }
-
-              $managedDest = Join-Path $depsRoot "Cuphead_Data\Managed"
-              New-Item -ItemType Directory -Force $managedDest | Out-Null
-              Copy-Item -Path (Join-Path $assemblyCSharp.DirectoryName "*") -Destination $managedDest -Recurse -Force
-
-              $bepInExInArchive = Get-ChildItem -Path $extractDir -Filter "BepInEx.dll" -Recurse | Select-Object -First 1
-              $bepCoreDest = Join-Path $depsRoot "BepInEx\core"
-              if ($bepInExInArchive) {
-                  New-Item -ItemType Directory -Force $bepCoreDest | Out-Null
-                  Copy-Item -Path (Join-Path $bepInExInArchive.DirectoryName "*") -Destination $bepCoreDest -Recurse -Force
-              } else {
-                  Write-Host "Downloading BepInEx 5.4.23.6 win_x64 reference assemblies..."
-                  $bepZip = Join-Path $env:RUNNER_TEMP "BepInEx_win_x64_5.4.23.6.zip"
-                  Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip" -OutFile $bepZip
-                  Expand-Archive -Path $bepZip -DestinationPath $depsRoot -Force
-                  Remove-Item $bepZip -Force
-              }
-
-              [System.IO.File]::AppendAllText($env:GITHUB_ENV, "CupheadDir=$depsRoot`n", $utf8NoBom)
-              Write-Host "Using staged CupheadDir=$depsRoot"
-          } elseif ($env:VAR_CUPHEAD_DIR) {
-              if (-not (Test-Path (Join-Path $env:VAR_CUPHEAD_DIR "Cuphead_Data\Managed\Assembly-CSharp.dll"))) {
-                  throw "vars.CUPHEAD_DIR ('$env:VAR_CUPHEAD_DIR') does not contain Cuphead_Data\Managed\Assembly-CSharp.dll."
-              }
-              [System.IO.File]::AppendAllText($env:GITHUB_ENV, "CupheadDir=$env:VAR_CUPHEAD_DIR`n", $utf8NoBom)
-              Write-Host "Using vars.CUPHEAD_DIR=$env:VAR_CUPHEAD_DIR"
-          } else {
-              Write-Host "No CUPHEAD_MANAGED_ZIP_B64 or vars.CUPHEAD_DIR set; relying on Directory.Build.props Steam auto-detection on runner."
-          }
-
-      - name: Build plugin, manifest & installer (DryRun)
-        if: needs.prepare.outputs.build_plugin == 'true'
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-          .\scripts\windows\attach-release.ps1 `
-            -Version "${{ needs.prepare.outputs.version }}" `
-            -Configuration Release `
-            -WithLauncher `
-            -SkipTests `
-            -DryRun `
-            -AllowNonMaster `
-            -AllowDirty
-
-      - name: Publish standalone CoopHeadInstaller.exe
-        if: needs.prepare.outputs.build_plugin != 'true'
+      - name: Build and self-check CoopHeadInstaller.exe
         shell: pwsh
-        run: .\scripts\windows\build-launcher.ps1 -SkipPlugin -SkipTests -SkipSelfCheck -Version "${{ needs.prepare.outputs.version }}"
+        run: .\scripts\windows\build-launcher.ps1 -SkipPlugin -SkipTests -Version "${{ needs.prepare.outputs.version }}"
 
-      - name: Run CoopHeadInstaller.exe --self-check
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-          $exe = (Resolve-Path "dist\CoopHeadInstaller.exe").Path
-          $stdoutLog = Join-Path $env:RUNNER_TEMP "installer-self-check.out.log"
-          $stderrLog = Join-Path $env:RUNNER_TEMP "installer-self-check.err.log"
-          $proc = Start-Process -FilePath $exe -ArgumentList "--self-check" `
-            -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -Wait -PassThru
-          if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
-          if (Test-Path $stderrLog) { Get-Content $stderrLog | Write-Warning }
-          if ($proc.ExitCode -ne 0) {
-            throw "CoopHeadInstaller.exe --self-check exited with code $($proc.ExitCode)."
-          }
-
-      - name: Stage Windows release assets
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-          $stage = "dist\release-win"
-          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-          New-Item -ItemType Directory -Force $stage | Out-Null
-          # Only a changed launcher is shipped; otherwise publish-draft re-attaches the previous one.
-          if ("${{ needs.prepare.outputs.windows_launcher_changed }}" -eq "true") {
-            Copy-Item "dist\CoopHeadInstaller.exe" $stage
-          }
-          if ("${{ needs.prepare.outputs.build_plugin }}" -eq "true") {
-            Copy-Item "dist\update\CoopHead.Plugin.dll" $stage
-            Copy-Item "dist\update\CoopHead.Core.dll" $stage
-            Copy-Item "dist\update\coophead-manifest.json" $stage
-            Copy-Item "dist\update\CoopHead-${{ needs.prepare.outputs.version }}.zip" $stage
-          }
-          Get-ChildItem $stage
-
-      - name: Upload Windows release assets
+      - name: Upload Windows launcher asset
         uses: actions/upload-artifact@v4
         with:
           name: windows-release-assets
-          path: dist/release-win/*
-          if-no-files-found: error
+          path: dist/CoopHeadInstaller.exe
+          retention-days: 3
+
+  build-plugin:
+    name: Build Plugin DLLs & Manifest
+    needs: prepare
+    if: needs.prepare.outputs.build_plugin == 'true'
+    # Runs on your self-hosted container (default: ["self-hosted", "cuphead-deps"]) when vars.ENABLE_PLUGIN_RELEASE == 'true'.
+    runs-on: ${{ fromJSON(needs.prepare.outputs.plugin_runner) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-plugin-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-plugin-nuget-
+
+      - name: Build CoopHead.Plugin & CoopHead.Core (net35) and generate manifest
+        env:
+          VAR_CUPHEAD_DIR: ${{ vars.CUPHEAD_DIR || '' }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT_SHORT: ${{ needs.prepare.outputs.commit_short }}
+        run: |
+          set -euo pipefail
+          deps_src="${VAR_CUPHEAD_DIR:-${CupheadDir:-/cuphead-deps}}"
+          if [[ ! -f "$deps_src/Cuphead_Data/Managed/Assembly-CSharp.dll" ]]; then
+            echo "Cuphead Managed assemblies not found at $deps_src/Cuphead_Data/Managed/Assembly-CSharp.dll" >&2
+            exit 1
+          fi
+
+          stage="${RUNNER_TEMP:-/tmp}/cuphead-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          ln -s "$deps_src/Cuphead_Data" "$stage/Cuphead_Data"
+
+          if [[ -f "$deps_src/BepInEx/core/BepInEx.dll" && -f "$deps_src/BepInEx/core/0Harmony.dll" ]]; then
+            ln -s "$deps_src/BepInEx" "$stage/BepInEx"
+          else
+            bep_zip="${RUNNER_TEMP:-/tmp}/BepInEx_win_x64_5.4.23.6.zip"
+            expected_sha="6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755"
+            curl -fsSL --retry 2 \
+              "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip" \
+              -o "$bep_zip"
+            actual_sha="$(sha256sum "$bep_zip" | awk '{print $1}')"
+            if [[ "$actual_sha" != "$expected_sha" ]]; then
+              echo "BepInEx SHA-256 mismatch: expected $expected_sha, got $actual_sha" >&2
+              exit 1
+            fi
+            unzip -oq "$bep_zip" -d "$stage"
+            rm -f "$bep_zip"
+          fi
+
+          dotnet build src/CoopHead.Plugin/CoopHead.Plugin.csproj \
+            -c Release \
+            -p:CopyToCupheadPlugins=false \
+            "-p:CupheadDir=$stage" \
+            "-p:Version=$VERSION"
+
+          out_dir="dist/plugin-assets"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
+          cp src/CoopHead.Plugin/bin/Release/net35/CoopHead.Plugin.dll "$out_dir/"
+          cp src/CoopHead.Plugin/bin/Release/net35/CoopHead.Core.dll "$out_dir/"
+
+          python3 - "$out_dir" "$VERSION" "$TAG" "$COMMIT_SHORT" <<'PY'
+          import datetime, hashlib, json, pathlib, sys
+          out_dir = pathlib.Path(sys.argv[1])
+          version, tag, commit = sys.argv[2], sys.argv[3], sys.argv[4]
+          files = []
+          for name in ["CoopHead.Plugin.dll", "CoopHead.Core.dll"]:
+              data = (out_dir / name).read_bytes()
+              files.append({
+                  "name": name,
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              })
+          manifest = {
+              "version": version,
+              "tag": tag,
+              "commit": commit,
+              "publishedUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "files": files,
+          }
+          (out_dir / "coophead-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+          ls -lh "$out_dir"
+
+      - name: Upload plugin release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-release-assets
+          path: dist/plugin-assets/*
           retention-days: 3
 
   publish-draft:
     name: Create or Refresh GitHub Draft Release
-    needs: [prepare, dotnet-tests, build-macos, build-linux, build-windows-plugin]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-tests.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') && (needs.build-windows-plugin.result == 'success' || needs.build-windows-plugin.result == 'skipped') }}
+    needs: [prepare, dotnet-tests, build-macos, build-linux, build-windows, build-plugin]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-tests.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') && (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') && (needs.build-plugin.result == 'success' || needs.build-plugin.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout Windows Twin Test scripts
+        if: needs.build-plugin.result == 'success'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/windows
+          sparse-checkout-cone-mode: false
+
       - name: Download generated release notes
         uses: actions/download-artifact@v4
         with:
@@ -629,10 +633,17 @@ jobs:
           path: release-assets
 
       - name: Download Windows release assets
-        if: needs.build-windows-plugin.result == 'success'
+        if: needs.build-windows.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: windows-release-assets
+          path: release-assets
+
+      - name: Download plugin release assets
+        if: needs.build-plugin.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: plugin-release-assets
           path: release-assets
 
       - name: Create Draft Release (leaves releases/latest unchanged until published)
@@ -641,8 +652,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_KIND: ${{ needs.prepare.outputs.release_kind }}
+          BUILD_PLUGIN: ${{ needs.prepare.outputs.build_plugin }}
           EXISTING_DRAFT_ID: ${{ needs.prepare.outputs.existing_draft_id }}
-          # This job has no checkout, so gh cannot infer the repository from .git.
+          # This job has no full checkout, so gh cannot infer the repository reliably.
           GH_REPO: ${{ github.repository }}
           PREV_LAUNCHER_TAG: ${{ needs.prepare.outputs.prev_launcher_tag }}
           WINDOWS_LAUNCHER_CHANGED: ${{ needs.prepare.outputs.windows_launcher_changed }}
@@ -668,6 +680,28 @@ jobs:
           if [[ "$WINDOWS_LAUNCHER_CHANGED" != "true" ]]; then carry_forward CoopHeadInstaller.exe; fi
           if [[ "$MACOS_LAUNCHER_CHANGED" != "true" ]]; then carry_forward CoopHead-macOS.dmg CoopHead.app.zip; fi
           if [[ "$LINUX_LAUNCHER_CHANGED" != "true" ]]; then carry_forward CoopHead-linux-x64.AppImage; fi
+
+          if [[ "$BUILD_PLUGIN" == "true" && -f "release-assets/coophead-manifest.json" && -f "release-assets/CoopHeadInstaller.exe" ]]; then
+            python3 - "$VERSION" <<'PY'
+          import pathlib, sys, zipfile
+          version = sys.argv[1]
+          zip_path = pathlib.Path(f"release-assets/CoopHead-{version}.zip")
+          readme = (
+              f"CoopHead {version}\n\n"
+              "1. Run CoopHeadInstaller.exe and click \"Install CoopHead\" (it finds Cuphead automatically).\n"
+              "   Later updates download when you click Update or Launch Cuphead.\n"
+              "2. Play online: in Cuphead's main menu choose MULTIPLAYER to invite a Steam friend.\n"
+              "3. Test co-op alone on one PC: double-click \"Twin Test.cmd\".\n"
+              "   Left window = host (gamepad only), right window = guest (keyboard only).\n"
+          )
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              zf.write("release-assets/CoopHeadInstaller.exe", "CoopHeadInstaller.exe")
+              zf.write("scripts/windows/Twin Test.cmd", "Twin Test.cmd")
+              zf.write("scripts/windows/twin-test.ps1", "scripts/twin-test.ps1")
+              zf.writestr("README.txt", readme)
+          print(f"Built {zip_path}")
+          PY
+          fi
 
           ls -lh release-assets
           shopt -s nullglob

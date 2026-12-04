@@ -1,0 +1,32 @@
+services:
+  coophead-runner:
+    image: myoung34/github-runner:latest
+    container_name: coophead-gha-runner
+    restart: unless-stopped
+    environment:
+      REPO_URL: https://github.com/dchequer/CoopHead
+      # Fine-grained PAT scoped ONLY to dchequer/CoopHead with "Administration: Read & write".
+      ACCESS_TOKEN: ${GITHUB_RUNNER_PAT}
+      RUNNER_NAME_PREFIX: truenas-coophead
+      RUNNER_WORKDIR: /tmp/runner-work
+      LABELS: cuphead-deps
+      EPHEMERAL: "true"
+      DISABLE_AUTO_UPDATE: "false"
+      # Read by Directory.Build.props / release-draft.yml inside the container
+      CupheadDir: /cuphead-deps
+    volumes:
+      # Host folder containing Cuphead_Data/Managed/*.dll (~15 MB)
+      - /mnt/pool/coophead-deps:/cuphead-deps:ro
+    tmpfs:
+      - /tmp/runner-work:rw,nosuid,size=1g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # Needed only by entrypoint to initialize RUNNER_WORKDIR and drop to non-root 'runner' user
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
