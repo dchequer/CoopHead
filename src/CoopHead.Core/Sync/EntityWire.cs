@@ -37,7 +37,29 @@ namespace CoopHead.Core.Sync
         CanHurt = 4,
 
         /// <summary>v11: host entity currently has an enabled Collider2D.</summary>
-        ColliderEnabled = 8
+        ColliderEnabled = 8,
+
+        /// <summary>v12: root SpriteRenderer.flipX on the host.</summary>
+        FlipX = 16,
+
+        /// <summary>v12: root SpriteRenderer.flipY on the host.</summary>
+        FlipY = 32,
+
+        /// <summary>v12: root SpriteRenderer exists on host and is disabled.</summary>
+        SpriteHidden = 64
+    }
+
+    /// <summary>One changed child transform/sprite on a replicated entity (v12).</summary>
+    public struct EntityChildState
+    {
+        public byte Index;
+        public bool Active;
+        public bool FlipX;
+        public bool FlipY;
+        public bool SpriteHidden;
+        public float LocalPosX, LocalPosY;
+        public float LocalRotZ;
+        public float LocalScaleX, LocalScaleY;
     }
 
     /// <summary>One entity in an EntityStateBatch.</summary>
@@ -63,6 +85,21 @@ namespace CoopHead.Core.Sync
 
         /// <summary>v11: entity currently has an enabled Collider2D on the host (gates both shooting and contact on mirrors).</summary>
         public bool ColliderEnabled;
+
+        /// <summary>v12: entity is currently parryable on the host (catches SetParryable called in Start() or mid-fight).</summary>
+        public bool Parryable;
+
+        /// <summary>v12: root SpriteRenderer.flipX on the host.</summary>
+        public bool FlipX;
+
+        /// <summary>v12: root SpriteRenderer.flipY on the host.</summary>
+        public bool FlipY;
+
+        /// <summary>v12: root SpriteRenderer exists on host and is disabled.</summary>
+        public bool SpriteHidden;
+
+        /// <summary>v12: optional list of child transforms/sprites whose state changed from prefab baseline.</summary>
+        public List<EntityChildState> Children;
     }
 
     /// <summary>
@@ -74,21 +111,37 @@ namespace CoopHead.Core.Sync
     ///            damage mask byte, collision-death mask byte (v9)
     ///   Destroy: netId u32
     /// EntityStateBatch (Ch 1): hostTime f32, count u16, then per entity:
-    ///   netId u32, flags byte (1 = animator, 2 = dead, 4 = active, 8 = canHurt, 16 = colliderEnabled, v11),
-    ///   pos 2×f32, velocity 2×f32, rotZ f32, scale 2×f32, [animHash i32, animNormalizedTime f32]
+    ///   netId u32, flags u16 (v12),
+    ///   pos 2×f32, velocity 2×f32, rotZ f32, scale 2×f32, [animHash i32, animNormalizedTime f32],
+    ///   [childCount u8, childCount × (idx u8, flags u8, localPos 2×f32, localRotZ f32, localScale 2×f32)]
     /// Batches are split so each packet stays under the ~1200-byte unreliable Steam P2P limit.
     /// </summary>
     public static class EntityWire
     {
         public const int MaxBatchBytes = 1100;
         private const int BatchHeaderBytes = 4 + 2;
-        private const byte FlagAnim = 1;
-        private const byte FlagDead = 2;
-        private const byte FlagActive = 4;
-        private const byte FlagCanHurt = 8;
-        private const byte FlagCollider = 16;
+        private const int ChildStateBytes = 1 + 1 + 5 * 4;
+        private const ushort FlagAnim = 1;
+        private const ushort FlagDead = 2;
+        private const ushort FlagActive = 4;
+        private const ushort FlagCanHurt = 8;
+        private const ushort FlagCollider = 16;
+        private const ushort FlagParryable = 32;
+        private const ushort FlagFlipX = 64;
+        private const ushort FlagFlipY = 128;
+        private const ushort FlagSpriteHidden = 256;
+        private const ushort FlagChildren = 512;
 
-        public static int StateBytes(EntityState s) => 4 + 1 + 7 * 4 + (s.HasAnim ? 8 : 0);
+        private const byte ChildFlagActive = 1;
+        private const byte ChildFlagFlipX = 2;
+        private const byte ChildFlagFlipY = 4;
+        private const byte ChildFlagSpriteHidden = 8;
+
+        public static int StateBytes(EntityState s)
+        {
+            int childCount = s.Children != null ? s.Children.Count : 0;
+            return 4 + 2 + 7 * 4 + (s.HasAnim ? 8 : 0) + (childCount > 0 ? 1 + childCount * ChildStateBytes : 0);
+        }
 
         public static void WriteSpawn(PacketWriter w, EntitySpawn s)
         {
@@ -177,7 +230,7 @@ namespace CoopHead.Core.Sync
                 {
                     NetId = r.ReadUInt32()
                 };
-                byte flags = r.ReadByte();
+                ushort flags = r.ReadUInt16();
                 s.PosX = r.ReadSingle();
                 s.PosY = r.ReadSingle();
                 s.VelX = r.ReadSingle();
@@ -189,11 +242,41 @@ namespace CoopHead.Core.Sync
                 s.Active = (flags & FlagActive) != 0;
                 s.CanHurt = (flags & FlagCanHurt) != 0;
                 s.ColliderEnabled = (flags & FlagCollider) != 0;
+                s.Parryable = (flags & FlagParryable) != 0;
+                s.FlipX = (flags & FlagFlipX) != 0;
+                s.FlipY = (flags & FlagFlipY) != 0;
+                s.SpriteHidden = (flags & FlagSpriteHidden) != 0;
                 if ((flags & FlagAnim) != 0)
                 {
                     s.HasAnim = true;
                     s.AnimHash = r.ReadInt32();
                     s.AnimTime = r.ReadSingle();
+                }
+                if ((flags & FlagChildren) != 0)
+                {
+                    int childCount = r.ReadByte();
+                    if (childCount > 0)
+                    {
+                        s.Children = new List<EntityChildState>(childCount);
+                        for (int c = 0; c < childCount; c++)
+                        {
+                            byte idx = r.ReadByte();
+                            byte cf = r.ReadByte();
+                            s.Children.Add(new EntityChildState
+                            {
+                                Index = idx,
+                                Active = (cf & ChildFlagActive) != 0,
+                                FlipX = (cf & ChildFlagFlipX) != 0,
+                                FlipY = (cf & ChildFlagFlipY) != 0,
+                                SpriteHidden = (cf & ChildFlagSpriteHidden) != 0,
+                                LocalPosX = r.ReadSingle(),
+                                LocalPosY = r.ReadSingle(),
+                                LocalRotZ = r.ReadSingle(),
+                                LocalScaleX = r.ReadSingle(),
+                                LocalScaleY = r.ReadSingle()
+                            });
+                        }
+                    }
                 }
                 into.Add(s);
             }
@@ -202,12 +285,18 @@ namespace CoopHead.Core.Sync
 
         private static void WriteState(PacketWriter w, EntityState s)
         {
+            int childCount = s.Children != null ? s.Children.Count : 0;
             w.WriteUInt32(s.NetId);
-            w.WriteByte((byte)((s.HasAnim ? FlagAnim : 0)
+            w.WriteUInt16((ushort)((s.HasAnim ? FlagAnim : 0)
                 | (s.Dead ? FlagDead : 0)
                 | (s.Active ? FlagActive : 0)
                 | (s.CanHurt ? FlagCanHurt : 0)
-                | (s.ColliderEnabled ? FlagCollider : 0)));
+                | (s.ColliderEnabled ? FlagCollider : 0)
+                | (s.Parryable ? FlagParryable : 0)
+                | (s.FlipX ? FlagFlipX : 0)
+                | (s.FlipY ? FlagFlipY : 0)
+                | (s.SpriteHidden ? FlagSpriteHidden : 0)
+                | (childCount > 0 ? FlagChildren : 0)));
             w.WriteSingle(s.PosX);
             w.WriteSingle(s.PosY);
             w.WriteSingle(s.VelX);
@@ -219,6 +308,25 @@ namespace CoopHead.Core.Sync
             {
                 w.WriteInt32(s.AnimHash);
                 w.WriteSingle(s.AnimTime);
+            }
+            if (childCount > 0)
+            {
+                int clamped = childCount > 255 ? 255 : childCount;
+                w.WriteByte((byte)clamped);
+                for (int c = 0; c < clamped; c++)
+                {
+                    EntityChildState ch = s.Children[c];
+                    w.WriteByte(ch.Index);
+                    w.WriteByte((byte)((ch.Active ? ChildFlagActive : 0)
+                        | (ch.FlipX ? ChildFlagFlipX : 0)
+                        | (ch.FlipY ? ChildFlagFlipY : 0)
+                        | (ch.SpriteHidden ? ChildFlagSpriteHidden : 0)));
+                    w.WriteSingle(ch.LocalPosX);
+                    w.WriteSingle(ch.LocalPosY);
+                    w.WriteSingle(ch.LocalRotZ);
+                    w.WriteSingle(ch.LocalScaleX);
+                    w.WriteSingle(ch.LocalScaleY);
+                }
             }
         }
     }
