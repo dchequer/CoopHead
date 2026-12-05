@@ -217,6 +217,12 @@ namespace CoopHead.Plugin
 
         public static readonly FieldInfo PlayerDamageReceiverPlayer = AccessTools.Field(typeof(PlayerDamageReceiver), "player");
         public static readonly FieldInfo DeathEffectPlayerId = AccessTools.Field(typeof(PlayerDeathEffect), "playerId");
+        public static readonly FieldInfo DeathEffectCuphead = AccessTools.Field(typeof(PlayerDeathEffect), "cuphead");
+        public static readonly FieldInfo DeathEffectMugman = AccessTools.Field(typeof(PlayerDeathEffect), "mugman");
+        public static readonly FieldInfo DeathEffectChalice = AccessTools.Field(typeof(PlayerDeathEffect), "chalice");
+        public static readonly FieldInfo DeathEffectSpriteRenderer = AccessTools.Field(typeof(PlayerDeathEffect), "spriteRenderer");
+        public static readonly FieldInfo DeathEffectEffect = AccessTools.Field(typeof(PlayerDeathEffect), "effect");
+        public static readonly FieldInfo DeathEffectChaliceEffect = AccessTools.Field(typeof(PlayerDeathEffect), "chaliceEffect");
         public static readonly FieldInfo DeathEffectExiting = AccessTools.Field(typeof(PlayerDeathEffect), "exiting");
         public static readonly FieldInfo DeathEffectOnReviveEvent = AccessTools.Field(typeof(PlayerDeathEffect), "OnReviveEvent");
         public static readonly MethodInfo DeathEffectOnParrySwitch = AccessTools.Method(typeof(PlayerDeathEffect), "OnParrySwitch");

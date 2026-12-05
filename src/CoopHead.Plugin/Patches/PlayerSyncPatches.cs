@@ -64,12 +64,26 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPrefix]
         private static bool Update_Prefix(MapPlayerAnimationController __instance)
         {
+            return IsLocalOrAllowed(__instance);
+        }
+
+        // Update() is skipped for the remote map player, so UpdateDjimmiCodeTimer() never decays its spin
+        // history while ApplyMapAnimation() feeds SetDirectionRotation() -> UpdateDjimmiCode(); block it here.
+        [HarmonyPatch("UpdateDjimmiCode", new[] { typeof(int) })]
+        [HarmonyPrefix]
+        private static bool UpdateDjimmiCode_Prefix(MapPlayerAnimationController __instance)
+        {
+            return IsLocalOrAllowed(__instance);
+        }
+
+        private static bool IsLocalOrAllowed(MapPlayerAnimationController ctrl)
+        {
             CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive || __instance == null || __instance.player == null)
+            if (session == null || !session.IsActive || ctrl == null || ctrl.player == null)
             {
                 return true;
             }
-            return __instance.player.id != session.RemotePlayerId;
+            return ctrl.player.id != session.RemotePlayerId;
         }
     }
 
@@ -142,6 +156,13 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void StartSuper_Postfix(LevelPlayerWeaponManager __instance)
         {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive && __instance != null && __instance.player != null)
+            {
+                session.Log?.LogInfo("Level StartSuper for " + __instance.player.id
+                    + " (local=" + (__instance.player.id == session.LocalPlayerId)
+                    + ", activeSuper=" + (__instance.activeSuper != null ? __instance.activeSuper.GetType().Name : "null") + ").");
+            }
             if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartSuper);
         }
 
@@ -212,6 +233,12 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPostfix]
         private static void StartSuper_Postfix(PlanePlayerWeaponManager __instance)
         {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null && session.IsActive && __instance != null && __instance.player != null)
+            {
+                session.Log?.LogInfo("Plane StartSuper for " + __instance.player.id
+                    + " (local=" + (__instance.player.id == session.LocalPlayerId) + ").");
+            }
             if (ShouldEmit(__instance)) PlayerSyncController.Instance?.SendAction(PlayerActionKind.StartSuper);
         }
     }
@@ -452,6 +479,32 @@ namespace CoopHead.Plugin.Patches
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session != null && session.IsActive)
             {
+                SpriteRenderer cuphead = GameAccess.DeathEffectCuphead?.GetValue(__instance) as SpriteRenderer;
+                SpriteRenderer mugman = GameAccess.DeathEffectMugman?.GetValue(__instance) as SpriteRenderer;
+                SpriteRenderer chalice = GameAccess.DeathEffectChalice?.GetValue(__instance) as SpriteRenderer;
+                SpriteRenderer active = GameAccess.DeathEffectSpriteRenderer?.GetValue(__instance) as SpriteRenderer;
+                SpriteRenderer fx = GameAccess.DeathEffectEffect?.GetValue(__instance) as SpriteRenderer;
+                SpriteRenderer chaliceFx = GameAccess.DeathEffectChaliceEffect?.GetValue(__instance) as SpriteRenderer;
+                AbstractPlayerController deadPlayer = PlayerManager.GetPlayer(playerId);
+                bool isChalice = deadPlayer != null && deadPlayer.stats != null && deadPlayer.stats.isChalice;
+
+                int activeCount = (cuphead != null && cuphead.gameObject.activeSelf ? 1 : 0)
+                    + (mugman != null && mugman.gameObject.activeSelf ? 1 : 0)
+                    + (chalice != null && chalice.gameObject.activeSelf ? 1 : 0);
+                if (activeCount > 1 && active != null)
+                {
+                    if (cuphead != null) cuphead.gameObject.SetActive(cuphead == active);
+                    if (mugman != null) mugman.gameObject.SetActive(mugman == active);
+                    if (chalice != null) chalice.gameObject.SetActive(chalice == active);
+                    session.Log?.LogWarning("PlayerDeathEffect had multiple ghost sprites active for " + playerId + "; forced exclusive active sprite.");
+                }
+                session.Log?.LogInfo("PlayerDeathEffect.Init " + playerId + " (isChalice=" + isChalice
+                    + ", chaliceActive=" + (chalice != null && chalice.gameObject.activeSelf)
+                    + ", mugmanActive=" + (mugman != null && mugman.gameObject.activeSelf)
+                    + ", cupheadActive=" + (cuphead != null && cuphead.gameObject.activeSelf)
+                    + ", fx=" + (fx != null && fx.enabled)
+                    + ", chaliceFx=" + (chaliceFx != null && chaliceFx.enabled) + ").");
+
                 PlayerSyncController.Instance?.RegisterDeathEffect(__instance, playerId);
             }
         }
