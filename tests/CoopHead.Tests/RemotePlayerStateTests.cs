@@ -30,6 +30,11 @@ namespace CoopHead.Tests
             Assert.Equal(RemoteOverride.Super, s.ActiveOverride);
             s.ApplyAction(6, PlayerActionKind.EndSuper);
             Assert.Equal(RemoteOverride.None, s.ActiveOverride);
+
+            s.ApplyAction(7, PlayerActionKind.StartSuper);
+            Assert.Equal(RemoteOverride.Super, s.ActiveOverride);
+            s.SuperEnded();
+            Assert.Equal(RemoteOverride.None, s.ActiveOverride);
         }
 
         [Fact]
