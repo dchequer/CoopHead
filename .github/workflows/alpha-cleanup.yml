@@ -1,0 +1,97 @@
+name: Alpha Release Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  delete:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Exact alpha-* tag to delete (optional)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup-alpha:
+    name: Delete Stale Alpha Releases
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'delete' && github.event.ref_type == 'branch') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete matching alpha release and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref || '' }}
+          DELETED_BRANCH: ${{ github.event.ref || '' }}
+          INPUT_TAG: ${{ inputs.tag || '' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          repo = os.environ["GH_REPO"]
+          event_name = os.environ["EVENT_NAME"]
+          input_tag = os.environ["INPUT_TAG"].strip()
+
+          def slug_for(branch: str) -> str:
+              s = branch.strip().lower().replace("/", "-").replace("_", "-")
+              if s.startswith("alpha-"):
+                  s = s[len("alpha-"):]
+              s = re.sub(r"[^a-z0-9._-]+", "-", s)
+              s = re.sub(r"-{2,}", "-", s).strip("._-")
+              return s[:48].rstrip("._-")
+
+          target_tags = set()
+          branch_name = ""
+          if event_name == "workflow_dispatch" and input_tag:
+              if not input_tag.startswith("alpha-"):
+                  raise SystemExit("Refusing to delete non-alpha tag: " + input_tag)
+              target_tags.add(input_tag)
+          else:
+              branch_name = os.environ["PR_BRANCH"].strip() or os.environ["DELETED_BRANCH"].strip()
+              if branch_name and branch_name not in ("master", "main"):
+                  slug = slug_for(branch_name)
+                  if slug:
+                      target_tags.add(f"alpha-{slug}")
+
+          # Also match any alpha-* release whose notes reference this branch (covers custom slugs).
+          res = subprocess.run(
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"],
+              text=True, capture_output=True
+          )
+          if res.returncode == 0 and res.stdout.strip() and branch_name:
+              marker = f"Branch: `{branch_name}`"
+              for page in json.loads(res.stdout):
+                  for rel in page:
+                      t = (rel.get("tag_name") or "").strip()
+                      body = rel.get("body") or ""
+                      if t.startswith("alpha-") and marker in body:
+                          target_tags.add(t)
+
+          if not target_tags:
+              print("No matching alpha releases to clean up.")
+              raise SystemExit(0)
+
+          for tag in sorted(target_tags):
+              if not tag.startswith("alpha-"):
+                  continue
+              print(f"Cleaning up {tag}...")
+              subprocess.run(
+                  ["gh", "release", "delete", tag, "--yes", "--cleanup-tag", "--repo", repo],
+                  check=False
+              )
+              subprocess.run(
+                  ["gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/tags/{tag}"],
+                  check=False
+              )
+          PY

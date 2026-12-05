@@ -711,6 +711,8 @@
               <StackPanel Spacing="4">
                 <CheckBox Content="Include beta releases (both players need the same version)"
                           IsChecked="{Binding IncludeBeta}" />
+                <CheckBox Content="Include alpha / branch builds (manual WIP test builds)"
+                          IsChecked="{Binding IncludeAlpha}" />
                 <CheckBox Content="Reinstall BepInEx loader on Repair (preserves config)"
                           IsChecked="{Binding ForceReinstallBepInEx}" />
                 <CheckBox Content="Also remove BepInEx when uninstalling"

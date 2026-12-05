@@ -92,7 +92,7 @@ namespace CoopHead.Core.Installer
         {
             if (includePrereleases)
             {
-                IReadOnlyList<string> tags = await ListPublishedVersionTagsAsync(includePrereleases: true, ct).ConfigureAwait(false);
+                IReadOnlyList<string> tags = await ListPublishedVersionTagsAsync(includePrereleases: true, includeAlpha: false, ct).ConfigureAwait(false);
                 if (tags.Count > 0)
                 {
                     return await FetchManifestForTagAsync(tags[0], ct).ConfigureAwait(false);
@@ -110,12 +110,12 @@ namespace CoopHead.Core.Installer
             return manifest;
         }
 
-        /// <summary>Fetches the manifest for one published vX.Y.Z release.</summary>
+        /// <summary>Fetches the manifest for one published vX.Y.Z or alpha-* release.</summary>
         public async Task<UpdateManifest> FetchManifestForTagAsync(string tag, CancellationToken ct = default)
         {
-            if (!IsPublishedVersionTag(tag))
+            if (!IsInstallableTag(tag, includeAlpha: true))
             {
-                throw new ArgumentException("Release tag must look like v0.1.5.", nameof(tag));
+                throw new ArgumentException("Release tag must look like v0.1.5 or alpha-feature.", nameof(tag));
             }
             string url = _releasesBaseUrl + "/download/" + Uri.EscapeDataString(tag) + "/" + ManifestFileName;
             using HttpResponseMessage response = await _http.GetAsync(url, ct).ConfigureAwait(false);
@@ -247,9 +247,17 @@ namespace CoopHead.Core.Installer
         /// Lists published versions with a complete plugin payload, newest first. Pre-releases (beta
         /// channel) are only included with <paramref name="includePrereleases"/>; drafts never are.
         /// </summary>
-        public async Task<IReadOnlyList<string>> ListPublishedVersionTagsAsync(bool includePrereleases = false, CancellationToken ct = default)
+        public Task<IReadOnlyList<string>> ListPublishedVersionTagsAsync(bool includePrereleases = false, CancellationToken ct = default) =>
+            ListPublishedVersionTagsAsync(includePrereleases, includeAlpha: false, ct);
+
+        /// <summary>
+        /// Lists published vX.Y.Z releases (newest first) followed by active alpha-* feature builds
+        /// (newest published first) when <paramref name="includeAlpha"/> is true.
+        /// </summary>
+        public async Task<IReadOnlyList<string>> ListPublishedVersionTagsAsync(bool includePrereleases, bool includeAlpha, CancellationToken ct = default)
         {
-            var tags = new HashSet<string>(StringComparer.Ordinal);
+            var versionTags = new HashSet<string>(StringComparer.Ordinal);
+            var alphaEntries = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
             for (int page = 1; page <= 10; page++)
             {
                 string url = $"{_releasesApiUrl}?per_page=100&page={page}";
@@ -263,21 +271,50 @@ namespace CoopHead.Core.Installer
                 }
                 foreach (JsonElement release in releases.EnumerateArray())
                 {
-                    if (release.GetProperty("draft").GetBoolean() || (!includePrereleases && release.GetProperty("prerelease").GetBoolean()))
+                    if (release.GetProperty("draft").GetBoolean())
                     {
                         continue;
                     }
                     string? tag = release.GetProperty("tag_name").GetString();
-                    if (tag == null || !IsPublishedVersionTag(tag))
+                    if (string.IsNullOrEmpty(tag))
                     {
                         continue;
                     }
+
+                    bool isVersion = IsPublishedVersionTag(tag);
+                    bool isAlpha = includeAlpha && IsAlphaTag(tag);
+                    if (!isVersion && !isAlpha)
+                    {
+                        continue;
+                    }
+                    if (isVersion && !includePrereleases && release.GetProperty("prerelease").GetBoolean())
+                    {
+                        continue;
+                    }
+
                     var assetNames = release.GetProperty("assets").EnumerateArray()
                         .Select(asset => asset.GetProperty("name").GetString())
                         .ToHashSet(StringComparer.Ordinal);
-                    if (assetNames.Contains(ManifestFileName) && RequiredFiles.All(assetNames.Contains))
+                    if (!assetNames.Contains(ManifestFileName) || !RequiredFiles.All(assetNames.Contains))
                     {
-                        tags.Add(tag);
+                        continue;
+                    }
+
+                    if (isVersion)
+                    {
+                        versionTags.Add(tag);
+                    }
+                    else
+                    {
+                        DateTimeOffset publishedAt = DateTimeOffset.MinValue;
+                        if (release.TryGetProperty("published_at", out JsonElement pub) && pub.ValueKind == JsonValueKind.String)
+                        {
+                            DateTimeOffset.TryParse(pub.GetString(), out publishedAt);
+                        }
+                        if (!alphaEntries.TryGetValue(tag, out DateTimeOffset existing) || publishedAt > existing)
+                        {
+                            alphaEntries[tag] = publishedAt;
+                        }
                     }
                 }
                 if (releases.GetArrayLength() < 100)
@@ -285,12 +322,26 @@ namespace CoopHead.Core.Installer
                     break;
                 }
             }
-            return tags.OrderByDescending(tag => Version.Parse(tag.Substring(1))).ToArray();
+
+            var result = new List<string>(versionTags.OrderByDescending(tag => Version.Parse(tag.Substring(1))));
+            result.AddRange(alphaEntries
+                .OrderByDescending(kvp => kvp.Value)
+                .ThenBy(kvp => kvp.Key, StringComparer.Ordinal)
+                .Select(kvp => kvp.Key));
+            return result;
         }
 
         public static bool IsPublishedVersionTag(string tag) =>
+            !string.IsNullOrEmpty(tag) &&
             Regex.IsMatch(tag, @"^v[0-9]+\.[0-9]+\.[0-9]+$", RegexOptions.CultureInvariant) &&
             Version.TryParse(tag.Substring(1), out _);
+
+        public static bool IsAlphaTag(string tag) =>
+            !string.IsNullOrEmpty(tag) &&
+            Regex.IsMatch(tag, @"^alpha-[a-z0-9][a-z0-9._-]{0,63}$", RegexOptions.CultureInvariant);
+
+        public static bool IsInstallableTag(string tag, bool includeAlpha = false) =>
+            IsPublishedVersionTag(tag) || (includeAlpha && IsAlphaTag(tag));
 
         public static bool TryParseLauncherReleaseVersion(string tag, out Version? version)
         {
@@ -523,7 +574,11 @@ namespace CoopHead.Core.Installer
         /// Label shown in the launcher: just the release version, e.g. "0.1.1". Older builds published as
         /// "0.1.0+20261128.0202.9592879" are trimmed to "0.1.0". Date and commit live in tooltips only.
         /// </summary>
-        public static string FormatBuildLabel(UpdateManifest manifest) => TrimBuildMetadata(manifest.Version);
+        public static string FormatBuildLabel(UpdateManifest manifest) =>
+            IsAlphaTag(manifest.Tag) ? manifest.Tag : TrimBuildMetadata(manifest.Version);
+
+        public static string FormatPrefixedLabel(UpdateManifest manifest) =>
+            IsAlphaTag(manifest.Tag) ? manifest.Tag : "v" + TrimBuildMetadata(manifest.Version);
 
         public static string TrimBuildMetadata(string version)
         {

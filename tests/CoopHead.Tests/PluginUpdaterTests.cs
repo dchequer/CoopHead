@@ -546,5 +546,44 @@ namespace CoopHead.Tests
                 """;
             Assert.Equal("0.2.6", CoopHead.Core.Net.ModVersion.FindNewestPublishedPluginVersion(json));
         }
+
+        [Fact]
+        public async Task AlphaChannel_ListsAndFetchesAlphaTagsWithoutHiJackingLatest()
+        {
+            var handler = new FakeHandler();
+            handler.Routes[Api + "?per_page=100&page=1"] = Encoding.UTF8.GetBytes("""
+                [
+                  {"tag_name":"alpha-thin-guest","draft":false,"prerelease":true,"published_at":"2026-12-05T14:00:00Z","assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"alpha-ui-overhaul","draft":false,"prerelease":true,"published_at":"2026-12-05T13:00:00Z","assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"alpha-draft","draft":true,"prerelease":true,"published_at":"2026-12-05T15:00:00Z","assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.2.6","draft":false,"prerelease":true,"published_at":"2026-12-01T10:00:00Z","assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]},
+                  {"tag_name":"v0.1.9","draft":false,"prerelease":false,"published_at":"2026-11-29T10:00:00Z","assets":[{"name":"coophead-manifest.json"},{"name":"CoopHead.Plugin.dll"},{"name":"CoopHead.Core.dll"}]}
+                ]
+                """);
+            (_, UpdateManifest betaManifest) = BuildRelease("v0.2.6", new byte[] { 1 }, new byte[] { 2 });
+            handler.Routes[Base + "/download/v0.2.6/" + PluginUpdater.ManifestFileName] =
+                Encoding.UTF8.GetBytes(PluginUpdater.SerializeManifest(betaManifest));
+            (_, UpdateManifest alphaManifest) = BuildRelease("alpha-thin-guest", new byte[] { 3 }, new byte[] { 4 });
+            alphaManifest.Version = "0.2.0-alpha.thin-guest.1234567";
+            handler.Routes[Base + "/download/alpha-thin-guest/" + PluginUpdater.ManifestFileName] =
+                Encoding.UTF8.GetBytes(PluginUpdater.SerializeManifest(alphaManifest));
+
+            var updater = new PluginUpdater(new HttpClient(handler), Base, Api);
+
+            Assert.True(PluginUpdater.IsAlphaTag("alpha-thin-guest"));
+            Assert.False(PluginUpdater.IsAlphaTag("v0.2.6"));
+            Assert.False(PluginUpdater.IsAlphaTag("alpha-InvalidUpper"));
+
+            Assert.Equal(new[] { "v0.1.9" }, await updater.ListPublishedVersionTagsAsync(includePrereleases: false, includeAlpha: false));
+            Assert.Equal(new[] { "v0.1.9", "alpha-thin-guest", "alpha-ui-overhaul" }, await updater.ListPublishedVersionTagsAsync(includePrereleases: false, includeAlpha: true));
+            Assert.Equal(new[] { "v0.2.6", "v0.1.9", "alpha-thin-guest", "alpha-ui-overhaul" }, await updater.ListPublishedVersionTagsAsync(includePrereleases: true, includeAlpha: true));
+
+            UpdateManifest latestBeta = await updater.FetchLatestManifestAsync(includePrereleases: true);
+            Assert.Equal("v0.2.6", latestBeta.Tag);
+
+            UpdateManifest pinnedAlpha = await updater.FetchManifestForTagAsync("alpha-thin-guest");
+            Assert.Equal("alpha-thin-guest", pinnedAlpha.Tag);
+            Assert.Equal("alpha-thin-guest", PluginUpdater.FormatPrefixedLabel(pinnedAlpha));
+        }
     }
 }
