@@ -31,5 +31,23 @@ namespace CoopHead.Tests
             Assert.True(ModVersion.AreCompatible("0.1.0", "0.1.6"));
             Assert.True(ModVersion.AreCompatible("0.1.6", "0.1.0"));
         }
+
+        [Fact]
+        public void Alpha_builds_require_exact_branch_and_commit_match()
+        {
+            string a1 = "0.2.0-alpha.thin-guest.1a2b3c4";
+            string a2 = "0.2.0-alpha.thin-guest.9f8e7d6";
+            string b1 = "0.2.0-alpha.native-ui.1a2b3c4";
+
+            Assert.True(ModVersion.IsAlphaBuild(a1));
+            Assert.False(ModVersion.IsAlphaBuild("0.2.6"));
+            Assert.True(ModVersion.Compare(a1, "0.2.0") < 0);
+            Assert.True(ModVersion.Compare("0.2.0", a1) > 0);
+            Assert.True(ModVersion.AreCompatible(a1, a1));
+            Assert.False(ModVersion.AreCompatible(a1, a2));
+            Assert.False(ModVersion.AreCompatible(a1, b1));
+            Assert.False(ModVersion.AreCompatible(a1, "0.2.0"));
+            Assert.True(ModVersion.AreCompatible(a1, "0.1.0"));
+        }
     }
 }

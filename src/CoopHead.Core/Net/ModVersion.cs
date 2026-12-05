@@ -15,6 +15,13 @@ namespace CoopHead.Core.Net
             return string.IsNullOrEmpty(version) || Normalize(version) == DevBuildVersion;
         }
 
+        /// <summary>True when stamped as an alpha/feature-branch build (e.g. "0.2.0-alpha.thin-guest.1a2b3c4").</summary>
+        public static bool IsAlphaBuild(string version)
+        {
+            return !string.IsNullOrEmpty(version)
+                && Normalize(version).IndexOf("-alpha.", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>Drops build metadata and a leading "v": "v0.1.6+abc" → "0.1.6".</summary>
         public static string Normalize(string version)
         {
@@ -35,11 +42,16 @@ namespace CoopHead.Core.Net
             return v;
         }
 
-        /// <summary>Numeric X.Y.Z comparison; unparsable parts count as 0.</summary>
+        /// <summary>SemVer-style comparison: numeric X.Y.Z, with prerelease (-...) sorting below release.</summary>
         public static int Compare(string a, string b)
         {
-            string[] pa = Normalize(a).Split('.');
-            string[] pb = Normalize(b).Split('.');
+            string na = Normalize(a);
+            string nb = Normalize(b);
+            SplitPrerelease(na, out string coreA, out string preA);
+            SplitPrerelease(nb, out string coreB, out string preB);
+
+            string[] pa = coreA.Split('.');
+            string[] pb = coreB.Split('.');
             for (int i = 0; i < 3; i++)
             {
                 int x = i < pa.Length ? ParsePart(pa[i]) : 0;
@@ -49,16 +61,53 @@ namespace CoopHead.Core.Net
                     return x < y ? -1 : 1;
                 }
             }
-            return 0;
+
+            if (preA.Length == 0 && preB.Length == 0)
+            {
+                return 0;
+            }
+            if (preA.Length == 0)
+            {
+                return 1;
+            }
+            if (preB.Length == 0)
+            {
+                return -1;
+            }
+            int cmp = string.Compare(preA, preB, StringComparison.OrdinalIgnoreCase);
+            return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
+        }
+
+        private static void SplitPrerelease(string normalized, out string core, out string prerelease)
+        {
+            int dash = normalized.IndexOf('-');
+            if (dash < 0)
+            {
+                core = normalized;
+                prerelease = string.Empty;
+            }
+            else
+            {
+                core = normalized.Substring(0, dash);
+                prerelease = normalized.Substring(dash + 1);
+            }
         }
 
         /// <summary>
-        /// Whether two players may play together. Release builds must match exactly; a dev build on either
-        /// side is allowed (developers testing local changes) and only logged.
+        /// Whether two players may play together. Release builds must match exactly; alpha builds must match
+        /// the exact same branch+commit stamp; a dev build on either side is allowed for local testing.
         /// </summary>
         public static bool AreCompatible(string local, string remote)
         {
-            return IsDevBuild(local) || IsDevBuild(remote) || Compare(local, remote) == 0;
+            if (IsDevBuild(local) || IsDevBuild(remote))
+            {
+                return true;
+            }
+            if (IsAlphaBuild(local) || IsAlphaBuild(remote))
+            {
+                return string.Equals(Normalize(local), Normalize(remote), StringComparison.OrdinalIgnoreCase);
+            }
+            return Compare(local, remote) == 0;
         }
 
         private static int ParsePart(string s)

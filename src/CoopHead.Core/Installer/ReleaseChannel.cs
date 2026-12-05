@@ -12,19 +12,51 @@ namespace CoopHead.Core.Installer
     {
         public const string Beta = "beta";
         public const string Stable = "stable";
+        public const string Alpha = "alpha";
 
         public static string DataDirectory =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoopHead");
 
         public static string FilePath => Path.Combine(DataDirectory, "channel.txt");
+        public static string AlphaFilePath => Path.Combine(DataDirectory, "alpha.txt");
 
         /// <summary>True when this PC opted into beta releases (GitHub pre-releases).</summary>
         public static bool IncludeBeta()
         {
+            return ReadFlagFile(FilePath, Beta);
+        }
+
+        public static void SetIncludeBeta(bool includeBeta)
+        {
+            Directory.CreateDirectory(DataDirectory);
+            File.WriteAllText(FilePath, includeBeta ? Beta : Stable);
+        }
+
+        /// <summary>True when this PC opted into manual alpha / feature-branch releases (alpha-*).</summary>
+        public static bool IncludeAlpha()
+        {
+            return ReadFlagFile(AlphaFilePath, Alpha);
+        }
+
+        public static void SetIncludeAlpha(bool includeAlpha)
+        {
+            Directory.CreateDirectory(DataDirectory);
+            if (includeAlpha)
+            {
+                File.WriteAllText(AlphaFilePath, Alpha);
+            }
+            else if (File.Exists(AlphaFilePath))
+            {
+                File.Delete(AlphaFilePath);
+            }
+        }
+
+        private static bool ReadFlagFile(string path, string expected)
+        {
             try
             {
-                return File.Exists(FilePath)
-                    && string.Equals(File.ReadAllText(FilePath).Trim(), Beta, StringComparison.OrdinalIgnoreCase);
+                return File.Exists(path)
+                    && string.Equals(File.ReadAllText(path).Trim(), expected, StringComparison.OrdinalIgnoreCase);
             }
             catch (IOException)
             {
@@ -34,12 +66,6 @@ namespace CoopHead.Core.Installer
             {
                 return false;
             }
-        }
-
-        public static void SetIncludeBeta(bool includeBeta)
-        {
-            Directory.CreateDirectory(DataDirectory);
-            File.WriteAllText(FilePath, includeBeta ? Beta : Stable);
         }
     }
 }
