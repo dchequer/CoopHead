@@ -43,6 +43,14 @@ namespace CoopHead.Plugin
             root.AddComponent<EntityReplicator>().Initialize(session);
             ScoreSync.Initialize(session);
 
+            var hudBadge = Config.Bind("UI", "HudBadgeMode", HudBadgeMode.Smart,
+                "Corner co-op status pill visibility: Smart (menus/pause/ping spikes/toasts), Always, or Hidden.");
+            NativeUiTheme.BindConfig(hudBadge.Value, mode =>
+            {
+                hudBadge.Value = mode;
+                Config.Save();
+            });
+
             root.AddComponent<CoopLobbyOverlay>();
             root.AddComponent<UpdatePrompt>();
 
