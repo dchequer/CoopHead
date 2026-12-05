@@ -148,4 +148,38 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPrefix]
         private static bool UpdateProperties_Prefix() => !GuestAiSuppression.IsGuestSession();
     }
+
+    // Only two gameplay classes override OnTriggerEnter2D directly (bypassing AbstractCollidableObject).
+    [HarmonyPatch(typeof(FlyingMermaidLevelSplashManager))]
+    internal static class MermaidSplashSuppressionPatches
+    {
+        [HarmonyPatch("OnTriggerEnter2D", new[] { typeof(Collider2D) })]
+        [HarmonyPrefix]
+        private static bool OnTriggerEnter2D_Prefix() => !GuestAiSuppression.IsGuestSession();
+    }
+
+    [HarmonyPatch(typeof(PirateLevelSquidProjectile))]
+    internal static class PirateSquidInkIsolationPatches
+    {
+        [HarmonyPatch("OnTriggerEnter2D", new[] { typeof(Collider2D) })]
+        [HarmonyPrefix]
+        private static bool OnTriggerEnter2D_Prefix(Collider2D collider)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || collider == null)
+            {
+                return true;
+            }
+            string otherName = collider.name;
+            if (otherName == session.RemotePlayerId.ToString())
+            {
+                return false;
+            }
+            if (!session.IsHost && otherName == "Level_Ground")
+            {
+                return false;
+            }
+            return true;
+        }
+    }
 }
