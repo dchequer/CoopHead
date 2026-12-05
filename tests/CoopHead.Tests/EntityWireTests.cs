@@ -96,11 +96,23 @@ namespace CoopHead.Tests
                             FlipX = false,
                             FlipY = true,
                             SpriteHidden = false,
+                            HasCollider = true,
+                            ColliderEnabled = false,
                             LocalPosX = 1.5f,
                             LocalPosY = 250f,
                             LocalRotZ = 45f,
                             LocalScaleX = 1.2f,
                             LocalScaleY = -1f
+                        }
+                    },
+                    ExtraAnimLayers = new List<EntityAnimLayer>
+                    {
+                        new EntityAnimLayer
+                        {
+                            Layer = 1,
+                            Weight = 1f,
+                            Hash = -551234,
+                            Time = 0.42f
                         }
                     }
                 }
@@ -123,10 +135,18 @@ namespace CoopHead.Tests
             Assert.False(s.Children[0].FlipX);
             Assert.True(s.Children[0].FlipY);
             Assert.False(s.Children[0].SpriteHidden);
+            Assert.True(s.Children[0].HasCollider);
+            Assert.False(s.Children[0].ColliderEnabled);
             Assert.Equal(250f, s.Children[0].LocalPosY);
             Assert.Equal(45f, s.Children[0].LocalRotZ);
             Assert.Equal(1.2f, s.Children[0].LocalScaleX);
             Assert.Equal(-1f, s.Children[0].LocalScaleY);
+            Assert.NotNull(s.ExtraAnimLayers);
+            Assert.Single(s.ExtraAnimLayers);
+            Assert.Equal(1, s.ExtraAnimLayers[0].Layer);
+            Assert.Equal(1f, s.ExtraAnimLayers[0].Weight);
+            Assert.Equal(-551234, s.ExtraAnimLayers[0].Hash);
+            Assert.Equal(0.42f, s.ExtraAnimLayers[0].Time);
         }
 
         [Fact]

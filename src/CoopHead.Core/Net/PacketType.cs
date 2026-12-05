@@ -16,7 +16,8 @@ namespace CoopHead.Core.Net
         //     AbstractMonoBehaviour spawns, and dirty child transform/sprite states.
         // v13: WorldSfx FadeSfxVolume/FadeSfxVolumeLinear with fade parameters.
         // v14: WorldSfx BGM, pitch, attenuation, and pan ops.
-        public const ushort Version = 14;
+        // v15: Multi-layer EntityState Animator layers and child Collider2D state.
+        public const ushort Version = 15;
         public const int MaxSaveChunkBytes = 16384;
     }
 

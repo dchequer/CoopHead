@@ -49,7 +49,7 @@ namespace CoopHead.Core.Sync
         SpriteHidden = 64
     }
 
-    /// <summary>One changed child transform/sprite on a replicated entity (v12).</summary>
+    /// <summary>One changed child transform/sprite/collider on a replicated entity (v12, collider bit v15).</summary>
     public struct EntityChildState
     {
         public byte Index;
@@ -57,9 +57,20 @@ namespace CoopHead.Core.Sync
         public bool FlipX;
         public bool FlipY;
         public bool SpriteHidden;
+        public bool HasCollider;
+        public bool ColliderEnabled;
         public float LocalPosX, LocalPosY;
         public float LocalRotZ;
         public float LocalScaleX, LocalScaleY;
+    }
+
+    /// <summary>Non-base Animator layer state (layer >= 1) on a multi-layer entity (v15).</summary>
+    public struct EntityAnimLayer
+    {
+        public byte Layer;
+        public float Weight;
+        public int Hash;
+        public float Time;
     }
 
     /// <summary>One entity in an EntityStateBatch.</summary>
@@ -100,6 +111,9 @@ namespace CoopHead.Core.Sync
 
         /// <summary>v12: optional list of child transforms/sprites whose state changed from prefab baseline.</summary>
         public List<EntityChildState> Children;
+
+        /// <summary>v15: optional Animator layers >= 1 when layerCount &gt; 1.</summary>
+        public List<EntityAnimLayer> ExtraAnimLayers;
     }
 
     /// <summary>
@@ -121,6 +135,7 @@ namespace CoopHead.Core.Sync
         public const int MaxBatchBytes = 1100;
         private const int BatchHeaderBytes = 4 + 2;
         private const int ChildStateBytes = 1 + 1 + 5 * 4;
+        private const int ExtraAnimLayerBytes = 1 + 4 + 4 + 4;
         private const ushort FlagAnim = 1;
         private const ushort FlagDead = 2;
         private const ushort FlagActive = 4;
@@ -131,16 +146,22 @@ namespace CoopHead.Core.Sync
         private const ushort FlagFlipY = 128;
         private const ushort FlagSpriteHidden = 256;
         private const ushort FlagChildren = 512;
+        private const ushort FlagExtraAnimLayers = 1024;
 
         private const byte ChildFlagActive = 1;
         private const byte ChildFlagFlipX = 2;
         private const byte ChildFlagFlipY = 4;
         private const byte ChildFlagSpriteHidden = 8;
+        private const byte ChildFlagHasCollider = 16;
+        private const byte ChildFlagColliderEnabled = 32;
 
         public static int StateBytes(EntityState s)
         {
             int childCount = s.Children != null ? s.Children.Count : 0;
-            return 4 + 2 + 7 * 4 + (s.HasAnim ? 8 : 0) + (childCount > 0 ? 1 + childCount * ChildStateBytes : 0);
+            int layerCount = s.ExtraAnimLayers != null ? s.ExtraAnimLayers.Count : 0;
+            return 4 + 2 + 7 * 4 + (s.HasAnim ? 8 : 0)
+                + (childCount > 0 ? 1 + childCount * ChildStateBytes : 0)
+                + (layerCount > 0 ? 1 + layerCount * ExtraAnimLayerBytes : 0);
         }
 
         public static void WriteSpawn(PacketWriter w, EntitySpawn s)
@@ -269,11 +290,31 @@ namespace CoopHead.Core.Sync
                                 FlipX = (cf & ChildFlagFlipX) != 0,
                                 FlipY = (cf & ChildFlagFlipY) != 0,
                                 SpriteHidden = (cf & ChildFlagSpriteHidden) != 0,
+                                HasCollider = (cf & ChildFlagHasCollider) != 0,
+                                ColliderEnabled = (cf & ChildFlagColliderEnabled) != 0,
                                 LocalPosX = r.ReadSingle(),
                                 LocalPosY = r.ReadSingle(),
                                 LocalRotZ = r.ReadSingle(),
                                 LocalScaleX = r.ReadSingle(),
                                 LocalScaleY = r.ReadSingle()
+                            });
+                        }
+                    }
+                }
+                if ((flags & FlagExtraAnimLayers) != 0)
+                {
+                    int extraCount = r.ReadByte();
+                    if (extraCount > 0)
+                    {
+                        s.ExtraAnimLayers = new List<EntityAnimLayer>(extraCount);
+                        for (int l = 0; l < extraCount; l++)
+                        {
+                            s.ExtraAnimLayers.Add(new EntityAnimLayer
+                            {
+                                Layer = r.ReadByte(),
+                                Weight = r.ReadSingle(),
+                                Hash = r.ReadInt32(),
+                                Time = r.ReadSingle()
                             });
                         }
                     }
@@ -286,6 +327,7 @@ namespace CoopHead.Core.Sync
         private static void WriteState(PacketWriter w, EntityState s)
         {
             int childCount = s.Children != null ? s.Children.Count : 0;
+            int layerCount = s.ExtraAnimLayers != null ? s.ExtraAnimLayers.Count : 0;
             w.WriteUInt32(s.NetId);
             w.WriteUInt16((ushort)((s.HasAnim ? FlagAnim : 0)
                 | (s.Dead ? FlagDead : 0)
@@ -296,7 +338,8 @@ namespace CoopHead.Core.Sync
                 | (s.FlipX ? FlagFlipX : 0)
                 | (s.FlipY ? FlagFlipY : 0)
                 | (s.SpriteHidden ? FlagSpriteHidden : 0)
-                | (childCount > 0 ? FlagChildren : 0)));
+                | (childCount > 0 ? FlagChildren : 0)
+                | (layerCount > 0 ? FlagExtraAnimLayers : 0)));
             w.WriteSingle(s.PosX);
             w.WriteSingle(s.PosY);
             w.WriteSingle(s.VelX);
@@ -320,12 +363,27 @@ namespace CoopHead.Core.Sync
                     w.WriteByte((byte)((ch.Active ? ChildFlagActive : 0)
                         | (ch.FlipX ? ChildFlagFlipX : 0)
                         | (ch.FlipY ? ChildFlagFlipY : 0)
-                        | (ch.SpriteHidden ? ChildFlagSpriteHidden : 0)));
+                        | (ch.SpriteHidden ? ChildFlagSpriteHidden : 0)
+                        | (ch.HasCollider ? ChildFlagHasCollider : 0)
+                        | (ch.ColliderEnabled ? ChildFlagColliderEnabled : 0)));
                     w.WriteSingle(ch.LocalPosX);
                     w.WriteSingle(ch.LocalPosY);
                     w.WriteSingle(ch.LocalRotZ);
                     w.WriteSingle(ch.LocalScaleX);
                     w.WriteSingle(ch.LocalScaleY);
+                }
+            }
+            if (layerCount > 0)
+            {
+                int clampedLayers = layerCount > 255 ? 255 : layerCount;
+                w.WriteByte((byte)clampedLayers);
+                for (int l = 0; l < clampedLayers; l++)
+                {
+                    EntityAnimLayer el = s.ExtraAnimLayers[l];
+                    w.WriteByte(el.Layer);
+                    w.WriteSingle(el.Weight);
+                    w.WriteInt32(el.Hash);
+                    w.WriteSingle(el.Time);
                 }
             }
         }
