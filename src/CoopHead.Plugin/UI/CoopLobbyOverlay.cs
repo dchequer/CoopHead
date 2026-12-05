@@ -1,59 +1,172 @@
+using System;
+using System.Collections.Generic;
 using CoopHead.Plugin.Save;
 using CoopHead.Plugin.Session;
+using CoopHead.Plugin.Sync;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace CoopHead.Plugin.UI
 {
     /// <summary>
-    /// Minimal co-op HUD: a single status pill in the top-left corner (connection + partner + ping), plus a
-    /// small F9 panel for the few actions people need. Inviting normally happens from the title menu's
-    /// MULTIPLAYER entry (Steam invite dialog); the raw lobby code lives under "Advanced" as a fallback.
+    /// Native uGUI co-op HUD:
+    /// - Compact vintage corner pill (status dot + partner + ping), smartly auto-fading in active levels
+    ///   when set to Smart mode, or configurable in the Co-op pause/F9 menu.
+    /// - Vintage parchment waiting strip when guest is in menus or waiting for partner scene load.
+    /// - Controller/keyboard/mouse F9 quick drawer built on NativeCoopModal (zero IMGUI).
     /// </summary>
     public sealed class CoopLobbyOverlay : MonoBehaviour
     {
-        private const float PanelWidth = 250f;
-        private const float Margin = 10f;
-
         private static CoopLobbyOverlay _instance;
 
-        private bool _panelOpen;
-        private bool _showAdvanced;
-        private string _joinLobbyInput = string.Empty;
         private bool _inviteWhenLobbyReady;
-        private string _flashMessage;
+        private bool _showAdvanced;
+        private bool _enterCodeMode;
+        private bool _confirmDisconnect;
+        private string _joinLobbyInput = string.Empty;
+        private string _flashMessage = string.Empty;
         private float _flashUntil;
+        private float _smartHoldUntil;
+        private bool _wasActive;
+        private bool _wasOpenSession;
+        private int _lastPingSpikeCheck;
 
-        private GUIStyle _pillStyle;
-        private GUIStyle _panelStyle;
-        private GUIStyle _labelStyle;
-        private GUIStyle _mutedStyle;
-        private GUIStyle _buttonStyle;
+        private Canvas _hudCanvas;
+        private RectTransform _pillRect;
+        private CanvasGroup _pillGroup;
+        private Image _pillDot;
+        private Text _pillText;
+
+        private GameObject _waitRoot;
+        private Text _waitText;
+
+        private NativeCoopModal _quickModal;
+
+        public static bool IsQuickMenuOpen => _instance != null && _instance._quickModal != null && _instance._quickModal.IsOpen;
 
         private void Awake()
         {
             _instance = this;
+            BuildHudCanvas();
+            _quickModal = gameObject.AddComponent<NativeCoopModal>();
+            _quickModal.Initialize(1220);
         }
 
         private void Start()
         {
-            if (CoopSessionManager.Instance != null)
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session != null)
             {
-                CoopSessionManager.Instance.OnSessionEnded += reason =>
+                session.OnSessionEnded += reason =>
                 {
-                    if (CoopSessionManager.Instance.EndedSessionWasGuest)
+                    if (session.EndedSessionWasGuest)
                     {
                         Flash("Session ended: " + (string.IsNullOrEmpty(reason) ? "host left" : reason), 8f);
                     }
+                    _quickModal?.RequestRebuild();
+                };
+                session.OnHandshakeCompleted += () =>
+                {
+                    Flash("Connected to " + (string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName) + ".", 4f);
+                    _quickModal?.RequestRebuild();
                 };
                 // Joins are only accepted while the host is on the title/slot select (D10): tell both players.
-                CoopSessionManager.Instance.OnJoinRejected += message => Flash(message, 10f);
+                session.OnJoinRejected += message =>
+                {
+                    Flash(message, 10f);
+                    _quickModal?.RequestRebuild();
+                };
             }
         }
 
-        /// <summary>Title menu "MULTIPLAYER": host a Steam lobby if needed, then open the friend invite dialog.</summary>
+        private void BuildHudCanvas()
+        {
+            _hudCanvas = NativeUiTheme.CreateOverlayCanvas("CoopHead_HudCanvas", 1000, raycast: true);
+            _hudCanvas.transform.SetParent(transform, false);
+
+            // Top-left status pill.
+            _pillRect = NativeUiTheme.CreateRect("StatusPill", _hudCanvas.transform);
+            _pillRect.anchorMin = new Vector2(0f, 1f);
+            _pillRect.anchorMax = new Vector2(0f, 1f);
+            _pillRect.pivot = new Vector2(0f, 1f);
+            _pillRect.anchoredPosition = new Vector2(14f, -14f);
+            _pillRect.sizeDelta = new Vector2(220f, 30f);
+
+            _pillGroup = _pillRect.gameObject.AddComponent<CanvasGroup>();
+            NativeUiTheme.AddImage(_pillRect, NativeUiTheme.PillSprite, NativeUiTheme.PillDarkBg, Image.Type.Sliced);
+
+            RectTransform pillBorder = NativeUiTheme.CreateRect("PillBorder", _pillRect);
+            pillBorder.anchorMin = Vector2.zero;
+            pillBorder.anchorMax = Vector2.one;
+            pillBorder.offsetMin = Vector2.zero;
+            pillBorder.offsetMax = Vector2.zero;
+            NativeUiTheme.AddImage(pillBorder, NativeUiTheme.BorderSprite, NativeUiTheme.PillDarkBorder, Image.Type.Sliced);
+
+            HorizontalLayoutGroup pillHlg = _pillRect.gameObject.AddComponent<HorizontalLayoutGroup>();
+            pillHlg.padding = new RectOffset(10, 12, 4, 4);
+            pillHlg.spacing = 8f;
+            pillHlg.childAlignment = TextAnchor.MiddleLeft;
+            pillHlg.childControlWidth = true;
+            pillHlg.childControlHeight = true;
+            pillHlg.childForceExpandWidth = false;
+            pillHlg.childForceExpandHeight = false;
+
+            RectTransform dotRt = NativeUiTheme.CreateRect("Dot", _pillRect);
+            LayoutElement dotLe = dotRt.gameObject.AddComponent<LayoutElement>();
+            dotLe.preferredWidth = 10f;
+            dotLe.preferredHeight = 10f;
+            _pillDot = NativeUiTheme.AddImage(dotRt, NativeUiTheme.DotSprite, NativeUiTheme.DotGray);
+
+            _pillText = NativeUiTheme.AddText(_pillRect, "Label", "CoopHead  F9", 14, NativeUiTheme.InkLight, TextAnchor.MiddleLeft, FontStyle.Bold);
+            LayoutElement textLe = _pillText.gameObject.AddComponent<LayoutElement>();
+            textLe.flexibleWidth = 1f;
+
+            ContentSizeFitter csf = _pillRect.gameObject.AddComponent<ContentSizeFitter>();
+            csf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            // Bottom-center waiting card.
+            RectTransform waitRt = NativeUiTheme.CreateRect("WaitingBanner", _hudCanvas.transform);
+            waitRt.anchorMin = new Vector2(0.5f, 0f);
+            waitRt.anchorMax = new Vector2(0.5f, 0f);
+            waitRt.pivot = new Vector2(0.5f, 0f);
+            waitRt.anchoredPosition = new Vector2(0f, 36f);
+            waitRt.sizeDelta = new Vector2(560f, 44f);
+            _waitRoot = waitRt.gameObject;
+
+            NativeUiTheme.AddImage(waitRt, NativeUiTheme.CardSprite, NativeUiTheme.CardCream, Image.Type.Sliced);
+            RectTransform waitBorder = NativeUiTheme.CreateRect("WaitBorder", waitRt);
+            waitBorder.anchorMin = Vector2.zero;
+            waitBorder.anchorMax = Vector2.one;
+            waitBorder.offsetMin = Vector2.zero;
+            waitBorder.offsetMax = Vector2.zero;
+            NativeUiTheme.AddImage(waitBorder, NativeUiTheme.BorderSprite, NativeUiTheme.CardBorder, Image.Type.Sliced);
+
+            _waitText = NativeUiTheme.AddText(waitRt, "Text", string.Empty, 16, NativeUiTheme.InkDark, TextAnchor.MiddleCenter, FontStyle.Bold, addShadow: true);
+            _waitText.rectTransform.anchorMin = Vector2.zero;
+            _waitText.rectTransform.anchorMax = Vector2.one;
+            _waitText.rectTransform.offsetMin = new Vector2(18f, 4f);
+            _waitText.rectTransform.offsetMax = new Vector2(-18f, -4f);
+
+            HorizontalLayoutGroup waitHlg = waitRt.gameObject.AddComponent<HorizontalLayoutGroup>();
+            waitHlg.padding = new RectOffset(22, 22, 10, 10);
+            waitHlg.childAlignment = TextAnchor.MiddleCenter;
+            ContentSizeFitter waitCsf = waitRt.gameObject.AddComponent<ContentSizeFitter>();
+            waitCsf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            waitCsf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            _waitRoot.SetActive(false);
+        }
+
+        /// <summary>Title menu or quick action: host a Steam lobby if needed, then open the friend invite dialog.</summary>
         public static void RequestHostAndInvite()
         {
             _instance?.HostAndInvite();
+        }
+
+        public static void ShowFlash(string message, float seconds = 4f)
+        {
+            _instance?.Flash(message, seconds);
         }
 
         private void HostAndInvite()
@@ -74,24 +187,44 @@ namespace CoopHead.Plugin.UI
             }
             // The lobby is created asynchronously; the invite dialog needs its id.
             _inviteWhenLobbyReady = true;
+            _smartHoldUntil = Time.unscaledTime + 6f;
         }
 
         private void Flash(string message, float seconds = 4f)
         {
-            _flashMessage = message;
+            _flashMessage = message ?? string.Empty;
             _flashUntil = Time.unscaledTime + seconds;
+            _smartHoldUntil = Mathf.Max(_smartHoldUntil, _flashUntil);
         }
 
         private void Update()
         {
             if (Input.GetKeyDown(KeyCode.F9))
             {
-                _panelOpen = !_panelOpen;
+                if (_quickModal.IsOpen)
+                {
+                    _quickModal.Close(playSound: true);
+                }
+                else if (!NativeCoopModal.AnyOpen)
+                {
+                    OpenQuickModal();
+                }
             }
 
-            // The game is played with a controller/keyboard, so keep the mouse pointer out of the way while
-            // the window has focus. F9 brings it back to use the panel; it also shows when the window loses focus.
-            bool wantCursor = _panelOpen || UpdatePrompt.IsOpen || !Application.isFocused;
+            // Click on the top-left corner pill to open the quick co-op drawer.
+            if (!NativeCoopModal.AnyOpen
+                && !UpdatePrompt.IsOpen
+                && _pillGroup.alpha > 0.1f
+                && Input.GetMouseButtonDown(0)
+                && RectTransformUtility.RectangleContainsScreenPoint(_pillRect, Input.mousePosition, null))
+            {
+                OpenQuickModal();
+            }
+
+            // Keep cursor hidden during controller/keyboard play; show if mouse moved inside an open modal
+            // or when the game window is unfocused.
+            bool wantCursor = !Application.isFocused
+                || ((NativeCoopModal.AnyOpen || UpdatePrompt.IsOpen) && NativeCoopModal.UsedMouseRecently);
             if (Cursor.visible != wantCursor)
             {
                 Cursor.visible = wantCursor;
@@ -102,209 +235,393 @@ namespace CoopHead.Plugin.UI
             {
                 if (!session.HasOpenSession)
                 {
-                    _inviteWhenLobbyReady = false; // lobby creation failed or was cancelled
+                    _inviteWhenLobbyReady = false;
                     Flash("Could not create the Steam lobby.");
+                    _quickModal?.RequestRebuild();
                 }
                 else if (session.Transport == session.SteamTransport && !string.IsNullOrEmpty(session.SteamTransport.LobbyCode))
                 {
                     _inviteWhenLobbyReady = false;
                     session.OpenSteamInviteOverlay();
+                    _quickModal?.RequestRebuild();
                 }
             }
+
+            UpdateCornerPill(session);
+            UpdateWaitingBanner(session);
         }
 
-        private void EnsureStyles()
+        private void UpdateCornerPill(CoopSessionManager session)
         {
-            if (_pillStyle != null)
+            if (session == null)
+            {
+                _pillRect.gameObject.SetActive(false);
+                return;
+            }
+
+            if (session.IsActive != _wasActive || session.HasOpenSession != _wasOpenSession)
+            {
+                _wasActive = session.IsActive;
+                _wasOpenSession = session.HasOpenSession;
+                _smartHoldUntil = Time.unscaledTime + 4f;
+                _quickModal?.RequestRebuild();
+            }
+
+            if (session.IsActive && session.PingMs >= 150 && Time.unscaledTime >= _lastPingSpikeCheck + 2f)
+            {
+                _lastPingSpikeCheck = (int)Time.unscaledTime;
+                _smartHoldUntil = Mathf.Max(_smartHoldUntil, Time.unscaledTime + 3f);
+            }
+
+            bool hasFlash = !string.IsNullOrEmpty(_flashMessage) && Time.unscaledTime < _flashUntil;
+            bool inActiveLevel = Level.Current != null && !SceneCoordinator.IsMenuScene(SceneLoader.SceneName);
+            bool paused = PauseManager.state == PauseManager.State.Paused;
+
+            bool shouldShow;
+            switch (NativeUiTheme.HudBadgeMode)
+            {
+                case HudBadgeMode.Hidden:
+                    shouldShow = hasFlash || _quickModal.IsOpen;
+                    break;
+                case HudBadgeMode.Always:
+                    shouldShow = true;
+                    break;
+                default: // Smart: menus, connecting, paused, lag spikes, recent connect, or flash toasts.
+                    shouldShow = !inActiveLevel
+                        || paused
+                        || !session.IsActive
+                        || hasFlash
+                        || _quickModal.IsOpen
+                        || Time.unscaledTime < _smartHoldUntil;
+                    break;
+            }
+
+            _pillRect.gameObject.SetActive(shouldShow);
+            if (!shouldShow)
             {
                 return;
             }
-            Texture2D pillBg = MakeTexture(new Color(0.08f, 0.07f, 0.1f, 0.78f));
-            Texture2D panelBg = MakeTexture(new Color(0.08f, 0.07f, 0.1f, 0.92f));
 
-            _pillStyle = new GUIStyle(GUI.skin.box)
+            Color dotColor;
+            string line;
+            if (hasFlash)
             {
-                alignment = TextAnchor.MiddleLeft,
-                fontSize = 13,
-                richText = true,
-                padding = new RectOffset(10, 10, 5, 5)
-            };
-            _pillStyle.normal.background = pillBg;
-            _pillStyle.normal.textColor = new Color(0.97f, 0.93f, 0.86f);
+                dotColor = NativeUiTheme.DotAmber;
+                line = _flashMessage;
+            }
+            else if (session.IsActive)
+            {
+                string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
+                dotColor = session.PingMs >= 150 ? NativeUiTheme.DotAmber : NativeUiTheme.DotGreen;
+                line = partner + "  <color=#C6BBA8>" + session.PingMs + " ms</color>";
+            }
+            else if (session.IsTransportConnected)
+            {
+                dotColor = NativeUiTheme.DotAmber;
+                line = "Connecting...";
+            }
+            else if (session.HasOpenSession)
+            {
+                dotColor = NativeUiTheme.DotAmber;
+                line = session.IsHost ? "Waiting for friend..." : "Joining...";
+            }
+            else
+            {
+                dotColor = NativeUiTheme.DotGray;
+                line = "CoopHead  <color=#B5AA97>F9</color>";
+            }
 
-            _panelStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(10, 10, 8, 10) };
-            _panelStyle.normal.background = panelBg;
-
-            _labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, richText = true, wordWrap = true };
-            _labelStyle.normal.textColor = new Color(0.97f, 0.93f, 0.86f);
-
-            _mutedStyle = new GUIStyle(_labelStyle) { fontSize = 11 };
-            _mutedStyle.normal.textColor = new Color(0.67f, 0.64f, 0.72f);
-
-            _buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 12, fixedHeight = 24f };
+            _pillDot.color = dotColor;
+            _pillText.text = line;
+            _pillGroup.alpha = 1f;
         }
 
-        private static Texture2D MakeTexture(Color color)
+        private void UpdateWaitingBanner(CoopSessionManager session)
         {
-            var tex = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-            tex.SetPixel(0, 0, color);
-            tex.Apply();
-            return tex;
+            if (session == null || NativeCoopModal.AnyOpen || UpdatePrompt.IsOpen)
+            {
+                _waitRoot.SetActive(false);
+                return;
+            }
+
+            bool guestInMenus = SceneCoordinator.IsGuestWaitingInMenus;
+            bool waitingBarrier = SceneCoordinator.IsWaitingForPartner;
+            if (!guestInMenus && !waitingBarrier)
+            {
+                _waitRoot.SetActive(false);
+                return;
+            }
+
+            string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
+            int dotsCount = ((int)(Time.unscaledTime * 2f)) % 3 + 1;
+            string dots = new string('.', dotsCount);
+            _waitText.text = guestInMenus
+                ? "Connected  ·  " + partner + " (Host) picks the save" + dots
+                : "Waiting for " + partner + " to load" + dots;
+            _waitRoot.SetActive(true);
         }
 
-        private void OnGUI()
+        private void OpenQuickModal()
+        {
+            _showAdvanced = false;
+            _enterCodeMode = false;
+            _confirmDisconnect = false;
+            _quickModal.Open(
+                "CO-OP MENU",
+                BuildSessionSummary,
+                BuildQuickRows,
+                () => "ENTER / A: SELECT     F9 / ESC / B: CLOSE",
+                onClose: () =>
+                {
+                    _confirmDisconnect = false;
+                    _enterCodeMode = false;
+                },
+                initialInput: _joinLobbyInput,
+                width: 560f);
+        }
+
+        private static string BuildSessionSummary()
         {
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session == null)
             {
-                return;
-            }
-            EnsureStyles();
-
-            GUIContent pill = new GUIContent(BuildStatusLine(session));
-            Vector2 pillSize = _pillStyle.CalcSize(pill);
-            Rect pillRect = new Rect(Margin, Margin, Mathf.Max(pillSize.x, 120f), pillSize.y);
-            if (GUI.Button(pillRect, pill, _pillStyle))
-            {
-                _panelOpen = !_panelOpen;
-            }
-
-            bool guestInMenus = CoopHead.Plugin.Sync.SceneCoordinator.IsGuestWaitingInMenus;
-            if (CoopHead.Plugin.Sync.SceneCoordinator.IsWaitingForPartner || guestInMenus)
-            {
-                string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
-                GUIContent wait = new GUIContent(guestInMenus
-                    ? "Connected. " + partner + " (host) picks the save and starts the game."
-                    : "Waiting for " + partner + " to load...");
-                Vector2 size = _pillStyle.CalcSize(wait);
-                GUI.Box(new Rect((Screen.width - size.x) / 2f, Screen.height * 0.75f, size.x, size.y), wait, _pillStyle);
-            }
-
-            if (_panelOpen)
-            {
-                GUILayout.BeginArea(new Rect(Margin, pillRect.yMax + 4f, PanelWidth, Screen.height), GUIContent.none);
-                GUILayout.BeginVertical(_panelStyle);
-                DrawPanel(session);
-                GUILayout.EndVertical();
-                GUILayout.EndArea();
-            }
-        }
-
-        private string BuildStatusLine(CoopSessionManager session)
-        {
-            if (!string.IsNullOrEmpty(_flashMessage) && Time.unscaledTime < _flashUntil)
-            {
-                return "<color=#F0A83A>●</color> " + _flashMessage;
+                return "Offline";
             }
             if (session.IsActive)
             {
                 string partner = string.IsNullOrEmpty(session.PartnerName) ? "partner" : session.PartnerName;
-                return "<color=#3EC47D>●</color> " + partner + "  <color=#ACA2B8>" + session.PingMs + " ms</color>";
-            }
-            if (session.IsTransportConnected)
-            {
-                return "<color=#F2C14E>●</color> Connecting...";
+                string role = session.IsHost ? "HOST (P1)" : "GUEST (P2)";
+                string saveNote = (!session.IsHost && SaveSyncManager.Instance != null && !SaveSyncManager.Instance.HasReceivedHostSave)
+                    ? "\nWaiting for host's save..."
+                    : string.Empty;
+                return role + "  ·  Partner: " + partner + "  ·  " + session.PingMs + " ms" + saveNote;
             }
             if (session.HasOpenSession)
             {
                 return session.IsHost
-                    ? "<color=#F2C14E>●</color> Waiting for friend..."
-                    : "<color=#F2C14E>●</color> Joining...";
+                    ? "Hosting Steam lobby  ·  Waiting for friend to join..."
+                    : "Connecting to partner...";
             }
-            return "<color=#ACA2B8>● CoopHead  F9</color>";
+            return !string.IsNullOrEmpty(session.StatusMessage)
+                ? session.StatusMessage
+                : "Offline · Not connected to a partner";
         }
 
-        private void DrawPanel(CoopSessionManager session)
+        private List<NativeCoopModal.RowSpec> BuildQuickRows()
         {
-            if (session.IsActive)
+            var rows = new List<NativeCoopModal.RowSpec>();
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null)
             {
-                GUILayout.Label((session.IsHost ? "Host" : "Guest") + " · playing as " + session.LocalPlayerId, _mutedStyle);
-                if (!session.IsHost && SaveSyncManager.Instance != null && !SaveSyncManager.Instance.HasReceivedHostSave)
-                {
-                    GUILayout.Label("Waiting for the host's save...", _mutedStyle);
-                }
-            }
-            else if (!session.HasOpenSession && !string.IsNullOrEmpty(session.StatusMessage))
-            {
-                // Only surface errors / last disconnect reason; "waiting"/"joining" is already in the pill.
-                GUILayout.Label(session.StatusMessage, _mutedStyle);
+                rows.Add(new NativeCoopModal.RowSpec { Label = "BACK", OnAccept = () => _quickModal.Close(true) });
+                return rows;
             }
 
-            bool steamHost = session.IsHost && session.Transport == session.SteamTransport;
+            if (_enterCodeMode && !session.HasOpenSession)
+            {
+                AppendCodeEntryRows(rows, _quickModal, session, val => _joinLobbyInput = val, () => _enterCodeMode = false);
+                return rows;
+            }
+
+            AppendLobbyActionRows(
+                rows,
+                _quickModal,
+                session,
+                ref _confirmDisconnect,
+                () => _confirmDisconnect = true,
+                () => _confirmDisconnect = false,
+                onOpenJoinCode: () => _enterCodeMode = true,
+                includeGameplayActions: true);
+
             if (!session.HasOpenSession)
             {
-                if (GUILayout.Button("Host & invite friend", _buttonStyle))
+                AppendLocalTestRows(rows, session, _showAdvanced, () => _showAdvanced = !_showAdvanced);
+            }
+
+            rows.Add(new NativeCoopModal.RowSpec
+            {
+                Label = "CLOSE",
+                OnAccept = () => _quickModal.Close(true)
+            });
+            return rows;
+        }
+
+        internal static void AppendCodeEntryRows(
+            List<NativeCoopModal.RowSpec> rows,
+            NativeCoopModal modal,
+            CoopSessionManager session,
+            Action<string> onCodeChanged,
+            Action onDone)
+        {
+            Action submit = () =>
+            {
+                string code = (modal.InputBuffer ?? string.Empty).Trim();
+                onCodeChanged?.Invoke(code);
+                if (string.IsNullOrEmpty(code))
                 {
-                    HostAndInvite();
+                    modal.ShowNotice("Enter or paste a Steam lobby code first.");
+                    return;
+                }
+                onDone?.Invoke();
+                session.JoinSteamLobby(code);
+                modal.ShowNotice("Joining lobby " + code + "...");
+            };
+
+            rows.Add(new NativeCoopModal.RowSpec
+            {
+                Label = "CODE",
+                IsTextInput = true,
+                OnTextChanged = onCodeChanged,
+                OnAccept = submit
+            });
+            rows.Add(new NativeCoopModal.RowSpec
+            {
+                Label = "PASTE CODE FROM CLIPBOARD",
+                OnAccept = () =>
+                {
+                    modal.SetInputBuffer(GUIUtility.systemCopyBuffer);
+                    string pasted = modal.InputBuffer;
+                    onCodeChanged?.Invoke(pasted);
+                    modal.ShowNotice(string.IsNullOrEmpty(pasted) ? "Clipboard has no numeric lobby code." : "Pasted lobby code.");
+                }
+            });
+            rows.Add(new NativeCoopModal.RowSpec { Label = "JOIN LOBBY", OnAccept = submit });
+            rows.Add(new NativeCoopModal.RowSpec { Label = "BACK", OnAccept = () => onDone?.Invoke() });
+        }
+
+        internal static void AppendLobbyActionRows(
+            List<NativeCoopModal.RowSpec> rows,
+            NativeCoopModal modal,
+            CoopSessionManager session,
+            ref bool confirmDisconnect,
+            Action setConfirm,
+            Action clearConfirm,
+            Action onOpenJoinCode,
+            bool includeGameplayActions)
+        {
+            if (!session.HasOpenSession)
+            {
+                if (onOpenJoinCode != null)
+                {
+                    rows.Add(new NativeCoopModal.RowSpec
+                    {
+                        Label = "HOST & INVITE FRIEND",
+                        OnAccept = () =>
+                        {
+                            RequestHostAndInvite();
+                            modal.ShowNotice("Creating Steam lobby...");
+                        }
+                    });
+                    rows.Add(new NativeCoopModal.RowSpec
+                    {
+                        Label = "JOIN BY LOBBY CODE",
+                        OnAccept = onOpenJoinCode
+                    });
                 }
             }
             else
             {
-                if (steamHost && GUILayout.Button("Invite friend", _buttonStyle))
+                if (session.IsHost && session.Transport == session.SteamTransport)
                 {
-                    session.OpenSteamInviteOverlay();
+                    rows.Add(new NativeCoopModal.RowSpec
+                    {
+                        Label = "INVITE FRIEND",
+                        OnAccept = () => session.OpenSteamInviteOverlay()
+                    });
                 }
-                if (session.IsActive && Level.Current != null && GUILayout.Button("Unstick characters", _buttonStyle))
-                {
-                    CoopHead.Plugin.Sync.PlayerSyncController.Instance?.UnstickPlayersNow();
-                    Flash("Characters unstuck.");
-                }
-                if (session.IsActive && session.IsHost && GUILayout.Button("Resync save", _buttonStyle))
-                {
-                    SaveSyncManager.Instance?.SendFullSaveToGuest();
-                }
-                if (GUILayout.Button(session.IsTransportConnected ? "Disconnect" : "Cancel", _buttonStyle))
-                {
-                    session.Disconnect("Closed by user");
-                }
-            }
-
-            GUILayout.Space(4f);
-            _showAdvanced = GUILayout.Toggle(_showAdvanced, _showAdvanced ? " Advanced ▾" : " Advanced ▸", _mutedStyle);
-            if (_showAdvanced)
-            {
-                DrawAdvanced(session);
-            }
-        }
-
-        private void DrawAdvanced(CoopSessionManager session)
-        {
-            if (session.HasOpenSession)
-            {
                 string code = session.Transport != null ? session.Transport.LobbyCode : string.Empty;
                 if (!string.IsNullOrEmpty(code))
                 {
-                    GUILayout.BeginHorizontal();
-                    GUILayout.Label("Lobby " + code, _mutedStyle);
-                    if (GUILayout.Button("Copy", _buttonStyle, GUILayout.Width(50f)))
+                    rows.Add(new NativeCoopModal.RowSpec
                     {
-                        GUIUtility.systemCopyBuffer = code;
-                        Flash("Lobby code copied.");
-                    }
-                    GUILayout.EndHorizontal();
+                        Label = "COPY LOBBY CODE",
+                        ValueText = code,
+                        OnAccept = () =>
+                        {
+                            GUIUtility.systemCopyBuffer = code;
+                            modal.ShowNotice("Lobby code copied!");
+                            ShowFlash("Lobby code copied.");
+                        }
+                    });
                 }
-                return;
+                if (includeGameplayActions && session.IsActive && Level.Current != null)
+                {
+                    rows.Add(new NativeCoopModal.RowSpec
+                    {
+                        Label = "UNSTICK CHARACTERS",
+                        OnAccept = () =>
+                        {
+                            PlayerSyncController.Instance?.UnstickPlayersNow();
+                            modal.ShowNotice("Characters unstuck.");
+                            ShowFlash("Characters unstuck.");
+                        }
+                    });
+                }
+                if (includeGameplayActions && session.IsActive && session.IsHost)
+                {
+                    rows.Add(new NativeCoopModal.RowSpec
+                    {
+                        Label = "RESYNC SAVE TO PARTNER",
+                        OnAccept = () =>
+                        {
+                            SaveSyncManager.Instance?.SendFullSaveToGuest();
+                            modal.ShowNotice("Save sent to partner.");
+                            ShowFlash("Save resynced.");
+                        }
+                    });
+                }
             }
 
-            GUILayout.Label("Join with a lobby code:", _mutedStyle);
-            GUILayout.BeginHorizontal();
-            _joinLobbyInput = GUILayout.TextField(_joinLobbyInput, GUILayout.Width(170f));
-            if (GUILayout.Button("Join", _buttonStyle))
+            rows.Add(new NativeCoopModal.RowSpec
             {
-                session.JoinSteamLobby(_joinLobbyInput.Trim());
-            }
-            GUILayout.EndHorizontal();
+                Label = "HUD BADGE",
+                ValueText = "< " + NativeUiTheme.FormatHudBadgeMode(NativeUiTheme.HudBadgeMode) + " >",
+                OnAdjust = delta =>
+                {
+                    NativeUiTheme.CycleHudBadgeMode(delta);
+                    modal.ShowNotice("HUD badge: " + NativeUiTheme.FormatHudBadgeMode(NativeUiTheme.HudBadgeMode));
+                }
+            });
 
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Local UDP host", _buttonStyle))
+            if (session.HasOpenSession)
             {
-                session.StartLocalUdp(true);
+                bool armed = confirmDisconnect;
+                rows.Add(new NativeCoopModal.RowSpec
+                {
+                    Label = armed
+                        ? "CONFIRM DISCONNECT?"
+                        : (session.IsTransportConnected ? "DISCONNECT" : "CANCEL LOBBY"),
+                    OnAccept = () =>
+                    {
+                        if (session.IsActive && !armed)
+                        {
+                            setConfirm?.Invoke();
+                            modal.ShowNotice("Press again to end the session.");
+                            return;
+                        }
+                        clearConfirm?.Invoke();
+                        session.Disconnect("Closed by user");
+                    }
+                });
             }
-            if (GUILayout.Button("Local UDP join", _buttonStyle))
+        }
+
+        internal static void AppendLocalTestRows(
+            List<NativeCoopModal.RowSpec> rows,
+            CoopSessionManager session,
+            bool expanded,
+            Action toggleExpanded)
+        {
+            rows.Add(new NativeCoopModal.RowSpec
             {
-                session.StartLocalUdp(false);
+                Label = expanded ? "LOCAL TEST OPTIONS  ▾" : "LOCAL TEST OPTIONS  ▸",
+                OnAccept = toggleExpanded
+            });
+            if (expanded)
+            {
+                rows.Add(new NativeCoopModal.RowSpec { Label = "LOCAL UDP HOST", OnAccept = () => session.StartLocalUdp(true) });
+                rows.Add(new NativeCoopModal.RowSpec { Label = "LOCAL UDP JOIN", OnAccept = () => session.StartLocalUdp(false) });
             }
-            GUILayout.EndHorizontal();
         }
     }
 }

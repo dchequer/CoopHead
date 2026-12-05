@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -12,7 +13,7 @@ namespace CoopHead.Plugin.UI
 {
     /// <summary>
     /// Keeps players on the same CoopHead release even when the game is started without the launcher
-    /// (Steam "Join game" invites start Cuphead directly). Two cases show a window:
+    /// (Steam "Join game" invites start Cuphead directly). Two cases show a native vintage card:
     ///   1. At startup a newer release exists on GitHub  → Update now / Not now / Skip this version.
     ///   2. The partner runs a different release (handshake rejected) → who has to update, and Update now.
     /// "Update now" quits the game and runs the launcher with --update-and-launch (it records its path in
@@ -38,10 +39,9 @@ namespace CoopHead.Plugin.UI
         private string _otherVersion = string.Empty;
         private string _partnerName = string.Empty;
         private string _lobbyToRejoin = string.Empty;
-        private GUIStyle _textStyle;
-        private GUIStyle _buttonStyle;
+        private NativeCoopModal _modal;
 
-        /// <summary>True while the window is shown (the overlay keeps the mouse cursor visible).</summary>
+        /// <summary>True while the update card is shown.</summary>
         public static bool IsOpen => _instance != null && _instance._kind != Kind.None;
 
         private static string DataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoopHead");
@@ -51,6 +51,8 @@ namespace CoopHead.Plugin.UI
         private void Awake()
         {
             _instance = this;
+            _modal = gameObject.AddComponent<NativeCoopModal>();
+            _modal.Initialize(1300);
         }
 
         private void Start()
@@ -96,8 +98,7 @@ namespace CoopHead.Plugin.UI
                 CoopSessionManager.Instance?.Log?.LogInfo("CoopHead " + local + " installed, latest release " + latest + ".");
                 if (ModVersion.Compare(latest, local) > 0 && ReadSkippedVersion() != latest && _kind == Kind.None)
                 {
-                    _kind = Kind.NewRelease;
-                    _otherVersion = latest;
+                    OpenModal(Kind.NewRelease, latest, string.Empty, string.Empty);
                 }
             }
         }
@@ -120,7 +121,15 @@ namespace CoopHead.Plugin.UI
                     yield break;
                 }
 
-                string latest = ModVersion.FindNewestPublishedPluginVersion(req.downloadHandler.text ?? string.Empty);
+                string latest = string.Empty;
+                foreach (Match m in Regex.Matches(req.downloadHandler.text ?? string.Empty, "\"tag_name\"\\s*:\\s*\"v(\\d+\\.\\d+\\.\\d+)\""))
+                {
+                    string v = m.Groups[1].Value;
+                    if (latest.Length == 0 || ModVersion.Compare(v, latest) > 0)
+                    {
+                        latest = v;
+                    }
+                }
                 if (latest.Length == 0)
                 {
                     yield break;
@@ -130,81 +139,91 @@ namespace CoopHead.Plugin.UI
                 CoopSessionManager.Instance?.Log?.LogInfo("CoopHead " + local + " installed, latest release (beta channel) " + latest + ".");
                 if (ModVersion.Compare(latest, local) > 0 && ReadSkippedVersion() != latest && _kind == Kind.None)
                 {
-                    _kind = Kind.NewRelease;
-                    _otherVersion = latest;
+                    OpenModal(Kind.NewRelease, latest, string.Empty, string.Empty);
                 }
             }
         }
 
         private void OnModVersionMismatch(string partnerName, string partnerVersion, string lobby)
         {
-            _partnerName = string.IsNullOrEmpty(partnerName) ? "Your friend" : partnerName;
-            _otherVersion = partnerVersion ?? string.Empty;
-            _lobbyToRejoin = lobby ?? string.Empty;
-            _kind = ModVersion.Compare(partnerVersion, CoopSessionManager.LocalModVersion) > 0 ? Kind.PartnerNewer : Kind.PartnerOlder;
+            Kind kind = ModVersion.Compare(partnerVersion, CoopSessionManager.LocalModVersion) > 0
+                ? Kind.PartnerNewer
+                : Kind.PartnerOlder;
+            OpenModal(kind, partnerVersion ?? string.Empty, string.IsNullOrEmpty(partnerName) ? "Your friend" : partnerName, lobby ?? string.Empty);
         }
 
-        private void OnGUI()
+        private void OpenModal(Kind kind, string otherVersion, string partnerName, string lobby)
         {
-            if (_kind == Kind.None)
-            {
-                return;
-            }
-            if (_textStyle == null)
-            {
-                _textStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, wordWrap = true, richText = true };
-                _buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 14, fixedHeight = 32f };
-            }
+            _kind = kind;
+            _otherVersion = otherVersion;
+            _partnerName = partnerName;
+            _lobbyToRejoin = lobby;
 
-            GUI.depth = -1000;
-            float w = Mathf.Min(520f, Screen.width - 40f);
-            Rect rect = new Rect((Screen.width - w) / 2f, Screen.height * 0.3f, w, 210f);
-            GUI.ModalWindow(0x0C00F, rect, DrawWindow, "CoopHead update");
+            _modal.Open(
+                "COOPHEAD UPDATE",
+                BuildMessage,
+                BuildRows,
+                () => "ENTER / A: SELECT     ESC / B: DISMISS",
+                onClose: () => _kind = Kind.None,
+                width: 580f);
         }
 
-        private void DrawWindow(int id)
+        private string BuildMessage()
         {
             string local = CoopSessionManager.LocalModVersion;
-            GUILayout.Space(6f);
             switch (_kind)
             {
                 case Kind.NewRelease:
-                    GUILayout.Label("CoopHead <b>" + _otherVersion + "</b> is available (you have " + local + ").\n"
-                        + "Online co-op only works when both players run the same version.", _textStyle);
-                    break;
+                    return "CoopHead <b>" + _otherVersion + "</b> is available (you have " + local + ").\n"
+                        + "Online co-op requires both players to run the same release.";
                 case Kind.PartnerNewer:
-                    GUILayout.Label(_partnerName + " has CoopHead <b>" + _otherVersion + "</b>, you have " + local + ".\n"
-                        + "Update to play together.", _textStyle);
-                    break;
+                    return _partnerName + " has CoopHead <b>" + _otherVersion + "</b> (you have " + local + ").\n"
+                        + "Update now to play together.";
                 case Kind.PartnerOlder:
-                    GUILayout.Label(_partnerName + " has an older CoopHead (" + _otherVersion + "), you have <b>" + local + "</b>.\n"
-                        + "Ask them to update from the CoopHead launcher, then invite them again.", _textStyle);
-                    break;
+                    return _partnerName + " has an older CoopHead (" + _otherVersion + ", you have <b>" + local + "</b>).\n"
+                        + "Ask them to update from the CoopHead launcher, then invite again.";
+                default:
+                    return string.Empty;
             }
-            GUILayout.FlexibleSpace();
+        }
 
-            GUILayout.BeginHorizontal();
+        private List<NativeCoopModal.RowSpec> BuildRows()
+        {
+            var rows = new List<NativeCoopModal.RowSpec>();
             if (_kind != Kind.PartnerOlder)
             {
-                if (GUILayout.Button(HasLauncher() ? "Update now" : "Download update", _buttonStyle))
+                rows.Add(new NativeCoopModal.RowSpec
                 {
-                    UpdateNow();
-                }
-                if (GUILayout.Button("Not now", _buttonStyle))
+                    Label = HasLauncher() ? "UPDATE NOW" : "DOWNLOAD UPDATE",
+                    OnAccept = UpdateNow
+                });
+                rows.Add(new NativeCoopModal.RowSpec
                 {
-                    _kind = Kind.None;
-                }
-                if (_kind == Kind.NewRelease && GUILayout.Button("Skip this version", _buttonStyle))
+                    Label = "NOT NOW",
+                    OnAccept = () => _modal.Close(true)
+                });
+                if (_kind == Kind.NewRelease)
                 {
-                    WriteSkippedVersion(_otherVersion);
-                    _kind = Kind.None;
+                    rows.Add(new NativeCoopModal.RowSpec
+                    {
+                        Label = "SKIP THIS VERSION",
+                        OnAccept = () =>
+                        {
+                            WriteSkippedVersion(_otherVersion);
+                            _modal.Close(true);
+                        }
+                    });
                 }
             }
-            else if (GUILayout.Button("OK", _buttonStyle))
+            else
             {
-                _kind = Kind.None;
+                rows.Add(new NativeCoopModal.RowSpec
+                {
+                    Label = "OK",
+                    OnAccept = () => _modal.Close(true)
+                });
             }
-            GUILayout.EndHorizontal();
+            return rows;
         }
 
         private static bool HasLauncher()
@@ -230,9 +249,8 @@ namespace CoopHead.Plugin.UI
             string launcher = ReadLauncherPath();
             if (string.IsNullOrEmpty(launcher) || !File.Exists(launcher))
             {
-                // Older launchers don't record their path: send people to the download page instead.
                 Application.OpenURL(ReleasesUrl);
-                _kind = Kind.None;
+                _modal.Close(true);
                 return;
             }
 
@@ -240,7 +258,6 @@ namespace CoopHead.Plugin.UI
             string lobby = !string.IsNullOrEmpty(_lobbyToRejoin) ? _lobbyToRejoin : CoopSessionManager.Instance?.LastJoinedLobbyCode;
             if (!string.IsNullOrEmpty(lobby))
             {
-                // The restarted game picks this up (CoopSessionManager) and rejoins the invite's lobby.
                 CoopSessionManager.WritePendingLobby(lobby);
                 args += " --connect-lobby " + lobby;
             }
@@ -252,9 +269,9 @@ namespace CoopHead.Plugin.UI
             }
             catch (Exception ex)
             {
-                CoopSessionManager.Instance?.Log?.LogWarning("Could not start the launcher: " + ex.Message);
+                CoopSessionManager.Instance?.Log?.LogWarning("Could not start the launcher for update (" + ex.Message + "); opening browser.");
                 Application.OpenURL(ReleasesUrl);
-                _kind = Kind.None;
+                _modal.Close(true);
             }
         }
 
@@ -275,11 +292,10 @@ namespace CoopHead.Plugin.UI
             try
             {
                 Directory.CreateDirectory(DataDir);
-                File.WriteAllText(SkipVersionFile, version);
+                File.WriteAllText(SkipVersionFile, version ?? string.Empty);
             }
-            catch (Exception ex)
+            catch
             {
-                CoopSessionManager.Instance?.Log?.LogWarning("Could not save skipped version: " + ex.Message);
             }
         }
     }
