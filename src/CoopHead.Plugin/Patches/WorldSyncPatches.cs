@@ -131,6 +131,31 @@ namespace CoopHead.Plugin.Patches
             }
             return false;
         }
+
+        // 3-arg FadeSFXVolume/FadeSFXVolumeLinear delegate to the 4-arg overloads with startVolume = -1.
+        private static bool HandleFadeSfx(WorldSfxOp op, string key, float startVolume, float endVolume, float time)
+        {
+            if (!ShouldInterceptWorldAudio(key))
+            {
+                return true;
+            }
+            if (CoopSessionManager.Instance.IsHost)
+            {
+                WorldSyncController.Instance?.HostEmitSfxFade(op, key, startVolume, endVolume, time);
+                return true;
+            }
+            return false;
+        }
+
+        [HarmonyPatch("FadeSFXVolume", new[] { typeof(string), typeof(float), typeof(float), typeof(float) })]
+        [HarmonyPrefix]
+        private static bool FadeSFXVolume_Prefix(string key, float startVolume, float endVolume, float time)
+            => HandleFadeSfx(WorldSfxOp.FadeSfxVolume, key, startVolume, endVolume, time);
+
+        [HarmonyPatch("FadeSFXVolumeLinear", new[] { typeof(string), typeof(float), typeof(float), typeof(float) })]
+        [HarmonyPrefix]
+        private static bool FadeSFXVolumeLinear_Prefix(string key, float startVolume, float endVolume, float time)
+            => HandleFadeSfx(WorldSfxOp.FadeSfxVolumeLinear, key, startVolume, endVolume, time);
     }
 
     [HarmonyPatch(typeof(Effect))]

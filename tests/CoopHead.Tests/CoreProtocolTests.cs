@@ -197,7 +197,7 @@ namespace CoopHead.Tests
             Assert.Equal(35, (byte)PacketType.ParryHit);
 
             // v11 keeps existing IDs, renames 22/29 to SceneReady/SceneGo, and adds WorldSfx..CameraState (50-53).
-            Assert.Equal(12, CoopProtocol.Version);
+            Assert.Equal(13, CoopProtocol.Version);
             Assert.Equal(16, (byte)PacketType.WorldTriggerRequest);
             Assert.Equal(22, (byte)PacketType.SceneReady);
             Assert.Equal(29, (byte)PacketType.SceneGo);
@@ -278,6 +278,60 @@ namespace CoopHead.Tests
             Assert.Equal("PinkSlimeOrb", reader.ReadString());
             Assert.Equal(120.5f, reader.ReadSingle());
             Assert.Equal(-42.0f, reader.ReadSingle());
+        }
+
+        [Fact]
+        public void WorldWire_RoundTrips_SfxFadeAndNonFadeMessages()
+        {
+            var play = new CoopHead.Core.Sync.WorldSfxMessage
+            {
+                Op = WorldSfxOp.PlayLoop,
+                Key = "flower_boomerang_1",
+                IntArg = 0
+            };
+            var fade = new CoopHead.Core.Sync.WorldSfxMessage
+            {
+                Op = WorldSfxOp.FadeSfxVolume,
+                Key = "flower_boomerang_1",
+                FloatA = -1f,
+                FloatB = 0f,
+                FloatC = 3f
+            };
+            var fadeLinear = new CoopHead.Core.Sync.WorldSfxMessage
+            {
+                Op = WorldSfxOp.FadeSfxVolumeLinear,
+                Key = "custom_loop",
+                FloatA = 0.8f,
+                FloatB = 0.1f,
+                FloatC = 1.5f
+            };
+
+            var w = new PacketWriter(64);
+            CoopHead.Core.Sync.WorldWire.WriteSfx(w, play);
+            CoopHead.Core.Sync.WorldWire.WriteSfx(w, fade);
+            CoopHead.Core.Sync.WorldWire.WriteSfx(w, fadeLinear);
+
+            byte[] raw = w.ToArray();
+            var r = new PacketReader(raw, 0, raw.Length);
+
+            var outPlay = CoopHead.Core.Sync.WorldWire.ReadSfx(r);
+            Assert.Equal(WorldSfxOp.PlayLoop, outPlay.Op);
+            Assert.Equal("flower_boomerang_1", outPlay.Key);
+
+            var outFade = CoopHead.Core.Sync.WorldWire.ReadSfx(r);
+            Assert.Equal(WorldSfxOp.FadeSfxVolume, outFade.Op);
+            Assert.Equal("flower_boomerang_1", outFade.Key);
+            Assert.Equal(-1f, outFade.FloatA);
+            Assert.Equal(0f, outFade.FloatB);
+            Assert.Equal(3f, outFade.FloatC);
+
+            var outLinear = CoopHead.Core.Sync.WorldWire.ReadSfx(r);
+            Assert.Equal(WorldSfxOp.FadeSfxVolumeLinear, outLinear.Op);
+            Assert.Equal("custom_loop", outLinear.Key);
+            Assert.Equal(0.8f, outLinear.FloatA);
+            Assert.Equal(0.1f, outLinear.FloatB);
+            Assert.Equal(1.5f, outLinear.FloatC);
+            Assert.Equal(0, r.Remaining);
         }
     }
 }
