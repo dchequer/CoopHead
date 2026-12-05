@@ -45,14 +45,6 @@ namespace CoopHead.Plugin.Sync
 
         public static readonly HitLookupStats HitLookups = new HitLookupStats();
 
-        /// <summary>Guest: host targets in order, fenced by transition and boss phase (docs/SYNC_CONTRACT.md 5.2).</summary>
-        public static readonly BossTargetQueue TargetQueue = new BossTargetQueue();
-
-        /// <summary>Host: targets sent this level. Guest: host targets its boss actually used.</summary>
-        public static int TargetsSentOrUsed { get; private set; }
-
-        private uint _nextTargetSeq;
-
         public void Initialize(CoopSessionManager session)
         {
             Instance = this;
@@ -61,7 +53,6 @@ namespace CoopHead.Plugin.Sync
             _session.RegisterHandler(PacketType.AuthoritativeReceiverHit, OnAuthoritativeReceiverHit);
             _session.RegisterHandler(PacketType.BossHealthSync, OnBossHealthSync);
             _session.RegisterHandler(PacketType.BossPhaseSync, OnBossPhaseSync);
-            _session.RegisterHandler(PacketType.BossTargetSelected, OnBossTargetSelected);
             _session.RegisterHandler(PacketType.ObjectParried, OnObjectParried);
             _session.RegisterHandler(PacketType.LevelOutcome, OnLevelOutcome);
         }
@@ -77,9 +68,6 @@ namespace CoopHead.Plugin.Sync
             _lastSentBossState = -1;
             _nextBossHealthSyncTime = 0f;
             HitLookups.ByNetId = HitLookups.Exact = HitLookups.ByKey = HitLookups.Fallback = HitLookups.Missed = 0;
-            TargetQueue.Reset(_session != null ? _session.Fence.Current : 0);
-            TargetsSentOrUsed = 0;
-            _nextTargetSeq = 0;
         }
 
         private void Update()
@@ -216,9 +204,6 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
-            int nextSeed = UnityEngine.Random.Range(int.MinValue, int.MaxValue);
-            UnityEngine.Random.InitState(nextSeed);
-
             bool hasBossProps = TryGetBossProps(out object _, out BossPropsDescriptor _, out int stateIndex, out float currentHealth);
             if (hasBossProps)
             {
@@ -226,8 +211,7 @@ namespace CoopHead.Plugin.Sync
                 _lastSentBossHealth = currentHealth;
             }
 
-            PacketWriter w = new PacketWriter(20);
-            w.WriteInt32(nextSeed);
+            PacketWriter w = new PacketWriter(16);
             w.WriteBool(hasBossProps);
             if (hasBossProps)
             {
@@ -235,21 +219,6 @@ namespace CoopHead.Plugin.Sync
                 w.WriteSingle(currentHealth);
             }
             _session.Send(PacketType.BossPhaseSync, w, SendMode.Reliable);
-        }
-
-        public void BroadcastTargetSelection(PlayerId targetId)
-        {
-            if (_session == null || !_session.IsActive || !_session.IsHost)
-            {
-                return;
-            }
-            int stateIndex = TryGetBossState(out int s, out float _) ? s : 0;
-            PacketWriter w = new PacketWriter(12);
-            w.WriteInt32(stateIndex);
-            w.WriteUInt32(++_nextTargetSeq);
-            w.WriteByte((byte)targetId);
-            _session.Send(PacketType.BossTargetSelected, w, SendMode.Reliable);
-            TargetsSentOrUsed++;
         }
 
         public void BroadcastObjectParried(string key, Vector2 pos, PlayerId parrier)
@@ -344,9 +313,6 @@ namespace CoopHead.Plugin.Sync
 
         private void OnBossPhaseSync(PacketReader reader)
         {
-            int nextSeed = reader.ReadInt32();
-            UnityEngine.Random.InitState(nextSeed);
-
             bool hasBossProps = reader.ReadBool();
             int hostStateIndex = hasBossProps ? reader.ReadInt32() : 0;
             float hostHealth = hasBossProps ? reader.ReadSingle() : 0f;
@@ -547,7 +513,7 @@ namespace CoopHead.Plugin.Sync
         private static DamageReceiver ResolveByNetId(uint netId, string key)
         {
             EntityTracker tracker = EntityTracker.Instance;
-            if (netId == 0 || tracker == null || !tracker.Registry.TryGet(netId, out AbstractCollidableObject entity) || entity == null)
+            if (netId == 0 || tracker == null || !tracker.Registry.TryGet(netId, out AbstractMonoBehaviour entity) || entity == null)
             {
                 return null;
             }
@@ -597,40 +563,6 @@ namespace CoopHead.Plugin.Sync
             return best;
         }
 
-        private void OnBossTargetSelected(PacketReader reader)
-        {
-            int stateIndex = reader.ReadInt32();
-            uint seq = reader.ReadUInt32();
-            byte target = reader.ReadByte();
-            if (!_session.IsHost)
-            {
-                // The router already dropped targets from other transitions; the queue checks again on use.
-                TargetQueue.Enqueue(_session.Fence.Current, stateIndex, seq, target);
-            }
-        }
-
-        /// <summary>
-        /// Guest: the host's next target for the boss phase the guest is in. Until 5c puppets the guest's boss
-        /// this keeps its attacks aimed like the host's; after that it's only a diagnostic (F10 "Boss targets").
-        /// </summary>
-        public static bool ConsumeTargetOverride(out PlayerId targetId)
-        {
-            targetId = PlayerId.PlayerOne;
-            CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null)
-            {
-                return false;
-            }
-            int stateIndex = TryGetBossState(out int s, out float _) ? s : 0;
-            if (TargetQueue.TryDequeue(session.Fence.Current, stateIndex, out byte target))
-            {
-                targetId = (PlayerId)target;
-                TargetsSentOrUsed++;
-                return true;
-            }
-            return false;
-        }
-
         private void OnObjectParried(PacketReader reader)
         {
             string key = reader.ReadString();
@@ -653,6 +585,10 @@ namespace CoopHead.Plugin.Sync
                 AbstractLevelEntity e = entities[i];
                 if (e == null || !e.canParry) continue;
                 float d = ((Vector2)e.transform.position - pos).sqrMagnitude;
+                if (!string.IsNullOrEmpty(key) && e.name == key)
+                {
+                    d *= 0.25f;
+                }
                 if (d < bestDist)
                 {
                     bestDist = d;

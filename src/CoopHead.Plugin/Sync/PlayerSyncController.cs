@@ -56,6 +56,10 @@ namespace CoopHead.Plugin.Sync
         {
             if (effect != null)
             {
+                if (_activeDeathEffects.TryGetValue(id, out PlayerDeathEffect existing) && existing != null && existing != effect)
+                {
+                    _session?.Log?.LogWarning("Duplicate PlayerDeathEffect registered for " + id + " (replacing previous live effect).");
+                }
                 _activeDeathEffects[id] = effect;
             }
         }
@@ -540,6 +544,11 @@ namespace CoopHead.Plugin.Sync
             {
                 _remoteState.ParryEnded();
             }
+            // Plane supers have no EndSuper() method; clear the Super override once the weapon manager leaves Super.
+            if (_remoteState.ActiveOverride == RemoteOverride.Super && remote is PlanePlayerController planeRemote && !IsPlaneSuperActive(planeRemote))
+            {
+                _remoteState.SuperEnded();
+            }
 
             remote.transform.position = new Vector3(snap.PosX, snap.PosY, remote.transform.position.z);
 
@@ -756,6 +765,20 @@ namespace CoopHead.Plugin.Sync
                 return pc.parryController.State == PlanePlayerParryController.ParryState.Parrying;
             }
             return false;
+        }
+
+        private static bool IsPlaneSuperActive(PlanePlayerController pc)
+        {
+            if (pc == null)
+            {
+                return false;
+            }
+            if (pc.weaponManager != null && pc.weaponManager.states != null
+                && pc.weaponManager.states.super != PlanePlayerWeaponManager.States.Super.Ready)
+            {
+                return true;
+            }
+            return pc.stats != null && pc.stats.State == PlayerStatsManager.PlayerState.Super;
         }
 
         private void SyncAnimator(Animator anim, int stateHash, float normalizedTime)
@@ -1034,7 +1057,7 @@ namespace CoopHead.Plugin.Sync
                     // already gone here, the partner's parry still stands on their screen.
                     AbstractProjectile proj = null;
                     EntityTracker tracker = EntityTracker.Instance;
-                    if (targetNetId != 0 && tracker != null && tracker.Registry.TryGet(targetNetId, out AbstractCollidableObject entity))
+                    if (targetNetId != 0 && tracker != null && tracker.Registry.TryGet(targetNetId, out AbstractMonoBehaviour entity))
                     {
                         proj = entity as AbstractProjectile;
                     }
@@ -1259,7 +1282,7 @@ namespace CoopHead.Plugin.Sync
         }
 
         private static AbstractProjectile FindClosestParryableProjectile(string nameHint, Vector2 pos)
-            => FindClosestComponent<AbstractProjectile>(nameHint, pos, 90000f, p => p.CanParry && !(EntityTracker.Instance != null && EntityTracker.Instance.IsInert(p)));
+            => FindClosestComponent<AbstractProjectile>(nameHint, pos, 90000f, p => p.CanParry && !(EntityTracker.Instance != null && EntityTracker.Instance.IsSuppressed(p)));
 
         private static ParrySwitch FindClosestParrySwitch(string nameHint, Vector2 pos)
             => FindClosestComponent<ParrySwitch>(nameHint, pos, 40000f, s => s.enabled && s.IsParryable && !(s is PlayerDeathParrySwitch));
@@ -1274,6 +1297,11 @@ namespace CoopHead.Plugin.Sync
             int deaths = reader.ReadInt32();
             float x = reader.ReadSingle();
             float y = reader.ReadSingle();
+
+            if (id != _session.RemotePlayerId)
+            {
+                return;
+            }
 
             AbstractPlayerController remote = PlayerManager.GetPlayer(id);
             if (remote == null || remote.stats == null)
@@ -1462,6 +1490,7 @@ namespace CoopHead.Plugin.Sync
                     GameAccess.LevelPlayerOnChaliceRevive?.Invoke(lc.motor, null);
                 }
             }
+            GameAccess.PlayerIsReviving?.SetValue(player, false);
             _activeDeathEffects.Remove(player.id);
         }
 

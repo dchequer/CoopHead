@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using CoopHead.Core.Net;
 using CoopHead.Core.Sync;
+using CoopHead.Plugin.Patches;
 using CoopHead.Plugin.Session;
 using HarmonyLib;
 using UnityEngine;
@@ -9,21 +11,15 @@ using UnityEngine;
 namespace CoopHead.Plugin.Sync
 {
     /// <summary>
-    /// Phase 5c, puppet mode (docs/SYNC_CONTRACT.md D4, D6–D9, D11, D13).
+    /// Thin-Guest entity replication (docs/SYNC_CONTRACT.md section 4).
     ///
-    /// Host: every Spawned entity is announced with EntitySpawnDestroy (Spawn, then Destroy) and its state is
-    /// streamed in EntityStateBatch at 20 Hz together with the boss/enemy bodies (Scene and Boss ids that are
-    /// AbstractLevelEntity).
+    /// Host: every Spawned entity (new instantiations, mid-fight boss bodies, and ObjectPool spawns) is
+    /// announced with EntitySpawnDestroy and streamed in EntityStateBatch at 20 Hz together with Scene
+    /// AbstractLevelEntity states (Active, ColliderEnabled, CanHurt, Transform, Animator).
     ///
-    /// Guest:
-    /// - Its own spawns are created by its puppet scripts as usual but made inert (no renderer, no collider),
-    ///   so coroutines that keep references don't break and their SFX/VFX still play (D9).
-    /// - Each host spawn becomes a mirror: the real prefab with live scripts (D13), registered under the host's
-    ///   id. The mirror hurts the guest and can be parried on the guest's own screen (D7, D8); its position
-    ///   follows the host (extrapolated for hazards, smoothed for bodies, D6), also during the guest's own
-    ///   hit-stop (D11). It ends when the host says so, or when it dies on the guest's screen.
-    /// - GuestHazardHit tells the host which hazard hit the guest; the host replays that collision against the
-    ///   guest's proxy (whose damage is ignored there), so the hazard does what it would do on contact.
+    /// Guest: mirrors keep only Animator, Renderer, Collider2D, DamageReceiver, and Thin-Guest hazard/parry
+    /// hooks (AI scripts do not run). Positions follow Host using unscaled time, and CanHurt drives
+    /// PlayerTwo hazard damage without relying on disabled enemy/projectile Update loops.
     /// </summary>
     public sealed class EntityReplicator : MonoBehaviour
     {
@@ -40,57 +36,61 @@ namespace CoopHead.Plugin.Sync
             public bool IsBody;
         }
 
-        private sealed class InertEntry
-        {
-            public GameObject Go;
-            public Collider2D[] Colliders;
-            public Renderer[] Renderers;
-        }
-
         private struct HostSample
         {
             public Vector2 Pos;
             public float Time;
         }
 
-        private static readonly System.Reflection.MethodInfo OnCollisionPlayerMethod =
+        private sealed class ChildTrack
+        {
+            public Transform Transform;
+            public SpriteRenderer Sprite;
+            public bool BaseActive;
+            public bool BaseFlipX;
+            public bool BaseFlipY;
+            public bool BaseHidden;
+            public float BasePosX;
+            public float BasePosY;
+            public float BaseRotZ;
+            public float BaseScaleX;
+            public float BaseScaleY;
+            public bool Dirty;
+        }
+
+        private static readonly MethodInfo OnCollisionPlayerMethod =
             AccessTools.Method(typeof(AbstractCollidableObject), "OnCollisionPlayer");
-        private static readonly System.Reflection.FieldInfo EntityCanParryField =
+        private static readonly FieldInfo EntityCanParryField =
             AccessTools.Field(typeof(AbstractLevelEntity), "_canParry");
+        private static readonly Dictionary<Type, FieldInfo[]> DamageDealerFieldsCache = new Dictionary<Type, FieldInfo[]>();
+        private static readonly Dictionary<Type, bool> NoOpOnCollisionPlayerCache = new Dictionary<Type, bool>();
 
         private readonly Dictionary<uint, Target> _targets = new Dictionary<uint, Target>();
         private readonly Dictionary<uint, HostSample> _hostSamples = new Dictionary<uint, HostSample>();
+        private readonly Dictionary<uint, bool> _lastSentSceneActive = new Dictionary<uint, bool>();
         private readonly Dictionary<uint, Animator> _animators = new Dictionary<uint, Animator>();
+        private readonly Dictionary<uint, SpriteRenderer> _spriteRenderers = new Dictionary<uint, SpriteRenderer>();
+        private readonly Dictionary<uint, Collider2D[]> _colliders = new Dictionary<uint, Collider2D[]>();
+        private readonly Dictionary<uint, ChildTrack[]> _childTracks = new Dictionary<uint, ChildTrack[]>();
+        private readonly Dictionary<uint, bool> _canHurt = new Dictionary<uint, bool>();
         private readonly List<EntitySpawn> _pendingSpawns = new List<EntitySpawn>();
-        private readonly List<InertEntry> _inert = new List<InertEntry>();
-        private readonly HashSet<GameObject> _mirrorObjects = new HashSet<GameObject>();
-        private readonly Dictionary<string, AbstractCollidableObject> _prefabs = new Dictionary<string, AbstractCollidableObject>();
+        private readonly Dictionary<string, AbstractMonoBehaviour> _prefabs = new Dictionary<string, AbstractMonoBehaviour>();
         private readonly HashSet<string> _prefabMissesLogged = new HashSet<string>();
         private readonly List<EntityState> _batch = new List<EntityState>();
         private readonly List<EntityState> _received = new List<EntityState>();
         private readonly Dictionary<uint, float> _hazardHitSentAt = new Dictionary<uint, float>();
         private readonly List<uint> _scratchIds = new List<uint>();
-        private readonly HashSet<uint> _deadMirrors = new HashSet<uint>();
 
         private CoopSessionManager _session;
         private float _nextBatch;
         private bool _prefabsScanned;
 
         public static EntityReplicator Instance { get; private set; }
-
-        /// <summary>True while this PC instantiates a mirror: EntityTracker must not treat it as a local spawn.</summary>
         public static bool CreatingMirror { get; private set; }
-
-        /// <summary>Set by the checkCollision patch while a registered entity runs its collision code.</summary>
-        public static AbstractCollidableObject CollidingEntity { get; set; }
-
-        /// <summary>Host: replaying a GuestHazardHit, the only time a spawn may react to the guest's proxy.</summary>
+        public static AbstractMonoBehaviour CollidingEntity { get; set; }
         public static bool ReplayingGuestHit { get; private set; }
 
-        // F10 counters (per level)
         public int MirrorMisses { get; private set; }
-        public int InertLive => _inert.Count;
-        public int InertTotal { get; private set; }
         public int GuestHazardHits { get; private set; }
 
         public void Initialize(CoopSessionManager session)
@@ -102,32 +102,29 @@ namespace CoopHead.Plugin.Sync
             _session.RegisterHandler(PacketType.GuestHazardHit, OnGuestHazardHit);
         }
 
-        private static EntityRegistry<AbstractCollidableObject> Registry => EntityTracker.Instance?.Registry;
-
+        private static EntityRegistry<AbstractMonoBehaviour> Registry => EntityTracker.Instance?.Registry;
         private bool IsGuest => _session != null && _session.IsActive && !_session.IsHost;
-
-        public bool IsMirror(AbstractCollidableObject c) => c != null && _mirrorObjects.Contains(c.gameObject);
 
         public void ResetLevel()
         {
             _targets.Clear();
             _hostSamples.Clear();
+            _lastSentSceneActive.Clear();
             _animators.Clear();
+            _spriteRenderers.Clear();
+            _colliders.Clear();
+            _childTracks.Clear();
+            _canHurt.Clear();
             _pendingSpawns.Clear();
-            _inert.Clear();
-            _mirrorObjects.Clear();
             _prefabs.Clear();
             _prefabMissesLogged.Clear();
             _hazardHitSentAt.Clear();
-            _deadMirrors.Clear();
             _prefabsScanned = false;
             MirrorMisses = 0;
-            InertTotal = 0;
             GuestHazardHits = 0;
             CollidingEntity = null;
         }
 
-        /// <summary>Level.Start on this PC: spawns the host announced while this PC was still loading.</summary>
         public void OnLevelStarted()
         {
             if (!IsGuest || _pendingSpawns.Count == 0)
@@ -144,9 +141,26 @@ namespace CoopHead.Plugin.Sync
 
         // ---------------- Host ----------------
 
-        public void HostSpawned(uint netId, AbstractCollidableObject c, string prefabKey)
+        public void HostSpawned(uint netId, AbstractMonoBehaviour c, string prefabKey)
         {
             Transform t = c.transform;
+            EntitySpawnFlags flags = IsParryable(c) ? EntitySpawnFlags.Parryable : EntitySpawnFlags.None;
+            if (HasEnabledCollider(netId, c))
+            {
+                flags |= EntitySpawnFlags.ColliderEnabled;
+            }
+            if (CanDamagePlayer(netId, c))
+            {
+                flags |= EntitySpawnFlags.CanHurt;
+            }
+            SpriteRenderer sr = SpriteRendererOf(netId, c);
+            if (sr != null)
+            {
+                if (sr.flipX) flags |= EntitySpawnFlags.FlipX;
+                if (sr.flipY) flags |= EntitySpawnFlags.FlipY;
+                if (!sr.enabled) flags |= EntitySpawnFlags.SpriteHidden;
+            }
+            ChildTracksOf(netId, c);
             EntitySpawn spawn = new EntitySpawn
             {
                 NetId = netId,
@@ -156,12 +170,10 @@ namespace CoopHead.Plugin.Sync
                 RotZ = t.eulerAngles.z,
                 ScaleX = t.localScale.x,
                 ScaleY = t.localScale.y,
-                Flags = IsParryable(c) ? EntitySpawnFlags.Parryable : EntitySpawnFlags.None
+                Flags = flags
             };
             if (c is AbstractProjectile proj)
             {
-                // Create(...) usually sets these on the instance (e.g. DamagesType.OnlyPlayer()); the bare
-                // prefab the guest instantiates doesn't have them.
                 spawn.Flags |= EntitySpawnFlags.HasProjectileMasks;
                 spawn.DamageMask = ProjectileMasks.Damage(proj.DamagesType);
                 spawn.CollisionDeathMask = ProjectileMasks.CollisionDeath(proj.CollisionDeath);
@@ -172,7 +184,7 @@ namespace CoopHead.Plugin.Sync
             _hostSamples[netId] = new HostSample { Pos = t.position, Time = Time.time };
         }
 
-        private static bool IsParryable(AbstractCollidableObject c)
+        private static bool IsParryable(AbstractMonoBehaviour c)
         {
             return (c is AbstractProjectile p && p.CanParry) || (c is AbstractLevelEntity e && e.canParry);
         }
@@ -185,43 +197,263 @@ namespace CoopHead.Plugin.Sync
             }
             _hostSamples.Remove(netId);
             _animators.Remove(netId);
+            _spriteRenderers.Remove(netId);
+            _colliders.Remove(netId);
+            _childTracks.Remove(netId);
+            _lastSentSceneActive.Remove(netId);
             PacketWriter w = new PacketWriter(8);
             EntityWire.WriteDestroy(w, netId);
             _session.Send(PacketType.EntitySpawnDestroy, w, SendMode.Reliable);
         }
 
+        private SpriteRenderer SpriteRendererOf(uint netId, AbstractMonoBehaviour c)
+        {
+            if (!_spriteRenderers.TryGetValue(netId, out SpriteRenderer sr) || sr == null)
+            {
+                sr = c.GetComponent<SpriteRenderer>();
+                _spriteRenderers[netId] = sr;
+            }
+            return sr;
+        }
+
+        private ChildTrack[] ChildTracksOf(uint netId, AbstractMonoBehaviour c)
+        {
+            if (_childTracks.TryGetValue(netId, out ChildTrack[] existing))
+            {
+                return existing;
+            }
+            var list = new List<ChildTrack>();
+            CollectChildTracks(c.transform, c.transform, list);
+            ChildTrack[] arr = list.ToArray();
+            _childTracks[netId] = arr;
+            return arr;
+        }
+
+        private static void CollectChildTracks(Transform root, Transform current, List<ChildTrack> list)
+        {
+            for (int i = 0; i < current.childCount && list.Count < 64; i++)
+            {
+                Transform ch = current.GetChild(i);
+                if (ch != null && ch != root)
+                {
+                    SpriteRenderer sr = ch.GetComponent<SpriteRenderer>();
+                    if (ch.GetComponent<Renderer>() != null)
+                    {
+                        Vector3 lp = ch.localPosition;
+                        Vector3 ls = ch.localScale;
+                        list.Add(new ChildTrack
+                        {
+                            Transform = ch,
+                            Sprite = sr,
+                            BaseActive = ch.gameObject.activeSelf,
+                            BaseFlipX = sr != null && sr.flipX,
+                            BaseFlipY = sr != null && sr.flipY,
+                            BaseHidden = sr != null && !sr.enabled,
+                            BasePosX = lp.x,
+                            BasePosY = lp.y,
+                            BaseRotZ = ch.localEulerAngles.z,
+                            BaseScaleX = ls.x,
+                            BaseScaleY = ls.y
+                        });
+                    }
+                    CollectChildTracks(root, ch, list);
+                }
+            }
+        }
+
+        private Collider2D[] CollidersOf(uint netId, AbstractMonoBehaviour c)
+        {
+            if (!_colliders.TryGetValue(netId, out Collider2D[] cols) || cols == null || cols.Length == 0)
+            {
+                cols = c.GetComponentsInChildren<Collider2D>(true);
+                _colliders[netId] = cols;
+            }
+            return cols;
+        }
+
+        private bool HasEnabledCollider(uint netId, AbstractMonoBehaviour c)
+        {
+            if (c == null || !c.gameObject.activeInHierarchy)
+            {
+                return false;
+            }
+            Collider2D[] cols = CollidersOf(netId, c);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null && cols[i].enabled && cols[i].gameObject.activeInHierarchy)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool CanDamagePlayer(uint netId, AbstractMonoBehaviour c)
+        {
+            if (!HasEnabledCollider(netId, c))
+            {
+                return false;
+            }
+            if (c is AbstractProjectile p)
+            {
+                if (p.dead)
+                {
+                    return false;
+                }
+                if (HasNoOpOnCollisionPlayer(p.GetType()) && p.GetComponentInChildren<CollisionChild>(true) == null)
+                {
+                    return false;
+                }
+                if (p.DamagesType != null && !p.DamagesType.Player)
+                {
+                    return false;
+                }
+                if (GameAccess.ProjectileAllowCollisionPlayer?.Invoke(p, null) is bool allowed && allowed)
+                {
+                    return true;
+                }
+                if (GameAccess.ProjectilePlayerSafeTime?.Invoke(p, null) is float safeTime)
+                {
+                    return safeTime <= 0f;
+                }
+                return true;
+            }
+            if (!(c is LevelPlatform) && !(c is AbstractSwitch))
+            {
+                return HasPlayerDamageDealer(c);
+            }
+            return false;
+        }
+
+        private static bool HasNoOpOnCollisionPlayer(Type type)
+        {
+            if (NoOpOnCollisionPlayerCache.TryGetValue(type, out bool noOp))
+            {
+                return noOp;
+            }
+            MethodInfo m = type.GetMethod("OnCollisionPlayer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            noOp = false;
+            if (m != null && m.DeclaringType != typeof(AbstractProjectile) && m.DeclaringType != typeof(BasicProjectile))
+            {
+                byte[] il = m.GetMethodBody()?.GetILAsByteArray();
+                noOp = il != null && il.Length == 1 && il[0] == 0x2A; // ret only
+            }
+            NoOpOnCollisionPlayerCache[type] = noOp;
+            return noOp;
+        }
+
+        private static bool HasPlayerDamageDealer(AbstractMonoBehaviour c)
+        {
+            Type type = c.GetType();
+            if (!DamageDealerFieldsCache.TryGetValue(type, out FieldInfo[] fields))
+            {
+                List<FieldInfo> list = null;
+                for (Type cur = type; cur != null && cur != typeof(AbstractMonoBehaviour); cur = cur.BaseType)
+                {
+                    FieldInfo[] declared = cur.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                    for (int i = 0; i < declared.Length; i++)
+                    {
+                        if (declared[i].FieldType == typeof(DamageDealer))
+                        {
+                            (list ?? (list = new List<FieldInfo>())).Add(declared[i]);
+                        }
+                    }
+                }
+                fields = list != null ? list.ToArray() : new FieldInfo[0];
+                DamageDealerFieldsCache[type] = fields;
+            }
+            for (int i = 0; i < fields.Length; i++)
+            {
+                if (fields[i].GetValue(c) is DamageDealer dd)
+                {
+                    if (GameAccess.DamageDealerDamageTypes?.GetValue(dd) is DamageDealer.DamageTypesManager tm)
+                    {
+                        if (tm.GetType(DamageReceiver.Type.Player))
+                        {
+                            return true;
+                        }
+                    }
+                    else
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static void DealPlayerDamageWithDealers(AbstractMonoBehaviour c, GameObject receiverGo)
+        {
+            Type type = c.GetType();
+            if (!DamageDealerFieldsCache.TryGetValue(type, out FieldInfo[] fields))
+            {
+                HasPlayerDamageDealer(c);
+                DamageDealerFieldsCache.TryGetValue(type, out fields);
+            }
+            if (fields == null)
+            {
+                return;
+            }
+            for (int i = 0; i < fields.Length; i++)
+            {
+                if (fields[i].GetValue(c) is DamageDealer dd)
+                {
+                    dd.DealDamage(receiverGo);
+                }
+            }
+        }
+
         private void SendHostBatch()
         {
-            EntityRegistry<AbstractCollidableObject> reg = Registry;
+            EntityRegistry<AbstractMonoBehaviour> reg = Registry;
             if (reg == null)
             {
                 return;
             }
             _batch.Clear();
             float now = Time.time;
-            foreach (KeyValuePair<uint, AbstractCollidableObject> kv in reg.Entries)
+            foreach (KeyValuePair<uint, AbstractMonoBehaviour> kv in reg.Entries)
             {
-                AbstractCollidableObject c = kv.Value;
-                if (c == null || !c.gameObject.activeInHierarchy)
+                AbstractMonoBehaviour c = kv.Value;
+                if (c == null)
                 {
                     continue;
                 }
-                EntityKind kind = EntityRegistry<AbstractCollidableObject>.KindOf(kv.Key);
+                EntityKind kind = EntityRegistry<AbstractMonoBehaviour>.KindOf(kv.Key);
                 bool body = kind != EntityKind.Spawned;
                 if (body && !(c is AbstractLevelEntity))
                 {
-                    continue; // scene props, switches, platforms: deterministic on both PCs
+                    continue;
+                }
+                bool isActive = c.gameObject.activeInHierarchy;
+                bool trackActive = body || !(c is AbstractProjectile);
+                if (!trackActive && !isActive)
+                {
+                    continue;
+                }
+                if (trackActive)
+                {
+                    bool hadPrev = _lastSentSceneActive.TryGetValue(kv.Key, out bool prevActive);
+                    _lastSentSceneActive[kv.Key] = isActive;
+                    if (!isActive && (!hadPrev || !prevActive))
+                    {
+                        continue; // still inactive; send once when it transitions to inactive
+                    }
                 }
 
                 Transform t = c.transform;
                 Vector2 pos = t.position;
                 Vector2 vel = Vector2.zero;
-                if (_hostSamples.TryGetValue(kv.Key, out HostSample prev) && now > prev.Time)
+                if (isActive && _hostSamples.TryGetValue(kv.Key, out HostSample prev) && now > prev.Time)
                 {
                     vel = (pos - prev.Pos) / (now - prev.Time);
                 }
-                _hostSamples[kv.Key] = new HostSample { Pos = pos, Time = now };
+                if (isActive)
+                {
+                    _hostSamples[kv.Key] = new HostSample { Pos = pos, Time = now };
+                }
 
+                SpriteRenderer sr = SpriteRendererOf(kv.Key, c);
                 EntityState s = new EntityState
                 {
                     NetId = kv.Key,
@@ -231,12 +463,17 @@ namespace CoopHead.Plugin.Sync
                     VelY = vel.y,
                     RotZ = t.eulerAngles.z,
                     ScaleX = t.localScale.x,
-                    ScaleY = t.localScale.y
+                    ScaleY = t.localScale.y,
+                    Active = isActive,
+                    ColliderEnabled = HasEnabledCollider(kv.Key, c),
+                    CanHurt = CanDamagePlayer(kv.Key, c),
+                    Parryable = IsParryable(c),
+                    FlipX = sr != null && sr.flipX,
+                    FlipY = sr != null && sr.flipY,
+                    SpriteHidden = sr != null && !sr.enabled
                 };
-                // Projectiles too: a bare prefab's animator can start in an empty state that only the host's
-                // creator leaves (the Veggies carrots were invisible on the guest).
                 Animator anim = AnimatorOf(kv.Key, c);
-                if (anim != null && anim.isActiveAndEnabled && anim.layerCount > 0)
+                if (isActive && anim != null && anim.isActiveAndEnabled && anim.layerCount > 0)
                 {
                     AnimatorStateInfo info = anim.GetCurrentAnimatorStateInfo(0);
                     s.HasAnim = true;
@@ -244,6 +481,10 @@ namespace CoopHead.Plugin.Sync
                     s.AnimTime = info.normalizedTime;
                 }
                 s.Dead = c is AbstractProjectile dying && dying.dead;
+                if (isActive)
+                {
+                    s.Children = BuildChildStates(kv.Key, c);
+                }
                 _batch.Add(s);
             }
             foreach (PacketWriter w in EntityWire.WriteBatches(Time.realtimeSinceStartup, _batch))
@@ -252,7 +493,62 @@ namespace CoopHead.Plugin.Sync
             }
         }
 
-        private Animator AnimatorOf(uint netId, AbstractCollidableObject c)
+        private List<EntityChildState> BuildChildStates(uint netId, AbstractMonoBehaviour c)
+        {
+            ChildTrack[] tracks = ChildTracksOf(netId, c);
+            if (tracks.Length == 0)
+            {
+                return null;
+            }
+            List<EntityChildState> list = null;
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                ChildTrack ct = tracks[i];
+                if (ct.Transform == null)
+                {
+                    continue;
+                }
+                bool active = ct.Transform.gameObject.activeSelf;
+                bool fx = ct.Sprite != null && ct.Sprite.flipX;
+                bool fy = ct.Sprite != null && ct.Sprite.flipY;
+                bool hidden = ct.Sprite != null && !ct.Sprite.enabled;
+                Vector3 lp = ct.Transform.localPosition;
+                float lrz = ct.Transform.localEulerAngles.z;
+                Vector3 ls = ct.Transform.localScale;
+                if (!ct.Dirty)
+                {
+                    if (active == ct.BaseActive
+                        && fx == ct.BaseFlipX
+                        && fy == ct.BaseFlipY
+                        && hidden == ct.BaseHidden
+                        && Mathf.Abs(lp.x - ct.BasePosX) < 0.001f
+                        && Mathf.Abs(lp.y - ct.BasePosY) < 0.001f
+                        && Mathf.Abs(lrz - ct.BaseRotZ) < 0.01f
+                        && Mathf.Abs(ls.x - ct.BaseScaleX) < 0.001f
+                        && Mathf.Abs(ls.y - ct.BaseScaleY) < 0.001f)
+                    {
+                        continue;
+                    }
+                    ct.Dirty = true;
+                }
+                (list ?? (list = new List<EntityChildState>())).Add(new EntityChildState
+                {
+                    Index = (byte)i,
+                    Active = active,
+                    FlipX = fx,
+                    FlipY = fy,
+                    SpriteHidden = hidden,
+                    LocalPosX = lp.x,
+                    LocalPosY = lp.y,
+                    LocalRotZ = lrz,
+                    LocalScaleX = ls.x,
+                    LocalScaleY = ls.y
+                });
+            }
+            return list;
+        }
+
+        private Animator AnimatorOf(uint netId, AbstractMonoBehaviour c)
         {
             if (!_animators.TryGetValue(netId, out Animator anim) || anim == null)
             {
@@ -265,23 +561,28 @@ namespace CoopHead.Plugin.Sync
         private void OnGuestHazardHit(PacketReader reader)
         {
             uint netId = reader.ReadUInt32();
-            if (!_session.IsHost || Registry == null || !Registry.TryGet(netId, out AbstractCollidableObject c) || c == null)
+            if (!_session.IsHost || Registry == null || !Registry.TryGet(netId, out AbstractMonoBehaviour c) || c == null)
             {
-                return; // already gone on the host: nothing to end
+                return;
             }
             AbstractPlayerController proxy = PlayerManager.GetPlayer(_session.RemotePlayerId);
             PlayerDamageReceiver receiver = proxy != null ? proxy.GetComponentInChildren<PlayerDamageReceiver>() : null;
-            if (receiver == null || OnCollisionPlayerMethod == null)
+            if (receiver == null)
             {
                 return;
             }
             GuestHazardHits++;
             try
             {
-                // The hazard reacts as if it touched the guest here (dies, bursts, keeps going...). Its damage
-                // to the proxy is dropped by PlayerDamageSyncPatches: the guest already took it (D7).
                 ReplayingGuestHit = true;
-                OnCollisionPlayerMethod.Invoke(c, new object[] { receiver.gameObject, CollisionPhase.Enter });
+                if (c is AbstractCollidableObject col && OnCollisionPlayerMethod != null)
+                {
+                    OnCollisionPlayerMethod.Invoke(col, new object[] { receiver.gameObject, CollisionPhase.Enter });
+                }
+                else
+                {
+                    DealPlayerDamageWithDealers(c, receiver.gameObject);
+                }
             }
             catch (Exception ex)
             {
@@ -294,32 +595,6 @@ namespace CoopHead.Plugin.Sync
         }
 
         // ---------------- Guest ----------------
-
-        /// <summary>Guest: one of its own puppet spawns. It keeps running, but can't be seen, hit or hurt anyone.</summary>
-        public void MakeInert(AbstractCollidableObject c)
-        {
-            InertEntry e = new InertEntry
-            {
-                Go = c.gameObject,
-                Colliders = c.GetComponentsInChildren<Collider2D>(true),
-                Renderers = c.GetComponentsInChildren<Renderer>(true)
-            };
-            Disable(e);
-            _inert.Add(e);
-            InertTotal++;
-        }
-
-        private static void Disable(InertEntry e)
-        {
-            for (int i = 0; i < e.Colliders.Length; i++)
-            {
-                if (e.Colliders[i] != null && e.Colliders[i].enabled) e.Colliders[i].enabled = false;
-            }
-            for (int i = 0; i < e.Renderers.Length; i++)
-            {
-                if (e.Renderers[i] != null && e.Renderers[i].enabled) e.Renderers[i].enabled = false;
-            }
-        }
 
         private void OnEntitySpawnDestroy(PacketReader reader)
         {
@@ -343,12 +618,16 @@ namespace CoopHead.Plugin.Sync
             {
                 _pendingSpawns.RemoveAll(p => p.NetId == s.NetId);
                 _targets.Remove(s.NetId);
-                if (Registry != null && Registry.TryGet(s.NetId, out AbstractCollidableObject c))
+                _canHurt.Remove(s.NetId);
+                _colliders.Remove(s.NetId);
+                _animators.Remove(s.NetId);
+                _spriteRenderers.Remove(s.NetId);
+                _childTracks.Remove(s.NetId);
+                if (Registry != null && Registry.TryGet(s.NetId, out AbstractMonoBehaviour c))
                 {
                     Registry.Unregister(c);
                     if (c != null)
                     {
-                        _mirrorObjects.Remove(c.gameObject);
                         Destroy(c.gameObject);
                     }
                 }
@@ -357,7 +636,7 @@ namespace CoopHead.Plugin.Sync
 
         private void CreateMirror(EntitySpawn s)
         {
-            AbstractCollidableObject prefab = FindPrefab(s.PrefabKey);
+            AbstractMonoBehaviour prefab = FindPrefab(s.PrefabKey);
             if (prefab == null)
             {
                 MirrorMisses++;
@@ -380,30 +659,23 @@ namespace CoopHead.Plugin.Sync
             }
             go.transform.localScale = new Vector3(s.ScaleX, s.ScaleY, prefab.transform.localScale.z);
 
-            AbstractCollidableObject mirror = go.GetComponent(prefab.GetType()) as AbstractCollidableObject;
+            AbstractMonoBehaviour mirror = go.GetComponent(prefab.GetType()) as AbstractMonoBehaviour;
             if (mirror == null || Registry == null || !Registry.RegisterMirror(s.NetId, s.PrefabKey, mirror))
             {
                 Destroy(go);
                 return;
             }
-            _mirrorObjects.Add(go);
 
             if (mirror is AbstractProjectile proj)
             {
-                // Only the host ends a mirror (D13). Distance and lifetime deaths are blocked by
-                // MirrorLifetimePatches, Die() by MirrorDeathPatches; distance is also switched off here.
-                proj.DestroyDistance = 0f;
-                Patches.MirrorDeathPatches.Ensure(proj.GetType());
                 if ((s.Flags & EntitySpawnFlags.HasProjectileMasks) != 0)
                 {
-                    // Before the mirror's Start, which builds its DamageDealer from DamagesType.
                     if (proj.DamagesType == null) proj.DamagesType = new DamageDealer.DamageTypesManager();
                     ProjectileMasks.ApplyDamage(proj.DamagesType, s.DamageMask);
                     if (proj.CollisionDeath != null) ProjectileMasks.ApplyCollisionDeath(proj.CollisionDeath, s.CollisionDeathMask);
                 }
                 if ((s.Flags & EntitySpawnFlags.Parryable) != 0)
                 {
-                    // The host's creator made it pink after Create (e.g. the potato's last clod in a volley).
                     proj.SetParryable(true);
                 }
             }
@@ -412,34 +684,66 @@ namespace CoopHead.Plugin.Sync
                 EntityCanParryField?.SetValue(entity, true);
             }
 
+            SpriteRenderer sr = SpriteRendererOf(s.NetId, mirror);
+            if (sr != null)
+            {
+                sr.flipX = (s.Flags & EntitySpawnFlags.FlipX) != 0;
+                sr.flipY = (s.Flags & EntitySpawnFlags.FlipY) != 0;
+                sr.enabled = (s.Flags & EntitySpawnFlags.SpriteHidden) == 0;
+            }
+            ChildTracksOf(s.NetId, mirror);
+
+            // Thin-Guest: mirrors keep Animator, Renderer, Collider2D, DamageReceiver, and contact/parry hooks;
+            // AI scripts/coroutines do not run (also eliminates MirrorDeathPatches / MirrorLifetimePatches).
+            GuestAiSuppression.SilenceComponentTree(mirror);
+
+            bool canHurt = (s.Flags & EntitySpawnFlags.CanHurt) != 0;
+            bool colEnabled = (s.Flags & EntitySpawnFlags.ColliderEnabled) != 0;
+            _canHurt[s.NetId] = canHurt;
+
             _targets[s.NetId] = new Target
             {
-                State = new EntityState { NetId = s.NetId, PosX = s.PosX, PosY = s.PosY, VelX = s.VelX, VelY = s.VelY, RotZ = s.RotZ, ScaleX = s.ScaleX, ScaleY = s.ScaleY },
-                ReceivedAt = Time.realtimeSinceStartup
+                State = new EntityState
+                {
+                    NetId = s.NetId,
+                    PosX = s.PosX,
+                    PosY = s.PosY,
+                    VelX = s.VelX,
+                    VelY = s.VelY,
+                    RotZ = s.RotZ,
+                    ScaleX = s.ScaleX,
+                    ScaleY = s.ScaleY,
+                    Active = true,
+                    CanHurt = canHurt,
+                    ColliderEnabled = colEnabled,
+                    Parryable = (s.Flags & EntitySpawnFlags.Parryable) != 0,
+                    FlipX = (s.Flags & EntitySpawnFlags.FlipX) != 0,
+                    FlipY = (s.Flags & EntitySpawnFlags.FlipY) != 0,
+                    SpriteHidden = (s.Flags & EntitySpawnFlags.SpriteHidden) != 0
+                },
+                ReceivedAt = Time.realtimeSinceStartup,
+                IsBody = !(mirror is AbstractProjectile)
             };
         }
 
-        private AbstractCollidableObject FindPrefab(string key)
+        private AbstractMonoBehaviour FindPrefab(string key)
         {
-            if (_prefabs.TryGetValue(key, out AbstractCollidableObject prefab) && prefab != null)
+            if (_prefabs.TryGetValue(key, out AbstractMonoBehaviour prefab) && prefab != null)
             {
                 return prefab;
             }
             if (!_prefabsScanned || !_prefabs.ContainsKey(key))
             {
-                // Prefab assets (no scene) the level has loaded. Rescan once per unknown key: some are loaded late.
                 _prefabsScanned = true;
-                AbstractCollidableObject[] all = Resources.FindObjectsOfTypeAll<AbstractCollidableObject>();
+                AbstractMonoBehaviour[] all = Resources.FindObjectsOfTypeAll<AbstractMonoBehaviour>();
                 for (int i = 0; i < all.Length; i++)
                 {
-                    AbstractCollidableObject c = all[i];
+                    AbstractMonoBehaviour c = all[i];
                     if (c != null && !c.gameObject.scene.IsValid())
                     {
-                        // Prefer prefab roots; a piece inside another prefab (e.g. the pink ParrySwitch of a
-                        // Run & Gun enemy, spawned on its own by the host) is used only when no root matches.
                         string k = EntityTracker.PrefabKey(c);
                         bool isRoot = c.transform.parent == null;
-                        if (!_prefabs.TryGetValue(k, out AbstractCollidableObject known) || known == null || (isRoot && known.transform.parent != null))
+                        if (!_prefabs.TryGetValue(k, out AbstractMonoBehaviour known) || known == null || (isRoot && known.transform.parent != null))
                         {
                             _prefabs[k] = c;
                         }
@@ -447,7 +751,7 @@ namespace CoopHead.Plugin.Sync
                 }
                 if (!_prefabs.ContainsKey(key))
                 {
-                    _prefabs[key] = null; // don't rescan for this key again this level
+                    _prefabs[key] = null;
                 }
             }
             _prefabs.TryGetValue(key, out prefab);
@@ -466,7 +770,7 @@ namespace CoopHead.Plugin.Sync
             for (int i = 0; i < _received.Count; i++)
             {
                 EntityState s = _received[i];
-                if (!Registry.TryGet(s.NetId, out AbstractCollidableObject c) || c == null)
+                if (!Registry.TryGet(s.NetId, out AbstractMonoBehaviour c) || c == null)
                 {
                     continue;
                 }
@@ -477,30 +781,45 @@ namespace CoopHead.Plugin.Sync
                 }
                 t.State = s;
                 t.ReceivedAt = now;
-                t.IsBody = EntityRegistry<AbstractCollidableObject>.KindOf(s.NetId) != EntityKind.Spawned || !(c is AbstractProjectile);
+                t.IsBody = EntityRegistry<AbstractMonoBehaviour>.KindOf(s.NetId) != EntityKind.Spawned || !(c is AbstractProjectile);
+                _canHurt[s.NetId] = !s.Dead && s.CanHurt;
             }
         }
 
         private void ApplyTargets()
         {
-            EntityRegistry<AbstractCollidableObject> reg = Registry;
+            EntityRegistry<AbstractMonoBehaviour> reg = Registry;
             if (reg == null || _targets.Count == 0)
             {
                 return;
             }
             float now = Time.realtimeSinceStartup;
-            // Unscaled: mirrors keep moving through the guest's own hit-stop and pauses (D11).
             float blend = 1f - Mathf.Exp(-SmoothingRate * Time.unscaledDeltaTime);
             _scratchIds.Clear();
             foreach (KeyValuePair<uint, Target> kv in _targets)
             {
-                if (!reg.TryGet(kv.Key, out AbstractCollidableObject c) || c == null)
+                if (!reg.TryGet(kv.Key, out AbstractMonoBehaviour c) || c == null)
                 {
                     _scratchIds.Add(kv.Key);
                     continue;
                 }
                 Target t = kv.Value;
                 EntityState s = t.State;
+
+                if ((EntityRegistry<AbstractMonoBehaviour>.KindOf(kv.Key) == EntityKind.Scene || !(c is AbstractProjectile))
+                    && c.gameObject.activeSelf != s.Active)
+                {
+                    c.gameObject.SetActive(s.Active);
+                    if (s.Active)
+                    {
+                        GuestAiSuppression.SilenceComponentTree(c);
+                    }
+                }
+                if (!c.gameObject.activeInHierarchy)
+                {
+                    continue;
+                }
+
                 float age = Mathf.Min(now - t.ReceivedAt, t.IsBody ? BodyExtrapolationSec : MaxExtrapolationSec);
                 Vector3 current = c.transform.position;
                 Vector3 goal = new Vector3(s.PosX + s.VelX * age, s.PosY + s.VelY * age, current.z);
@@ -511,13 +830,39 @@ namespace CoopHead.Plugin.Sync
                 {
                     c.transform.localScale = new Vector3(s.ScaleX, s.ScaleY, scale.z);
                 }
-                if (s.Dead && _deadMirrors.Add(kv.Key))
+
+                SpriteRenderer sr = SpriteRendererOf(kv.Key, c);
+                if (sr != null)
                 {
-                    // The host's projectile is in its death animation: like the real one, it can't hit anymore.
-                    foreach (Collider2D col in c.GetComponentsInChildren<Collider2D>())
+                    if (sr.flipX != s.FlipX) sr.flipX = s.FlipX;
+                    if (sr.flipY != s.FlipY) sr.flipY = s.FlipY;
+                    bool wantVisible = !s.SpriteHidden;
+                    if (sr.enabled != wantVisible) sr.enabled = wantVisible;
+                }
+                if (c is AbstractProjectile proj && proj.CanParry != s.Parryable)
+                {
+                    proj.SetParryable(s.Parryable);
+                }
+                else if (c is AbstractLevelEntity ent && ent.canParry != s.Parryable)
+                {
+                    EntityCanParryField?.SetValue(ent, s.Parryable);
+                }
+
+                if (!(c is LevelPlatform) && !(c is AbstractSwitch))
+                {
+                    bool wantCol = !s.Dead && s.ColliderEnabled;
+                    Collider2D[] cols = CollidersOf(kv.Key, c);
+                    for (int i = 0; i < cols.Length; i++)
                     {
-                        col.enabled = false;
+                        if (cols[i] != null && cols[i].enabled != wantCol)
+                        {
+                            cols[i].enabled = wantCol;
+                        }
                     }
+                }
+                if (s.Children != null && s.Children.Count > 0)
+                {
+                    ApplyChildren(kv.Key, c, s.Children);
                 }
                 if (s.HasAnim)
                 {
@@ -527,10 +872,51 @@ namespace CoopHead.Plugin.Sync
             for (int i = 0; i < _scratchIds.Count; i++)
             {
                 _targets.Remove(_scratchIds[i]);
+                _canHurt.Remove(_scratchIds[i]);
+                _colliders.Remove(_scratchIds[i]);
+                _animators.Remove(_scratchIds[i]);
+                _spriteRenderers.Remove(_scratchIds[i]);
+                _childTracks.Remove(_scratchIds[i]);
             }
         }
 
-        private void ApplyAnimator(uint netId, AbstractCollidableObject c, EntityState s)
+        private void ApplyChildren(uint netId, AbstractMonoBehaviour c, List<EntityChildState> children)
+        {
+            ChildTrack[] tracks = ChildTracksOf(netId, c);
+            for (int i = 0; i < children.Count; i++)
+            {
+                EntityChildState cs = children[i];
+                if (cs.Index >= tracks.Length)
+                {
+                    continue;
+                }
+                ChildTrack ct = tracks[cs.Index];
+                if (ct.Transform == null)
+                {
+                    continue;
+                }
+                if (ct.Transform.gameObject.activeSelf != cs.Active)
+                {
+                    ct.Transform.gameObject.SetActive(cs.Active);
+                }
+                ct.Transform.localPosition = new Vector3(cs.LocalPosX, cs.LocalPosY, ct.Transform.localPosition.z);
+                ct.Transform.localRotation = Quaternion.Euler(0f, 0f, cs.LocalRotZ);
+                Vector3 ls = ct.Transform.localScale;
+                if (ls.x != cs.LocalScaleX || ls.y != cs.LocalScaleY)
+                {
+                    ct.Transform.localScale = new Vector3(cs.LocalScaleX, cs.LocalScaleY, ls.z);
+                }
+                if (ct.Sprite != null)
+                {
+                    if (ct.Sprite.flipX != cs.FlipX) ct.Sprite.flipX = cs.FlipX;
+                    if (ct.Sprite.flipY != cs.FlipY) ct.Sprite.flipY = cs.FlipY;
+                    bool vis = !cs.SpriteHidden;
+                    if (ct.Sprite.enabled != vis) ct.Sprite.enabled = vis;
+                }
+            }
+        }
+
+        private void ApplyAnimator(uint netId, AbstractMonoBehaviour c, EntityState s)
         {
             Animator anim = AnimatorOf(netId, c);
             if (anim == null || !anim.isActiveAndEnabled || anim.layerCount == 0)
@@ -538,23 +924,72 @@ namespace CoopHead.Plugin.Sync
                 return;
             }
             AnimatorStateInfo info = anim.GetCurrentAnimatorStateInfo(0);
-            // Looping states count up past 1; compare and play within the current loop.
             float hostTime = s.AnimTime > 1f ? s.AnimTime - Mathf.Floor(s.AnimTime) : s.AnimTime;
             float localTime = info.normalizedTime > 1f ? info.normalizedTime - Mathf.Floor(info.normalizedTime) : info.normalizedTime;
             float drift = Mathf.Abs(localTime - hostTime);
             drift = Mathf.Min(drift, 1f - drift) * Mathf.Max(info.length, 0.01f);
-            // Force only on a different state or a clear drift: replaying every batch would retrigger or skip
-            // animation events (the guest's SFX/VFX, D9).
             if (info.fullPathHash != s.AnimHash || drift > 0.15f)
             {
                 anim.Play(s.AnimHash, 0, hostTime);
+                anim.Update(0f);
             }
         }
 
-        /// <summary>Guest: the local player took damage while a mirror was colliding with it.</summary>
-        public void OnLocalPlayerHitBy(AbstractCollidableObject c)
+        /// <summary>
+        /// Thin-Guest hazard contact/projectile hit on Guest: when Host reports an entity as CanHurt and it
+        /// touches Guest's local player hurtbox, deal 1 damage locally and tell Host so projectiles pop.
+        /// </summary>
+        public bool TryHandleGuestHazardCollision(AbstractCollidableObject c, Collider2D col, CollisionPhase phase)
         {
-            if (!IsGuest || c == null || Registry == null || !IsMirror(c) || !Registry.TryGetId(c, out uint netId))
+            if (!IsGuest || phase == CollisionPhase.Exit || c == null || col == null || Registry == null)
+            {
+                return false;
+            }
+            if (!col.CompareTag("Player"))
+            {
+                return false;
+            }
+            AbstractPlayerController owner = col.GetComponentInParent<AbstractPlayerController>();
+            if (owner == null || owner.id != _session.LocalPlayerId)
+            {
+                return false;
+            }
+            uint netId = EntityTracker.Instance != null ? EntityTracker.Instance.NetIdOf(c) : 0u;
+            if (netId == 0 || !_canHurt.TryGetValue(netId, out bool canHurt) || !canHurt)
+            {
+                return false;
+            }
+
+            if (IsParryable(c) && IsActivelyParrying(owner))
+            {
+                return true;
+            }
+
+            if (owner.CanTakeDamage && owner.damageReceiver != null && owner.damageReceiver.enabled)
+            {
+                int prevHp = owner.stats != null ? owner.stats.Health : 0;
+                bool prevShield = owner.stats != null && owner.stats.ChaliceShieldOn;
+                var info = new DamageDealer.DamageInfo(1f, DamageDealer.Direction.Neutral, c.transform.position, DamageDealer.DamageSource.Enemy);
+                owner.damageReceiver.TakeDamage(info);
+                bool hitApplied = owner.stats != null && (owner.stats.Health < prevHp || (prevShield && !owner.stats.ChaliceShieldOn));
+                if (hitApplied)
+                {
+                    OnLocalPlayerHitBy(c);
+                }
+            }
+            return true;
+        }
+
+        private static bool IsActivelyParrying(AbstractPlayerController player)
+        {
+            return (player is LevelPlayerController lc && lc.parryController != null && lc.parryController.State == LevelPlayerParryController.ParryState.Parrying)
+                || (player is PlanePlayerController pc && pc.parryController != null && pc.parryController.State == PlanePlayerParryController.ParryState.Parrying);
+        }
+
+        public void OnLocalPlayerHitBy(AbstractMonoBehaviour c)
+        {
+            uint netId = EntityTracker.Instance != null ? EntityTracker.Instance.NetIdOf(c) : 0u;
+            if (!IsGuest || c == null || netId == 0)
             {
                 return;
             }
@@ -584,18 +1019,6 @@ namespace CoopHead.Plugin.Sync
                     SendHostBatch();
                 }
                 return;
-            }
-
-            for (int i = _inert.Count - 1; i >= 0; i--)
-            {
-                if (_inert[i].Go == null)
-                {
-                    _inert.RemoveAt(i);
-                }
-                else
-                {
-                    Disable(_inert[i]); // their scripts may switch colliders/renderers back on
-                }
             }
             ApplyTargets();
         }

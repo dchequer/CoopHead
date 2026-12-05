@@ -41,6 +41,7 @@ namespace CoopHead.Plugin
 
             root.AddComponent<EntityTracker>().Initialize(session);
             root.AddComponent<EntityReplicator>().Initialize(session);
+            root.AddComponent<WorldSyncController>().Initialize(session);
             ScoreSync.Initialize(session);
 
             root.AddComponent<CoopLobbyOverlay>();
@@ -82,8 +83,7 @@ namespace CoopHead.Plugin
                 ? "CoopHead Harmony patches applied."
                 : "CoopHead Harmony patches applied with " + failed + " failing class(es); see errors above.");
 
-            // Boss attack pattern sync patches one closed generic type per boss, so it runs after the classes.
-            PatternSync.Initialize(session, _harmony);
+            Patches.GuestAiSuppression.Initialize(_harmony);
         }
 
         private void OnDestroy()

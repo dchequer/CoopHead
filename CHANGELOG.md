@@ -1,6 +1,58 @@
 # Changelog
 
-All notable changes, architecture decisions, and live co-op bug root cause analyses for **CoopHead** (`0.1.0`) are documented in this file.
+All notable changes, architecture decisions, and live co-op bug root cause analyses for **CoopHead** are documented in this file.
+
+---
+
+## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 13`, `gameplay/thin-guest`)
+
+### World 1 Playtest Fixes (`CoopProtocol.Version = 13`)
+- **Plane Weapons & Player Effect Scope (`WorldSyncPatches.cs`, `WorldSyncController.cs`):**
+  - Added `PlayerEffectScopePatches` around `AbstractPlaneWeapon.fireProjectile`, `AbstractLevelWeapon.fireProjectile`, `LevelPlayerWeaponManager.CreateExDust`, `PlanePlayerAnimationController.Breakout`, and `PlayerSuperBeam.OnDealDamage` plus `PlaneLevelEffect`/`PlayerSuper`/`PlaneSuper` recognition in `IsLocalPlayerOrUiEffect`, preventing `WorldVfxSyncPatches.Create_Prefix` from returning `null` to callers that immediately dereference `.transform` (which crashed `AbstractPlaneWeapon.fireWeapon_cr` with `NullReferenceException` on Guest).
+- **Plane Super Override Cleanup (`RemotePlayerState.cs`, `PlayerSyncController.cs`):**
+  - Added `RemotePlayerState.SuperEnded()` and cleared `RemoteOverride.Super` when a remote `PlanePlayerController` leaves `Super` (`PlanePlayerWeaponManager` has no `EndSuper()` method), so snapshot animation sync resumes after a remote Plane Super.
+- **Audio Fade Sync (`PacketType.cs`, `WorldWire.cs`, `WorldSyncPatches.cs`, `WorldSyncController.cs`):**
+  - Bumped `CoopProtocol.Version` to `13`; added `WorldSfxOp.FadeSfxVolume` and `WorldSfxOp.FadeSfxVolumeLinear` forwarding `AudioManager.FadeSFXVolume` / `FadeSFXVolumeLinear` to Guest, fixing looped SFX like `flower_boomerang_1` / `flower_boomerang_2` playing indefinitely on Guest.
+- **Overworld Djimmi Spin Guard (`PlayerSyncPatches.cs`):**
+  - Blocked `MapPlayerAnimationController.UpdateDjimmiCode(int)` for `RemotePlayerId`, preventing un-decayed remote map directions from `ApplyMapAnimation` (`SetDirectionRotation`) from triggering phantom Game Djimmi activations.
+- **Death Effect / Super Guards & Diagnostics (`PlayerSyncController.cs`, `PlayerSyncPatches.cs`, `GameAccess.cs`):**
+  - Guarded `PlayerSyncController.OnRemoteHealthEvent` to accept only `RemotePlayerId`, enforced mutually-exclusive active sprite (`cuphead`/`mugman`/`chalice`) in `PlayerDeathEffectSyncPatches.Init_Postfix`, and added concise event logging on `StartSuper` and `PlayerDeathEffect.Init`.
+
+### Generic Thin-Guest Fixes & Cleanup (`CoopProtocol.Version = 12`)
+- **Non-Collidable `AbstractMonoBehaviour` Spawns & Guest Coroutine Suppression (`EntityTracker.cs`, `EntityTrackerPatches.cs`, `GuestAiSuppressionPatches.cs`, `EntityReplicator.cs`):**
+  - Widened spawned entity tracking from `AbstractCollidableObject` to gameplay `AbstractMonoBehaviour` prefabs (`VeggiesLevelOnionTearsStream`, `AbstractFrogsLevelSlotBullet` / `FrogsLevelTigerBullet`, etc.) while keeping deterministic scene-entity registration scoped to `AbstractCollidableObject`.
+  - Blocked `MonoBehaviour.StartCoroutine(IEnumerator)` on suppressed Guest enemy/entity components (`GuestCoroutineSuppressionPatches`) so replicated Animator events (e.g., `FrogsLevelTall.OnMorphAnimationComplete`, `VeggiesLevelOnion.StartCrying`) cannot start local AI loops or spawn duplicate attack waves on Guest.
+  - Added dirty child transform/sprite replication (`EntityChildState` in `EntityWire.cs`) for sub-parts animated in code rather than via root `Animator` (e.g., `FrogsLevelTigerBullet.bullet`, `FrogsLevelBisonBullet.flame`), and re-scanned colliders when an entity initially had `0` colliders at `Awake`.
+- **Dynamic `SpriteRenderer` & `Parryable` Sync + No-Op `OnCollisionPlayer` Filtering (`EntityWire.cs`, `EntityReplicator.cs`, `PacketType.cs`):**
+  - Bumped `CoopProtocol.Version` to `12`; expanded `EntitySpawnFlags` (`FlipX`, `FlipY`, `SpriteHidden`) and `EntityState` (`ushort` flags + dynamic `Parryable`, `FlipX`, `FlipY`, `SpriteHidden`). Fixes projectiles/enemies that call `SetParryable(true)` or set `SpriteRenderer.flipY` / `enabled = false` in `Start()` or `Die()` (e.g., `MausoleumLevelGhostBase`).
+  - Excluded `AbstractProjectile` subclasses with a 1-byte `ret` `OnCollisionPlayer` override (`HasNoOpOnCollisionPlayer`) and no `CollisionChild` from setting `CanHurt`, preventing non-damaging parryable projectiles (`Mausoleum` ghosts) from dealing false hazard hits on Guest.
+- **Scene Entity Destruction & Guest Parry Fixes (`EntityTracker.cs`, `EntityReplicator.cs`, `PlayerSyncPatches.cs`, `LevelSyncController.cs`, `GameAccess.cs`):**
+  - Broadcast `EntityReplicator.HostDestroyed` for **both `EntityKind.Spawned` and `EntityKind.Scene`** entities destroyed mid-level when `!SceneLoader.CurrentlyLoading`, fixing killed scene-placed Run & Gun enemies (`Lobber`, `FlowerGrunt`, etc.) remaining alive and damaging Guest (`LogOutput.log` verified).
+  - Allowed Guest local parries against silenced parryable `AbstractLevelEntity` components (`!entity.enabled && entity.canParry`) inside `ParryEffectSyncPatches.OnCollision_Prefix` without re-enabling their AI scripts, and preferred exact name matching in `LevelSyncController.OnObjectParried`.
+  - Deferred `TryHandleGuestHazardCollision` damage against `Parryable` hazards while Guest's local player is actively in `ParryState.Parrying`, preventing physics trigger dispatch order from cancelling a parry against pink projectiles/entities.
+- **Dead & Obsolete Code Removal (`GameAccess.cs`, `PacketIO.cs`, `EntityReplicator.cs`, `LevelSyncController.cs`, `SceneCoordinator.cs`, `LevelSyncPatches.cs`):**
+  - Removed 17 unused reflection members from `GameAccess.cs`, unused `WriteInt16`/`ReadInt16` from `PacketIO.cs`, unused `_mirrorObjects`/`IsMirror` from `EntityReplicator.cs`, and obsolete Puppet-Mode mid-level `UnityEngine.Random.InitState` reseeding (`BossPhaseSync`, `ReleaseLevelBarrier`, `LevelLifecycleSyncPatches.Awake_Prefix`).
+
+### Architectural Pivot (Puppet Mode -> Thin-Guest)
+- Replaced Puppet Mode (`v0.2.0`–`v0.2.6` on `master`, `CoopProtocol.Version = 10`) with the **Thin-Guest** architecture (`CoopProtocol.Version = 11`):
+  - **Root Cause:** Even idle `60` vs `59/61` FPS frame jitter shifted `CupheadTime.WaitForSeconds` coroutines and `UnityEngine.Random` consumption mid-phase, permanently diverging bosses and `ObjectPool` entities across peers.
+  - **Host Authority:** Host simulates boss AI, spawners, `ObjectPool` lifetimes, non-player SFX/VFX, external `VelocityManager` forces, and `CupheadLevelCamera` state.
+  - **Guest Role:** Guest suppresses boss/level AI and spawners (`OnLevelStart`, `OnStateChanged`, `PlatformingLevelEnemySpawner`, `DragonLevelPlatformManager`), destroys or recycles stray local non-player spawns cleanly, renders Host mirrors, and evaluates local player dodging/hits against Host's `CanHurt` flag.
+
+### Protocol, Replication & World Streams
+- **Wire Protocol (`PacketType.cs`, `SceneFraming.cs`, `EntityWire.cs`, `WorldWire.cs`, `SyncScope.cs`):**
+  - Bumped `CoopProtocol.Version` from `10` to `11`, renamed wire IDs `22`/`29` to `SceneReady`/`SceneGo`, and retired `BossPattern` (`38`) / `BossTargetSelected` (`44`).
+  - Added `WorldSfx` (`50`, Ch 0), `WorldVfx` (`51`, Ch 1), `PlayerForces` (`52`, Ch 1), and `CameraState` (`53`, Ch 1); expanded `SceneFraming.IsSceneScoped` to `20–53` and added `SyncDomain.WorldAudioVfx`.
+  - Extended `EntityWire` with `Active`, `CanHurt`, and `ColliderEnabled` flags for phase-activated scene bodies, pooled platforms, and Guest mirror hazard detection.
+- **Entity, Pool & Hazard Sync (`EntityTracker.cs`, `EntityReplicator.cs`, `EntityTrackerPatches.cs`, `GuestAiSuppressionPatches.cs`):**
+  - Removed Puppet Mode `PatternSync`, `BossPatternQueue`, `BossTargetQueue`, and `MirrorDeathPatches`.
+  - Hooked `ObjectPool.Spawn`, `Recycle`, and `RecycleAll`; deferred inactive non-pooled Host spawns (`_deferredInactive`, e.g., Dragon clouds) until activated.
+  - Eagerly suppressed stray Guest spawns (`Awake` / `PoolGet`, hiding renderers, colliders, and animators) and destroyed/recycled non-player local spawns in `LateUpdate` (eliminating duplicate boss bodies like `Veggies_Potato`).
+  - Kept `AbstractSwitch` (`ParrySwitch`) and `LevelPlatform` active under `SilenceComponentTree`; patched `AbstractProjectile.checkCollision` (bypassing `lifetime < SafeTime` when `Update()` is silenced) and used `NetIdOf` so projectiles and `CollisionChild` hitboxes deal Guest hazard damage cleanly.
+- **World Audio/VFX, Forces, Camera & Survivor Follow (`WorldSyncController.cs`, `WorldSyncPatches.cs`, `PlayerManagerPatches.cs`, `PlayerSyncController.cs`):**
+  - Forwarded non-player `AudioManager` SFX and `Effect` VFX (`SyncDomain.WorldAudioVfx` prevents Guest local/forwarded double-play), `PlayerTwo` external `VelocityManager` forces, and `CupheadLevelCamera` state (`_position`, `zoom`, bounds, lock applied in `CupheadLevelCamera.Update` prefix before `LateUpdate` `Move()`).
+  - Restored vanilla `PlayerManager.DoesPlayerExist` (`!IsDead`) and `BothPlayersActive` inside levels once `Level.Current.PlayersCreated` is set, keeping Run & Gun cameras following the surviving player after Host death, and cleared `PlayerIsReviving` in `ForceCompletePlayerRevive`.
+- **Docs & Verification:** Updated [SYNC_CONTRACT.md](docs/SYNC_CONTRACT.md) and [SYNC_AUDIT.md](docs/SYNC_AUDIT.md); `CoopHead.Tests` (`71/71` passing) and Twin Tests on `House`, `Tutorial`, `Veggies`, and `Platforming_Level_1_1` (pending online Steam P2P + World 1–2 sweep).
 
 ---
 

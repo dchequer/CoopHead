@@ -1,19 +1,19 @@
+using CoopHead.Core.Sync;
 using CoopHead.Plugin.Session;
 using CoopHead.Plugin.Sync;
 using HarmonyLib;
+using UnityEngine;
 
 namespace CoopHead.Plugin.Patches
 {
-    // Phase 5b: feed EntityTracker. AbstractPausableComponent.Awake is the base Awake every collidable
-    // reaches through base.Awake() (AbstractMonoBehaviour.Awake is too small to patch reliably: Mono may
-    // inline it). Projectiles, minions and hazards are created by Create(), Object.Instantiate and
-    // InstantiatePrefab alike, and all of them run Awake.
-    [HarmonyPatch(typeof(AbstractPausableComponent))]
+    // EntityTracker feed: base Awake catches newly instantiated AbstractMonoBehaviours (both collidables
+    // and non-collidable gameplay/VFX spawns), and ObjectPool patches catch pooled spawns/recycles.
+    [HarmonyPatch(typeof(AbstractMonoBehaviour))]
     internal static class EntityTrackerAwakePatches
     {
         [HarmonyPatch("Awake")]
         [HarmonyPostfix]
-        private static void Awake_Postfix(AbstractPausableComponent __instance)
+        private static void Awake_Postfix(AbstractMonoBehaviour __instance)
         {
             EntityTracker tracker = EntityTracker.Instance;
             if (tracker != null && CoopSessionManager.Instance != null && CoopSessionManager.Instance.IsActive)
@@ -33,36 +33,98 @@ namespace CoopHead.Plugin.Patches
             EntityTracker.Instance?.OnDestroyed(__instance);
         }
     }
-}
 
-namespace CoopHead.Plugin.Patches
-{
-    using CoopHead.Core.Sync;
-    using UnityEngine;
+    [HarmonyPatch(typeof(ObjectPool))]
+    internal static class ObjectPoolSyncPatches
+    {
+        [HarmonyPatch("Spawn", new[] { typeof(GameObject), typeof(Transform), typeof(Vector3), typeof(Quaternion) })]
+        [HarmonyPostfix]
+        private static void Spawn_Postfix(GameObject __result)
+        {
+            EntityTracker tracker = EntityTracker.Instance;
+            if (tracker != null && CoopSessionManager.Instance != null && CoopSessionManager.Instance.IsActive)
+            {
+                tracker.OnPooledSpawned(__result);
+            }
+        }
 
-    // Phase 5c collisions of replicated entities (docs/SYNC_CONTRACT.md D7).
-    // - A spawned entity never reacts to the partner's proxy: on the host the guest decides its own hits, and
-    //   on the guest a mirror touching the host's proxy must not end early. (Damage to a proxy was already
-    //   dropped by PlayerDamageSyncPatches; this also stops the hazard from dying or bursting on it.)
-    //   The host replays a reported GuestHazardHit with EntityReplicator.ReplayingGuestHit set.
-    // - While a registered entity runs its collision code, EntityReplicator.CollidingEntity names it, so the
-    //   guest knows which mirror hurt its player.
+        [HarmonyPatch("Recycle", new[] { typeof(GameObject), typeof(GameObject) })]
+        [HarmonyPrefix]
+        private static void Recycle_Prefix(GameObject obj)
+        {
+            EntityTracker tracker = EntityTracker.Instance;
+            if (tracker != null && CoopSessionManager.Instance != null && CoopSessionManager.Instance.IsActive)
+            {
+                tracker.OnPooledRecycled(obj);
+            }
+        }
+
+        [HarmonyPatch("RecycleAll", new[] { typeof(GameObject) })]
+        [HarmonyPrefix]
+        private static void RecycleAllPrefab_Prefix(GameObject prefab)
+        {
+            EntityTracker tracker = EntityTracker.Instance;
+            if (tracker != null && CoopSessionManager.Instance != null && CoopSessionManager.Instance.IsActive)
+            {
+                tracker.OnPooledRecycleAll(prefab);
+            }
+        }
+
+        [HarmonyPatch("RecycleAll", new System.Type[0])]
+        [HarmonyPrefix]
+        private static void RecycleAll_Prefix()
+        {
+            EntityTracker tracker = EntityTracker.Instance;
+            if (tracker != null && CoopSessionManager.Instance != null && CoopSessionManager.Instance.IsActive)
+            {
+                tracker.OnPooledRecycleAll(null);
+            }
+        }
+    }
+
+    // Replicated entity collisions (docs/SYNC_CONTRACT.md D8):
+    // - Suppress unverified/stray guest spawns before LateUpdate classifies them (zero 1-frame phantom hits).
+    // - A spawned entity never reacts to the partner's proxy unless the host is replaying GuestHazardHit.
+    // - EntityReplicator.CollidingEntity tracks which mirror hit the guest locally.
     [HarmonyPatch(typeof(AbstractCollidableObject))]
     internal static class EntityCollisionPatches
     {
         [HarmonyPatch("checkCollision")]
         [HarmonyPrefix]
-        private static bool CheckCollision_Prefix(AbstractCollidableObject __instance, Collider2D col, out AbstractCollidableObject __state)
+        internal static bool CheckCollision_Prefix(AbstractCollidableObject __instance, Collider2D col, CollisionPhase phase, out AbstractMonoBehaviour __state)
         {
             __state = EntityReplicator.CollidingEntity;
             CoopSessionManager session = CoopSessionManager.Instance;
             EntityTracker tracker = EntityTracker.Instance;
-            if (session == null || !session.IsActive || tracker == null || !tracker.LevelStarted
-                || !tracker.Registry.TryGetId(__instance, out uint id))
+            if (session == null || !session.IsActive || tracker == null || !tracker.LevelStarted)
             {
                 return true;
             }
-            if (EntityRegistry<AbstractCollidableObject>.KindOf(id) == EntityKind.Spawned && col != null && !EntityReplicator.ReplayingGuestHit)
+            if (!session.IsHost && tracker.IsSuppressed(__instance))
+            {
+                if (EntityTracker.IsIgnored(__instance))
+                {
+                    tracker.UnsuppressIfPlayerOwned(__instance);
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            if (!session.IsHost && EntityReplicator.Instance != null
+                && EntityReplicator.Instance.TryHandleGuestHazardCollision(__instance, col, phase))
+            {
+                return false;
+            }
+            uint id = tracker.NetIdOf(__instance);
+            if (id == 0)
+            {
+                return true;
+            }
+            AbstractMonoBehaviour targetEntity = tracker.Registry.TryGet(id, out AbstractMonoBehaviour ownerObj) && ownerObj != null
+                ? ownerObj
+                : __instance;
+            if (col != null && !EntityReplicator.ReplayingGuestHit && IsHazardForProxy(targetEntity, id))
             {
                 AbstractPlayerController owner = col.GetComponentInParent<AbstractPlayerController>();
                 if (owner != null && owner.id == session.RemotePlayerId)
@@ -70,15 +132,48 @@ namespace CoopHead.Plugin.Patches
                     return false;
                 }
             }
-            EntityReplicator.CollidingEntity = __instance;
+            EntityReplicator.CollidingEntity = targetEntity;
             return true;
+        }
+
+        private static bool IsHazardForProxy(AbstractMonoBehaviour c, uint id)
+        {
+            if (c is LevelPlatform || c is AbstractSwitch)
+            {
+                return false;
+            }
+            if (EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
+            {
+                return true;
+            }
+            return c is AbstractLevelEntity || c is AbstractProjectile;
         }
 
         [HarmonyPatch("checkCollision")]
         [HarmonyPostfix]
-        private static void CheckCollision_Postfix(AbstractCollidableObject __state)
+        internal static void CheckCollision_Postfix(AbstractMonoBehaviour __state)
         {
             EntityReplicator.CollidingEntity = __state;
+        }
+    }
+
+    // AbstractProjectile overrides checkCollision with a lifetime < SafeTime early return before base.checkCollision.
+    // Patch it too so Guest mirrors (where Update() is silenced and lifetime stays 0) still detect player hits.
+    [HarmonyPatch(typeof(AbstractProjectile))]
+    internal static class EntityProjectileCollisionPatches
+    {
+        [HarmonyPatch("checkCollision")]
+        [HarmonyPrefix]
+        private static bool CheckCollision_Prefix(AbstractProjectile __instance, Collider2D col, CollisionPhase phase, out AbstractMonoBehaviour __state)
+        {
+            return EntityCollisionPatches.CheckCollision_Prefix(__instance, col, phase, out __state);
+        }
+
+        [HarmonyPatch("checkCollision")]
+        [HarmonyPostfix]
+        private static void CheckCollision_Postfix(AbstractMonoBehaviour __state)
+        {
+            EntityCollisionPatches.CheckCollision_Postfix(__state);
         }
     }
 
@@ -98,7 +193,7 @@ namespace CoopHead.Plugin.Patches
         private static void TakeDamage_Postfix(PlayerDamageReceiver __instance, int __state)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
-            AbstractCollidableObject hazard = EntityReplicator.CollidingEntity;
+            AbstractMonoBehaviour hazard = EntityReplicator.CollidingEntity;
             if (session == null || !session.IsActive || session.IsHost || hazard == null || __state < 0)
             {
                 return;
@@ -109,28 +204,5 @@ namespace CoopHead.Plugin.Patches
                 EntityReplicator.Instance?.OnLocalPlayerHitBy(hazard);
             }
         }
-    }
-}
-
-namespace CoopHead.Plugin.Patches
-{
-    // D13: only the host ends a mirror. A mirror is a bare prefab instance, so its own distance or lifetime
-    // timer could end it before the host's projectile; those deaths are skipped for mirrors.
-    [HarmonyPatch(typeof(AbstractProjectile))]
-    internal static class MirrorLifetimePatches
-    {
-        private static bool IsMirror(AbstractProjectile p)
-        {
-            EntityReplicator rep = EntityReplicator.Instance;
-            return rep != null && rep.IsMirror(p);
-        }
-
-        [HarmonyPatch("OnDieDistance")]
-        [HarmonyPrefix]
-        private static bool OnDieDistance_Prefix(AbstractProjectile __instance) => !IsMirror(__instance);
-
-        [HarmonyPatch("OnDieLifetime")]
-        [HarmonyPrefix]
-        private static bool OnDieLifetime_Prefix(AbstractProjectile __instance) => !IsMirror(__instance);
     }
 }

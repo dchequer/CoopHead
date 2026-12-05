@@ -21,7 +21,6 @@ namespace CoopHead.Core.Net
         public void WriteByte(byte value) => _writer.Write(value);
         public void WriteBool(bool value) => _writer.Write(value ? (byte)1 : (byte)0);
         public void WriteSByte(sbyte value) => _writer.Write(value);
-        public void WriteInt16(short value) => _writer.Write(value);
         public void WriteUInt16(ushort value) => _writer.Write(value);
         public void WriteInt32(int value) => _writer.Write(value);
         public void WriteUInt32(uint value) => _writer.Write(value);
@@ -83,7 +82,6 @@ namespace CoopHead.Core.Net
         public byte ReadByte() => _reader.ReadByte();
         public bool ReadBool() => _reader.ReadByte() != 0;
         public sbyte ReadSByte() => _reader.ReadSByte();
-        public short ReadInt16() => _reader.ReadInt16();
         public ushort ReadUInt16() => _reader.ReadUInt16();
         public int ReadInt32() => _reader.ReadInt32();
         public uint ReadUInt32() => _reader.ReadUInt32();

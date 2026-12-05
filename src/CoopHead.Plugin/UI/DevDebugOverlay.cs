@@ -38,27 +38,22 @@ namespace CoopHead.Plugin.UI
             public Vector2 PartnerSeenPos;
             public bool HasSelf;
             public bool HasPartner;
-            // Phase 5b entity registry and target/hit diagnostics
+            // Entity & world replication diagnostics
             public int SceneEntities;
             public uint SceneHash;
-            public int Bosses;
             public int Spawned;
             public int LiveSpawned;
             public uint SpawnHash;
             public int IdCollisions;
-            public int Targets;
-            public int TargetUnderflows;
-            public int TargetSkipped;
             public int HitFallbacks;
             public int HitMisses;
-            // Phase 5c replication
-            public int Inert;
+            public int PoolSpawns;
+            public int Suppressed;
             public int MirrorMisses;
             public int HazardHits;
             public int HitsByNetId;
-            public int PatternSteps;
-            public int PatternUsed;
-            public int PatternAhead;
+            public int WorldSfx;
+            public int WorldVfx;
         }
 
         public static bool Enabled { get; set; }
@@ -171,27 +166,27 @@ namespace CoopHead.Plugin.UI
                 var reg = tracker.Registry;
                 s.SceneEntities = reg.SceneCount;
                 s.SceneHash = reg.SceneHash;
-                s.Bosses = reg.BossCount;
                 s.Spawned = reg.TotalSpawned;
                 s.LiveSpawned = reg.LiveSpawned;
                 s.SpawnHash = reg.SpawnOrderHash;
                 s.IdCollisions = reg.Collisions;
+                s.PoolSpawns = tracker.PoolSpawns;
+                s.Suppressed = tracker.SuppressedCount;
             }
-            s.Targets = LevelSyncController.TargetsSentOrUsed;
-            s.TargetUnderflows = LevelSyncController.TargetQueue.Underflows;
-            s.TargetSkipped = LevelSyncController.TargetQueue.Skipped;
             s.HitFallbacks = LevelSyncController.HitLookups.Fallback;
             s.HitMisses = LevelSyncController.HitLookups.Missed;
             s.HitsByNetId = LevelSyncController.HitLookups.ByNetId;
-            s.PatternSteps = PatternSync.HostSteps;
-            s.PatternUsed = PatternSync.UsedHost;
-            s.PatternAhead = PatternSync.RanAhead;
             EntityReplicator rep = EntityReplicator.Instance;
             if (rep != null)
             {
-                s.Inert = rep.InertTotal;
                 s.MirrorMisses = rep.MirrorMisses;
                 s.HazardHits = rep.GuestHazardHits;
+            }
+            WorldSyncController world = WorldSyncController.Instance;
+            if (world != null)
+            {
+                s.WorldSfx = world.WorldSfxCount;
+                s.WorldVfx = world.WorldVfxCount;
             }
             return s;
         }
@@ -248,23 +243,19 @@ namespace CoopHead.Plugin.UI
             w.WriteSingle(s.PartnerSeenPos.y);
             w.WriteInt32(s.SceneEntities);
             w.WriteUInt32(s.SceneHash);
-            w.WriteInt32(s.Bosses);
             w.WriteInt32(s.Spawned);
             w.WriteInt32(s.LiveSpawned);
             w.WriteUInt32(s.SpawnHash);
             w.WriteInt32(s.IdCollisions);
-            w.WriteInt32(s.Targets);
-            w.WriteInt32(s.TargetUnderflows);
-            w.WriteInt32(s.TargetSkipped);
             w.WriteInt32(s.HitFallbacks);
             w.WriteInt32(s.HitMisses);
-            w.WriteInt32(s.Inert);
+            w.WriteInt32(s.PoolSpawns);
+            w.WriteInt32(s.Suppressed);
             w.WriteInt32(s.MirrorMisses);
             w.WriteInt32(s.HazardHits);
             w.WriteInt32(s.HitsByNetId);
-            w.WriteInt32(s.PatternSteps);
-            w.WriteInt32(s.PatternUsed);
-            w.WriteInt32(s.PatternAhead);
+            w.WriteInt32(s.WorldSfx);
+            w.WriteInt32(s.WorldVfx);
             _session.Send(PacketType.DebugStats, w, SendMode.Unreliable);
         }
 
@@ -290,23 +281,19 @@ namespace CoopHead.Plugin.UI
             s.PartnerSeenPos = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             s.SceneEntities = reader.ReadInt32();
             s.SceneHash = reader.ReadUInt32();
-            s.Bosses = reader.ReadInt32();
             s.Spawned = reader.ReadInt32();
             s.LiveSpawned = reader.ReadInt32();
             s.SpawnHash = reader.ReadUInt32();
             s.IdCollisions = reader.ReadInt32();
-            s.Targets = reader.ReadInt32();
-            s.TargetUnderflows = reader.ReadInt32();
-            s.TargetSkipped = reader.ReadInt32();
             s.HitFallbacks = reader.ReadInt32();
             s.HitMisses = reader.ReadInt32();
-            s.Inert = reader.ReadInt32();
+            s.PoolSpawns = reader.ReadInt32();
+            s.Suppressed = reader.ReadInt32();
             s.MirrorMisses = reader.ReadInt32();
             s.HazardHits = reader.ReadInt32();
             s.HitsByNetId = reader.ReadInt32();
-            s.PatternSteps = reader.ReadInt32();
-            s.PatternUsed = reader.ReadInt32();
-            s.PatternAhead = reader.ReadInt32();
+            s.WorldSfx = reader.ReadInt32();
+            s.WorldVfx = reader.ReadInt32();
 
             _remote = s;
             _hasRemote = true;
@@ -477,7 +464,6 @@ namespace CoopHead.Plugin.UI
             // so count and order should match too; a difference means a spawn or destroy was missed.
             bool sceneDiff = _local.SceneHash != _remote.SceneHash || _local.SceneEntities != _remote.SceneEntities;
             rows.Add(new Row { Name = "Scene ids", Here = _local.SceneEntities + " " + _local.SceneHash.ToString("X8"), Partner = _remote.SceneEntities + " " + _remote.SceneHash.ToString("X8"), Diff = sceneDiff ? "DIFFERENT" : "same", Bad = sceneDiff });
-            rows.Add(new Row { Name = "Spawned bosses", Here = _local.Bosses.ToString(), Partner = _remote.Bosses.ToString(), Diff = (_local.Bosses - _remote.Bosses).ToString(), Bad = _local.Bosses != _remote.Bosses });
             bool spawnOrderDiff = _local.SpawnHash != _remote.SpawnHash;
             rows.Add(new Row { Name = "Spawned (total)", Here = _local.Spawned.ToString(), Partner = _remote.Spawned.ToString(), Diff = (_local.Spawned - _remote.Spawned) + (spawnOrderDiff ? ", order diverged" : ", same order"), Bad = spawnOrderDiff });
             rows.Add(new Row { Name = "Spawned (live)", Here = _local.LiveSpawned.ToString(), Partner = _remote.LiveSpawned.ToString(), Diff = (_local.LiveSpawned - _remote.LiveSpawned).ToString() });
@@ -486,13 +472,11 @@ namespace CoopHead.Plugin.UI
                 rows.Add(new Row { Name = "Id collisions", Here = _local.IdCollisions.ToString(), Partner = _remote.IdCollisions.ToString(), Bad = true });
             }
             Sample guest = _session.IsHost ? _remote : _local;
-            bool targetGaps = guest.TargetUnderflows > 0 || guest.TargetSkipped > 0;
-            rows.Add(new Row { Name = "Boss targets", Here = _local.Targets.ToString(), Partner = _remote.Targets.ToString(), Diff = "guest: " + guest.TargetUnderflows + " missing, " + guest.TargetSkipped + " unused", Bad = targetGaps });
+            Sample hostSample = _session.IsHost ? _local : _remote;
             rows.Add(new Row { Name = "Hit lookup", Here = _local.HitFallbacks + " fb / " + _local.HitMisses + " miss", Partner = _remote.HitFallbacks + " fb / " + _remote.HitMisses + " miss", Bad = _local.HitMisses > 0 || _remote.HitMisses > 0 });
             rows.Add(new Row { Name = "Hits by netId", Here = _local.HitsByNetId.ToString(), Partner = _remote.HitsByNetId.ToString() });
-            Sample hostSample = _session.IsHost ? _local : _remote;
-            rows.Add(new Row { Name = "Boss patterns", Here = "host " + hostSample.PatternSteps, Partner = "guest used " + guest.PatternUsed, Diff = guest.PatternAhead + " ahead", Bad = hostSample.PatternSteps > 0 && guest.PatternUsed + guest.PatternAhead < hostSample.PatternSteps - 2 });
-            rows.Add(new Row { Name = "Guest puppets", Here = guest.Inert + " inert", Diff = guest.MirrorMisses + " no prefab, " + guest.HazardHits + " hits sent", Bad = guest.MirrorMisses > 0 });
+            rows.Add(new Row { Name = "Thin-Guest", Here = "pool " + hostSample.PoolSpawns, Partner = guest.Suppressed + " muted", Diff = guest.MirrorMisses + " miss, " + guest.HazardHits + " hits", Bad = guest.MirrorMisses > 0 });
+            rows.Add(new Row { Name = "World SFX/VFX", Here = _local.WorldSfx + " / " + _local.WorldVfx, Partner = _remote.WorldSfx + " / " + _remote.WorldVfx });
 
             // Alive/dead must agree: a partner counted alive here while dead there moves the camera (Run & Gun walls).
             bool aliveDiff = _local.HasPartner != _remote.HasSelf || _remote.HasPartner != _local.HasSelf;

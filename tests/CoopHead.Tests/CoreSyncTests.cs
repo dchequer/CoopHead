@@ -65,6 +65,7 @@ namespace CoopHead.Tests
         {
             Assert.True(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.SceneTransitionExecute)); // 21
             Assert.True(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.GuestHazardHit));         // 49
+            Assert.True(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.CameraState));            // 53
             Assert.False(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.SaveSnapshotChunk));     // 10
             Assert.False(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.HandshakeAck));          // 2
             Assert.False(SceneFraming.IsSceneScoped(CoopHead.Core.Net.PacketType.DebugStats));            // 60
@@ -108,60 +109,57 @@ namespace CoopHead.Tests
         }
 
         [Fact]
-        public void BossTargetQueue_KeepsFifoOrderAcrossBursts()
+        public void WorldWire_RoundTrips_SfxVfxForcesAndCamera()
         {
-            var q = new BossTargetQueue();
-            q.Reset(transitionId: 3);
-            q.Enqueue(3, stateIndex: 0, seq: 0, target: 1);
-            q.Enqueue(3, 0, 1, 0);
-            q.Enqueue(3, 0, 2, 1);
+            var w = new CoopHead.Core.Net.PacketWriter();
+            WorldWire.WriteSfx(w, new WorldSfxMessage { Op = CoopHead.Core.Net.WorldSfxOp.PlayLoop, Key = "frogs_fan_loop", IntArg = 2 });
+            WorldWire.WriteVfx(w, new WorldVfxMessage { PrefabKey = "Effect/Dust", PosX = 12.5f, PosY = -3f, ScaleX = -1f, ScaleY = 1f, RotZ = 45f });
+            WorldWire.WriteForces(w, new PlayerForcesState
+            {
+                GroundForce = 120f,
+                AirForce = -35f,
+                Forces = new[] { new ExternalForceItem { YAxis = true, Value = 85f } }
+            });
+            WorldWire.WriteCamera(w, new CameraStateData
+            {
+                PosX = 240f,
+                PosY = 18f,
+                OrthoSize = 360f,
+                Locked = true,
+                AutoScrolling = true,
+                Left = -640f,
+                Right = 1280f,
+                Bottom = -360f,
+                Top = 360f
+            });
 
-            Assert.True(q.TryDequeue(3, 0, out byte a));
-            Assert.True(q.TryDequeue(3, 0, out byte b));
-            Assert.True(q.TryDequeue(3, 0, out byte c));
-            Assert.Equal(new byte[] { 1, 0, 1 }, new[] { a, b, c });
-            Assert.Equal(0, q.Underflows);
-            Assert.Equal(0, q.Skipped);
-        }
+            byte[] bytes = w.ToArray();
+            var r = new CoopHead.Core.Net.PacketReader(bytes, 0, bytes.Length);
+            WorldSfxMessage sfx = WorldWire.ReadSfx(r);
+            Assert.Equal(CoopHead.Core.Net.WorldSfxOp.PlayLoop, sfx.Op);
+            Assert.Equal("frogs_fan_loop", sfx.Key);
+            Assert.Equal(2, sfx.IntArg);
 
-        [Fact]
-        public void BossTargetQueue_SkipsOldPhasesAndHoldsFuturePhases()
-        {
-            var q = new BossTargetQueue();
-            q.Reset(1);
-            q.Enqueue(1, stateIndex: 0, seq: 0, target: 1);
-            q.Enqueue(1, 0, 1, 1);
-            q.Enqueue(1, 2, 2, 0);
+            WorldVfxMessage vfx = WorldWire.ReadVfx(r);
+            Assert.Equal("Effect/Dust", vfx.PrefabKey);
+            Assert.Equal(12.5f, vfx.PosX);
+            Assert.Equal(-1f, vfx.ScaleX);
+            Assert.Equal(45f, vfx.RotZ);
 
-            // The guest's boss has already reached phase 1: phase-0 targets are stale.
-            Assert.False(q.TryDequeue(1, 1, out _));
-            Assert.Equal(2, q.Skipped);
-            Assert.Equal(1, q.Underflows);
-            Assert.Equal(1, q.Count); // the phase-2 target waits
+            PlayerForcesState forces = WorldWire.ReadForces(r);
+            Assert.Equal(120f, forces.GroundForce);
+            Assert.Equal(-35f, forces.AirForce);
+            Assert.Single(forces.Forces);
+            Assert.True(forces.Forces[0].YAxis);
+            Assert.Equal(85f, forces.Forces[0].Value);
 
-            Assert.True(q.TryDequeue(1, 2, out byte target));
-            Assert.Equal(0, target);
-        }
-
-        [Fact]
-        public void BossTargetQueue_IgnoresOtherTransitionsAndCountsSequenceGaps()
-        {
-            var q = new BossTargetQueue();
-            q.Reset(5);
-            q.Enqueue(4, 0, 0, 1); // previous scene: ignored
-            Assert.Equal(0, q.Count);
-            Assert.Equal(1, q.Skipped);
-
-            q.Enqueue(5, 0, 0, 1);
-            q.Enqueue(5, 0, 3, 0); // seq 1 and 2 never arrived
-            Assert.Equal(3, q.Skipped);
-
-            Assert.False(q.TryDequeue(4, 0, out _)); // asked for the wrong scene
-            Assert.Equal(1, q.Underflows);
-
-            q.Reset(6); // leaving the scene drops what was queued
-            Assert.Equal(0, q.Count);
-            Assert.Equal(5, q.Skipped);
+            CameraStateData cam = WorldWire.ReadCamera(r);
+            Assert.Equal(240f, cam.PosX);
+            Assert.Equal(360f, cam.OrthoSize);
+            Assert.True(cam.Locked);
+            Assert.True(cam.AutoScrolling);
+            Assert.Equal(1280f, cam.Right);
+            Assert.Equal(0, r.Remaining);
         }
     }
 }
