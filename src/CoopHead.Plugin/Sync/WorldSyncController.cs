@@ -164,6 +164,25 @@ namespace CoopHead.Plugin.Sync
             _session.Send(PacketType.WorldSfx, w, SendMode.Reliable);
         }
 
+        public void HostEmitSfxFade(WorldSfxOp op, string key, float startVolume, float endVolume, float time)
+        {
+            if (!IsActiveLevel || !_session.IsHost || IsLocalPlayerOrUiSfx(key))
+            {
+                return;
+            }
+            WorldSfxCount++;
+            PacketWriter w = new PacketWriter(64);
+            WorldWire.WriteSfx(w, new WorldSfxMessage
+            {
+                Op = op,
+                Key = key ?? string.Empty,
+                FloatA = startVolume,
+                FloatB = endVolume,
+                FloatC = time
+            });
+            _session.Send(PacketType.WorldSfx, w, SendMode.Reliable);
+        }
+
         public void HostEmitVfx(Effect effect, Vector3 pos, Vector3 scale)
         {
             if (!IsActiveLevel || !_session.IsHost || effect == null || IsLocalPlayerOrUiEffect(effect))
@@ -334,6 +353,12 @@ namespace CoopHead.Plugin.Sync
                         break;
                     case WorldSfxOp.StartBgmAlternate:
                         AudioManager.StartBGMAlternate(msg.IntArg);
+                        break;
+                    case WorldSfxOp.FadeSfxVolume:
+                        AudioManager.FadeSFXVolume(msg.Key, msg.FloatA, msg.FloatB, msg.FloatC);
+                        break;
+                    case WorldSfxOp.FadeSfxVolumeLinear:
+                        AudioManager.FadeSFXVolumeLinear(msg.Key, msg.FloatA, msg.FloatB, msg.FloatC);
                         break;
                 }
             }

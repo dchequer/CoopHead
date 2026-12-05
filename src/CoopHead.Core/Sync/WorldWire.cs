@@ -8,6 +8,9 @@ namespace CoopHead.Core.Sync
         public WorldSfxOp Op;
         public string Key;
         public int IntArg;
+        public float FloatA;
+        public float FloatB;
+        public float FloatC;
     }
 
     public struct WorldVfxMessage
@@ -56,15 +59,36 @@ namespace CoopHead.Core.Sync
             w.WriteByte((byte)msg.Op);
             w.WriteString(msg.Key ?? string.Empty);
             w.WriteInt32(msg.IntArg);
+            if (msg.Op == WorldSfxOp.FadeSfxVolume || msg.Op == WorldSfxOp.FadeSfxVolumeLinear)
+            {
+                w.WriteSingle(msg.FloatA);
+                w.WriteSingle(msg.FloatB);
+                w.WriteSingle(msg.FloatC);
+            }
         }
 
         public static WorldSfxMessage ReadSfx(PacketReader r)
         {
+            WorldSfxOp op = (WorldSfxOp)r.ReadByte();
+            string key = r.ReadString() ?? string.Empty;
+            int intArg = r.ReadInt32();
+            float floatA = 0f;
+            float floatB = 0f;
+            float floatC = 0f;
+            if (op == WorldSfxOp.FadeSfxVolume || op == WorldSfxOp.FadeSfxVolumeLinear)
+            {
+                floatA = r.ReadSingle();
+                floatB = r.ReadSingle();
+                floatC = r.ReadSingle();
+            }
             return new WorldSfxMessage
             {
-                Op = (WorldSfxOp)r.ReadByte(),
-                Key = r.ReadString() ?? string.Empty,
-                IntArg = r.ReadInt32()
+                Op = op,
+                Key = key,
+                IntArg = intArg,
+                FloatA = floatA,
+                FloatB = floatB,
+                FloatC = floatC
             };
         }
 
