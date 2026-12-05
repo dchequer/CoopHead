@@ -65,6 +65,11 @@ namespace CoopHead.Plugin.UI
                 CoopSessionManager.Instance?.Log?.LogInfo("Dev build of CoopHead: skipping the update check.");
                 return;
             }
+            if (ModVersion.IsAlphaBuild(CoopSessionManager.LocalModVersion))
+            {
+                CoopSessionManager.Instance?.Log?.LogInfo("Alpha branch build of CoopHead (" + CoopSessionManager.LocalModVersion + "): skipping startup update check.");
+                return;
+            }
             StartCoroutine(CheckLatestRelease());
         }
 
