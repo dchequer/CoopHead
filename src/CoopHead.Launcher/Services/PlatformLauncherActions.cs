@@ -33,7 +33,7 @@ namespace CoopHead.Launcher.Services
                     return string.Empty;
                 }
                 string tag = File.ReadAllText(SelectionFilePath).Trim();
-                return PluginUpdater.IsPublishedVersionTag(tag) ? tag : string.Empty;
+                return PluginUpdater.IsInstallableTag(tag, includeAlpha: true) ? tag : string.Empty;
             }
             catch
             {

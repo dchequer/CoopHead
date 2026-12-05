@@ -50,6 +50,7 @@ namespace CoopHead.Launcher.ViewModels
         private bool _releaseTagsLoaded;
         private string? _updateCheckError;
         private bool _includeBeta = ReleaseChannel.IncludeBeta();
+        private bool _includeAlpha = ReleaseChannel.IncludeAlpha();
         private bool _suppressSelectionUpdate;
 
         private bool _forceReinstallBepInEx;
@@ -188,7 +189,25 @@ namespace CoopHead.Launcher.ViewModels
                 _includeBeta = value;
                 LauncherPreferences.SetIncludeBetaAndSync(value, _cupheadDir, _driver);
                 OnPropertyChanged();
-                _ = OnBetaChannelToggledAsync();
+                _ = OnChannelToggledAsync();
+            }
+        }
+
+        public bool IncludeAlpha
+        {
+            get => _includeAlpha;
+            set
+            {
+                if (_includeAlpha == value) return;
+                _includeAlpha = value;
+                ReleaseChannel.SetIncludeAlpha(value);
+                if (!value && PluginUpdater.IsAlphaTag(_selectedReleaseTag))
+                {
+                    _selectedReleaseTag = string.Empty;
+                    LauncherPreferences.SaveSelectedReleaseTag(string.Empty);
+                }
+                OnPropertyChanged();
+                _ = OnChannelToggledAsync();
             }
         }
 
@@ -420,15 +439,15 @@ namespace CoopHead.Launcher.ViewModels
                 }
                 else if (IsSelectedReleaseInstalled(dir, ModInstaller.Inspect(dir, _driver), selected))
                 {
-                    message = $"CoopHead v{PluginUpdater.FormatBuildLabel(selected)} is already installed.";
+                    message = $"CoopHead {PluginUpdater.FormatPrefixedLabel(selected)} is already installed.";
                 }
                 else
                 {
-                    SetBusy(true, "UPDATING...", 10, $"Downloading CoopHead {PluginUpdater.FormatBuildLabel(selected)}...");
+                    SetBusy(true, "UPDATING...", 10, $"Downloading CoopHead {PluginUpdater.FormatPrefixedLabel(selected)}...");
                     await InstallSelectedInternalAsync(dir, _forceReinstallBepInEx, selected);
                     message = string.IsNullOrEmpty(_selectedReleaseTag)
-                        ? $"CoopHead updated to v{PluginUpdater.FormatBuildLabel(selected)}!"
-                        : $"CoopHead switched to v{PluginUpdater.FormatBuildLabel(selected)}.";
+                        ? $"CoopHead updated to {PluginUpdater.FormatPrefixedLabel(selected)}!"
+                        : $"CoopHead switched to {PluginUpdater.FormatPrefixedLabel(selected)}.";
                 }
             }
             catch (Exception ex)
@@ -515,7 +534,7 @@ namespace CoopHead.Launcher.ViewModels
             {
                 Task<UpdateManifest> latestTask = _updater.FetchLatestManifestAsync(_includeBeta);
                 Task<IReadOnlyList<string>>? tagsTask = (refreshVersions || !_releaseTagsLoaded)
-                    ? _updater.ListPublishedVersionTagsAsync(_includeBeta)
+                    ? _updater.ListPublishedVersionTagsAsync(_includeBeta, _includeAlpha)
                     : null;
 
                 _latestRelease = await latestTask;
@@ -566,7 +585,7 @@ namespace CoopHead.Launcher.ViewModels
             await CheckForUpdatesAsync(refreshVersions: false);
         }
 
-        private async Task OnBetaChannelToggledAsync()
+        private async Task OnChannelToggledAsync()
         {
             _releaseTagsLoaded = false;
             await CheckForUpdatesAsync(refreshVersions: true);
@@ -584,7 +603,7 @@ namespace CoopHead.Launcher.ViewModels
             {
                 ReleaseChoices.Clear();
                 string latestSuffix = _latestRelease != null
-                    ? $" (v{PluginUpdater.FormatBuildLabel(_latestRelease)})"
+                    ? $" ({PluginUpdater.FormatPrefixedLabel(_latestRelease)})"
                     : string.Empty;
                 var latestEntry = new ReleasePickerEntry
                 {
@@ -602,10 +621,14 @@ namespace CoopHead.Launcher.ViewModels
                 foreach (string tag in tags)
                 {
                     bool isLatest = _latestRelease != null && string.Equals(tag, _latestRelease.Tag, StringComparison.Ordinal);
+                    bool isAlpha = PluginUpdater.IsAlphaTag(tag);
+                    string label = isLatest
+                        ? $"{tag} (latest)"
+                        : isAlpha ? $"{tag} (alpha)" : tag;
                     ReleaseChoices.Add(new ReleasePickerEntry
                     {
                         Tag = tag,
-                        Label = isLatest ? $"{tag} (latest)" : tag
+                        Label = label
                     });
                 }
 
@@ -817,16 +840,16 @@ namespace CoopHead.Launcher.ViewModels
         private void RefreshDerivedProperties()
         {
             bool updateAvailable = _status.IsValidGameDirectory && IsUpdateAvailable(_status);
-            string? latestLabel = _latestRelease != null ? "v" + PluginUpdater.FormatBuildLabel(_latestRelease) : null;
+            string? latestLabel = _latestRelease != null ? PluginUpdater.FormatPrefixedLabel(_latestRelease) : null;
             string? selectedLabel = _selectedRelease != null
-                ? "v" + PluginUpdater.FormatBuildLabel(_selectedRelease)
+                ? PluginUpdater.FormatPrefixedLabel(_selectedRelease)
                 : string.IsNullOrEmpty(_selectedReleaseTag) ? null : _selectedReleaseTag;
             string? releaseTip = _selectedRelease != null ? "Selected release\n" + Describe(_selectedRelease) : _updateCheckError;
 
             // Version badge
             if (_status.InstalledManifest != null)
             {
-                VersionBadgeText = "v" + PluginUpdater.FormatBuildLabel(_status.InstalledManifest);
+                VersionBadgeText = PluginUpdater.FormatPrefixedLabel(_status.InstalledManifest);
                 VersionBadgeToolTip = "Installed plugin\n" + Describe(_status.InstalledManifest);
             }
             else if (_status.IsCoopHeadInstalled && !string.IsNullOrEmpty(_status.InstalledPluginVersion))
@@ -874,9 +897,9 @@ namespace CoopHead.Launcher.ViewModels
                 IsBepWarn = !_status.IsBepInExInstalled;
                 BepStatusText = _status.IsBepInExInstalled ? "Installed" : "Will be installed";
 
-                string installed = "v" + (_status.InstalledManifest != null
-                    ? PluginUpdater.FormatBuildLabel(_status.InstalledManifest)
-                    : PluginUpdater.TrimBuildMetadata(_status.InstalledPluginVersion));
+                string installed = _status.InstalledManifest != null
+                    ? PluginUpdater.FormatPrefixedLabel(_status.InstalledManifest)
+                    : "v" + PluginUpdater.TrimBuildMetadata(_status.InstalledPluginVersion);
                 if (!_status.IsCoopHeadInstalled)
                 {
                     ModStatusText = selectedLabel != null ? $"Not installed · {selectedLabel} selected" : "Not installed";
