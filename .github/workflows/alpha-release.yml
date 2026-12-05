@@ -1,0 +1,271 @@
+name: Alpha Branch Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Optional short slug (blank derives from branch name, creating tag alpha-<slug>)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: alpha-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Prepare Alpha Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      slug: ${{ steps.meta.outputs.slug }}
+      tag: ${{ steps.meta.outputs.tag }}
+      branch: ${{ steps.meta.outputs.branch }}
+      commit_short: ${{ steps.meta.outputs.commit_short }}
+      info_version: ${{ steps.meta.outputs.info_version }}
+      plugin_runner: ${{ steps.meta.outputs.plugin_runner }}
+    steps:
+      - name: Compute alpha tag and runner
+        id: meta
+        env:
+          INPUT_SLUG: ${{ inputs.slug || '' }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          VARS_PLUGIN_RUNNER: ${{ vars.PLUGIN_RUNNER || '' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          branch = os.environ["BRANCH_NAME"].strip()
+          if branch in ("master", "main"):
+              raise SystemExit("Run Alpha Branch Release from a feature branch, not master/main.")
+
+          raw = os.environ["INPUT_SLUG"].strip() or branch
+          slug = raw.lower().replace("/", "-").replace("_", "-")
+          if slug.startswith("alpha-"):
+              slug = slug[len("alpha-"):]
+          slug = re.sub(r"[^a-z0-9._-]+", "-", slug)
+          slug = re.sub(r"-{2,}", "-", slug).strip("._-")
+          slug = slug[:48].rstrip("._-")
+          if not slug:
+              raise SystemExit(f"Could not derive a valid alpha slug from {raw!r}.")
+
+          tag = f"alpha-{slug}"
+          short_sha = os.environ["COMMIT_SHA"][:7]
+          info_version = f"0.2.0-alpha.{slug}.{short_sha}"
+
+          runner_var = os.environ["VARS_PLUGIN_RUNNER"].strip()
+          if not runner_var:
+              plugin_runner_json = '["self-hosted","cuphead-deps"]'
+          elif runner_var.startswith("["):
+              json.loads(runner_var)
+              plugin_runner_json = runner_var
+          else:
+              labels = [x.strip() for x in runner_var.split(",") if x.strip()]
+              plugin_runner_json = json.dumps(labels[0] if len(labels) == 1 else labels)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"slug={slug}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"branch={branch}\n")
+              out.write(f"commit_short={short_sha}\n")
+              out.write(f"info_version={info_version}\n")
+              out.write(f"plugin_runner={plugin_runner_json}\n")
+          PY
+
+  dotnet-tests:
+    name: CoopHead.Tests
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Run unit tests
+        run: dotnet test tests/CoopHead.Tests/CoopHead.Tests.csproj -c Release
+
+  build-alpha-plugin:
+    name: Build Alpha Plugin & Manifest
+    needs: prepare
+    runs-on: ${{ fromJSON(needs.prepare.outputs.plugin_runner) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/.dotnet
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-plugin-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-plugin-nuget-
+
+      - name: Build CoopHead.Plugin & CoopHead.Core (net35) and generate manifest
+        env:
+          VAR_CUPHEAD_DIR: ${{ vars.CUPHEAD_DIR || '' }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          INFO_VERSION: ${{ needs.prepare.outputs.info_version }}
+          COMMIT_SHORT: ${{ needs.prepare.outputs.commit_short }}
+        run: |
+          set -euo pipefail
+          deps_src="${VAR_CUPHEAD_DIR:-${CupheadDir:-/cuphead-deps}}"
+          if [[ ! -f "$deps_src/Cuphead_Data/Managed/Assembly-CSharp.dll" ]]; then
+            echo "Cuphead Managed assemblies not found at $deps_src/Cuphead_Data/Managed/Assembly-CSharp.dll" >&2
+            exit 1
+          fi
+
+          stage="${RUNNER_TEMP:-/tmp}/cuphead-alpha-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          ln -s "$deps_src/Cuphead_Data" "$stage/Cuphead_Data"
+
+          if [[ -f "$deps_src/BepInEx/core/BepInEx.dll" && -f "$deps_src/BepInEx/core/0Harmony.dll" ]]; then
+            ln -s "$deps_src/BepInEx" "$stage/BepInEx"
+          else
+            bep_zip="${RUNNER_TEMP:-/tmp}/BepInEx_win_x64_5.4.23.6.zip"
+            expected_sha="6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755"
+            curl -fsSL --retry 2 \
+              "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip" \
+              -o "$bep_zip"
+            actual_sha="$(sha256sum "$bep_zip" | awk '{print $1}')"
+            if [[ "$actual_sha" != "$expected_sha" ]]; then
+              echo "BepInEx SHA-256 mismatch: expected $expected_sha, got $actual_sha" >&2
+              exit 1
+            fi
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -oq "$bep_zip" -d "$stage"
+            else
+              helper_dir="${RUNNER_TEMP:-/tmp}/unzip-alpha-helper"
+              rm -rf "$helper_dir" && mkdir -p "$helper_dir"
+              cat > "$helper_dir/Unzip.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net9.0</TargetFramework>
+            </PropertyGroup>
+          </Project>
+          EOF
+              cat > "$helper_dir/Program.cs" <<'EOF'
+          using System.IO.Compression;
+          ZipFile.ExtractToDirectory(args[0], args[1], overwriteFiles: true);
+          EOF
+              dotnet run --project "$helper_dir/Unzip.csproj" -- "$bep_zip" "$stage"
+              rm -rf "$helper_dir"
+            fi
+            rm -f "$bep_zip"
+          fi
+
+          dotnet build src/CoopHead.Plugin/CoopHead.Plugin.csproj \
+            -c Release \
+            -p:CopyToCupheadPlugins=false \
+            "-p:CupheadDir=$stage" \
+            "-p:Version=$INFO_VERSION"
+
+          out_dir="dist/alpha-assets"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
+          cp src/CoopHead.Plugin/bin/Release/net35/CoopHead.Plugin.dll "$out_dir/"
+          cp src/CoopHead.Plugin/bin/Release/net35/CoopHead.Core.dll "$out_dir/"
+
+          plugin_sha="$(sha256sum "$out_dir/CoopHead.Plugin.dll" | awk '{print $1}')"
+          core_sha="$(sha256sum "$out_dir/CoopHead.Core.dll" | awk '{print $1}')"
+          plugin_size="$(wc -c < "$out_dir/CoopHead.Plugin.dll" | tr -d ' ')"
+          core_size="$(wc -c < "$out_dir/CoopHead.Core.dll" | tr -d ' ')"
+          published_utc="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          cat > "$out_dir/coophead-manifest.json" <<EOF
+          {
+            "version": "$INFO_VERSION",
+            "tag": "$TAG",
+            "commit": "$COMMIT_SHORT",
+            "publishedUtc": "$published_utc",
+            "files": [
+              { "name": "CoopHead.Plugin.dll", "sha256": "$plugin_sha", "size": $plugin_size },
+              { "name": "CoopHead.Core.dll", "sha256": "$core_sha", "size": $core_size }
+            ]
+          }
+          EOF
+
+          python3 - <<PY
+          import zipfile
+          with zipfile.ZipFile("${out_dir}/CoopHead-${TAG}.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              for f in ("CoopHead.Plugin.dll", "CoopHead.Core.dll", "coophead-manifest.json"):
+                  zf.write(f"${out_dir}/{f}", f)
+          PY
+          ls -lh "$out_dir"
+
+      - name: Upload alpha plugin assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpha-plugin-assets
+          path: dist/alpha-assets/*
+          retention-days: 3
+
+  publish-alpha:
+    name: Publish Alpha Pre-release
+    needs: [prepare, dotnet-tests, build-alpha-plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download alpha assets
+        uses: actions/download-artifact@v4
+        with:
+          name: alpha-plugin-assets
+          path: alpha-assets
+
+      - name: Create or update alpha pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          INFO_VERSION: ${{ needs.prepare.outputs.info_version }}
+          COMMIT_SHORT: ${{ needs.prepare.outputs.commit_short }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          > **Alpha / Feature Branch Build (pre-release).** Enable *Include alpha / branch builds* in the CoopHead launcher and pick \`$TAG\` from the Plugin Version dropdown. Both players must run this exact commit.
+
+          - Branch: \`$BRANCH\`
+          - Commit: \`$COMMIT_SHORT\`
+          - Build stamp: \`$INFO_VERSION\`
+
+          This release is deleted automatically when the PR/branch closes.
+          EOF
+
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$COMMIT_SHA" -F force=true
+            gh release upload "$TAG" alpha-assets/* --clobber --repo "$GH_REPO"
+            gh release edit "$TAG" --prerelease --title "CoopHead $TAG" --notes-file notes.md --repo "$GH_REPO"
+          else
+            gh release create "$TAG" alpha-assets/* \
+              --repo "$GH_REPO" \
+              --target "$COMMIT_SHA" \
+              --prerelease \
+              --title "CoopHead $TAG" \
+              --notes-file notes.md
+          fi
