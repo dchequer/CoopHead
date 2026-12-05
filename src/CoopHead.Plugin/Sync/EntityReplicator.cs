@@ -46,10 +46,13 @@ namespace CoopHead.Plugin.Sync
         {
             public Transform Transform;
             public SpriteRenderer Sprite;
+            public Collider2D Collider;
             public bool BaseActive;
             public bool BaseFlipX;
             public bool BaseFlipY;
             public bool BaseHidden;
+            public bool BaseHasCollider;
+            public bool BaseColliderEnabled;
             public float BasePosX;
             public float BasePosY;
             public float BaseRotZ;
@@ -71,7 +74,9 @@ namespace CoopHead.Plugin.Sync
         private readonly Dictionary<uint, Animator> _animators = new Dictionary<uint, Animator>();
         private readonly Dictionary<uint, SpriteRenderer> _spriteRenderers = new Dictionary<uint, SpriteRenderer>();
         private readonly Dictionary<uint, Collider2D[]> _colliders = new Dictionary<uint, Collider2D[]>();
+        private readonly Dictionary<uint, int> _colliderChildCount = new Dictionary<uint, int>();
         private readonly Dictionary<uint, ChildTrack[]> _childTracks = new Dictionary<uint, ChildTrack[]>();
+        private readonly Dictionary<uint, HashSet<Collider2D>> _managedChildColliders = new Dictionary<uint, HashSet<Collider2D>>();
         private readonly Dictionary<uint, bool> _canHurt = new Dictionary<uint, bool>();
         private readonly List<EntitySpawn> _pendingSpawns = new List<EntitySpawn>();
         private readonly Dictionary<string, AbstractMonoBehaviour> _prefabs = new Dictionary<string, AbstractMonoBehaviour>();
@@ -113,7 +118,9 @@ namespace CoopHead.Plugin.Sync
             _animators.Clear();
             _spriteRenderers.Clear();
             _colliders.Clear();
+            _colliderChildCount.Clear();
             _childTracks.Clear();
+            _managedChildColliders.Clear();
             _canHurt.Clear();
             _pendingSpawns.Clear();
             _prefabs.Clear();
@@ -199,7 +206,9 @@ namespace CoopHead.Plugin.Sync
             _animators.Remove(netId);
             _spriteRenderers.Remove(netId);
             _colliders.Remove(netId);
+            _colliderChildCount.Remove(netId);
             _childTracks.Remove(netId);
+            _managedChildColliders.Remove(netId);
             _lastSentSceneActive.Remove(netId);
             PacketWriter w = new PacketWriter(8);
             EntityWire.WriteDestroy(w, netId);
@@ -226,6 +235,18 @@ namespace CoopHead.Plugin.Sync
             CollectChildTracks(c.transform, c.transform, list);
             ChildTrack[] arr = list.ToArray();
             _childTracks[netId] = arr;
+            HashSet<Collider2D> managed = null;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                if (arr[i].Collider != null)
+                {
+                    (managed ?? (managed = new HashSet<Collider2D>())).Add(arr[i].Collider);
+                }
+            }
+            if (managed != null)
+            {
+                _managedChildColliders[netId] = managed;
+            }
             return arr;
         }
 
@@ -234,10 +255,11 @@ namespace CoopHead.Plugin.Sync
             for (int i = 0; i < current.childCount && list.Count < 64; i++)
             {
                 Transform ch = current.GetChild(i);
-                if (ch != null && ch != root)
+                if (ch != null && ch != root && ch.name != "Damage Shit!")
                 {
                     SpriteRenderer sr = ch.GetComponent<SpriteRenderer>();
-                    if (ch.GetComponent<Renderer>() != null)
+                    Collider2D col = ch.GetComponent<Collider2D>();
+                    if (ch.GetComponent<Renderer>() != null || col != null)
                     {
                         Vector3 lp = ch.localPosition;
                         Vector3 ls = ch.localScale;
@@ -245,10 +267,13 @@ namespace CoopHead.Plugin.Sync
                         {
                             Transform = ch,
                             Sprite = sr,
+                            Collider = col,
                             BaseActive = ch.gameObject.activeSelf,
                             BaseFlipX = sr != null && sr.flipX,
                             BaseFlipY = sr != null && sr.flipY,
                             BaseHidden = sr != null && !sr.enabled,
+                            BaseHasCollider = col != null,
+                            BaseColliderEnabled = col != null && col.enabled,
                             BasePosX = lp.x,
                             BasePosY = lp.y,
                             BaseRotZ = ch.localEulerAngles.z,
@@ -263,10 +288,13 @@ namespace CoopHead.Plugin.Sync
 
         private Collider2D[] CollidersOf(uint netId, AbstractMonoBehaviour c)
         {
-            if (!_colliders.TryGetValue(netId, out Collider2D[] cols) || cols == null || cols.Length == 0)
+            int childCount = c != null ? c.transform.childCount : 0;
+            bool countChanged = !_colliderChildCount.TryGetValue(netId, out int knownCount) || knownCount != childCount;
+            if (countChanged || !_colliders.TryGetValue(netId, out Collider2D[] cols) || cols == null || cols.Length == 0)
             {
                 cols = c.GetComponentsInChildren<Collider2D>(true);
                 _colliders[netId] = cols;
+                _colliderChildCount[netId] = childCount;
             }
             return cols;
         }
@@ -479,6 +507,23 @@ namespace CoopHead.Plugin.Sync
                     s.HasAnim = true;
                     s.AnimHash = info.fullPathHash;
                     s.AnimTime = info.normalizedTime;
+                    if (anim.layerCount > 1)
+                    {
+                        int maxLayer = anim.layerCount > 8 ? 8 : anim.layerCount;
+                        var extra = new List<EntityAnimLayer>(maxLayer - 1);
+                        for (int li = 1; li < maxLayer; li++)
+                        {
+                            AnimatorStateInfo liInfo = anim.GetCurrentAnimatorStateInfo(li);
+                            extra.Add(new EntityAnimLayer
+                            {
+                                Layer = (byte)li,
+                                Weight = anim.GetLayerWeight(li),
+                                Hash = liInfo.fullPathHash,
+                                Time = liInfo.normalizedTime
+                            });
+                        }
+                        s.ExtraAnimLayers = extra;
+                    }
                 }
                 s.Dead = c is AbstractProjectile dying && dying.dead;
                 if (isActive)
@@ -512,6 +557,8 @@ namespace CoopHead.Plugin.Sync
                 bool fx = ct.Sprite != null && ct.Sprite.flipX;
                 bool fy = ct.Sprite != null && ct.Sprite.flipY;
                 bool hidden = ct.Sprite != null && !ct.Sprite.enabled;
+                bool hasCol = ct.Collider != null;
+                bool colEnabled = hasCol && ct.Collider.enabled;
                 Vector3 lp = ct.Transform.localPosition;
                 float lrz = ct.Transform.localEulerAngles.z;
                 Vector3 ls = ct.Transform.localScale;
@@ -521,6 +568,7 @@ namespace CoopHead.Plugin.Sync
                         && fx == ct.BaseFlipX
                         && fy == ct.BaseFlipY
                         && hidden == ct.BaseHidden
+                        && colEnabled == ct.BaseColliderEnabled
                         && Mathf.Abs(lp.x - ct.BasePosX) < 0.001f
                         && Mathf.Abs(lp.y - ct.BasePosY) < 0.001f
                         && Mathf.Abs(lrz - ct.BaseRotZ) < 0.01f
@@ -538,6 +586,8 @@ namespace CoopHead.Plugin.Sync
                     FlipX = fx,
                     FlipY = fy,
                     SpriteHidden = hidden,
+                    HasCollider = hasCol,
+                    ColliderEnabled = colEnabled,
                     LocalPosX = lp.x,
                     LocalPosY = lp.y,
                     LocalRotZ = lrz,
@@ -620,9 +670,11 @@ namespace CoopHead.Plugin.Sync
                 _targets.Remove(s.NetId);
                 _canHurt.Remove(s.NetId);
                 _colliders.Remove(s.NetId);
+                _colliderChildCount.Remove(s.NetId);
                 _animators.Remove(s.NetId);
                 _spriteRenderers.Remove(s.NetId);
                 _childTracks.Remove(s.NetId);
+                _managedChildColliders.Remove(s.NetId);
                 if (Registry != null && Registry.TryGet(s.NetId, out AbstractMonoBehaviour c))
                 {
                     Registry.Unregister(c);
@@ -692,6 +744,21 @@ namespace CoopHead.Plugin.Sync
                 sr.enabled = (s.Flags & EntitySpawnFlags.SpriteHidden) == 0;
             }
             ChildTracksOf(s.NetId, mirror);
+
+            // AbstractFrogsLevelSlotBullet creates its "Damage Shit!" platform hurtbox inside Start(), which
+            // never runs on silenced Guest mirrors; add the trigger CollisionChild here so drums/slot bullets hurt Guest.
+            if (mirror is AbstractFrogsLevelSlotBullet)
+            {
+                GameObject dmgGo = new GameObject("Damage Shit!");
+                dmgGo.transform.SetParent(mirror.transform, false);
+                dmgGo.transform.localPosition = Vector3.zero;
+                dmgGo.transform.localRotation = Quaternion.identity;
+                dmgGo.transform.localScale = Vector3.one;
+                BoxCollider2D box = dmgGo.AddComponent<BoxCollider2D>();
+                box.size = new Vector2(240f, 40f);
+                box.isTrigger = true;
+                dmgGo.AddComponent<CollisionChild>();
+            }
 
             // Thin-Guest: mirrors keep Animator, Renderer, Collider2D, DamageReceiver, and contact/parry hooks;
             // AI scripts/coroutines do not run (also eliminates MirrorDeathPatches / MirrorLifetimePatches).
@@ -851,18 +918,20 @@ namespace CoopHead.Plugin.Sync
                 if (!(c is LevelPlatform) && !(c is AbstractSwitch))
                 {
                     bool wantCol = !s.Dead && s.ColliderEnabled;
+                    _managedChildColliders.TryGetValue(kv.Key, out HashSet<Collider2D> managedCols);
                     Collider2D[] cols = CollidersOf(kv.Key, c);
                     for (int i = 0; i < cols.Length; i++)
                     {
-                        if (cols[i] != null && cols[i].enabled != wantCol)
+                        Collider2D col = cols[i];
+                        if (col != null && (managedCols == null || !managedCols.Contains(col)) && col.enabled != wantCol)
                         {
-                            cols[i].enabled = wantCol;
+                            col.enabled = wantCol;
                         }
                     }
                 }
                 if (s.Children != null && s.Children.Count > 0)
                 {
-                    ApplyChildren(kv.Key, c, s.Children);
+                    ApplyChildren(kv.Key, c, s.Children, s.Dead);
                 }
                 if (s.HasAnim)
                 {
@@ -874,13 +943,15 @@ namespace CoopHead.Plugin.Sync
                 _targets.Remove(_scratchIds[i]);
                 _canHurt.Remove(_scratchIds[i]);
                 _colliders.Remove(_scratchIds[i]);
+                _colliderChildCount.Remove(_scratchIds[i]);
                 _animators.Remove(_scratchIds[i]);
                 _spriteRenderers.Remove(_scratchIds[i]);
                 _childTracks.Remove(_scratchIds[i]);
+                _managedChildColliders.Remove(_scratchIds[i]);
             }
         }
 
-        private void ApplyChildren(uint netId, AbstractMonoBehaviour c, List<EntityChildState> children)
+        private void ApplyChildren(uint netId, AbstractMonoBehaviour c, List<EntityChildState> children, bool dead)
         {
             ChildTrack[] tracks = ChildTracksOf(netId, c);
             for (int i = 0; i < children.Count; i++)
@@ -913,6 +984,11 @@ namespace CoopHead.Plugin.Sync
                     bool vis = !cs.SpriteHidden;
                     if (ct.Sprite.enabled != vis) ct.Sprite.enabled = vis;
                 }
+                if (ct.Collider != null && cs.HasCollider)
+                {
+                    bool wantCol = !dead && cs.ColliderEnabled;
+                    if (ct.Collider.enabled != wantCol) ct.Collider.enabled = wantCol;
+                }
             }
         }
 
@@ -923,16 +999,45 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
-            AnimatorStateInfo info = anim.GetCurrentAnimatorStateInfo(0);
-            float hostTime = s.AnimTime > 1f ? s.AnimTime - Mathf.Floor(s.AnimTime) : s.AnimTime;
+            bool anyChanged = SyncAnimatorLayer(anim, 0, s.AnimHash, s.AnimTime);
+            if (s.ExtraAnimLayers != null)
+            {
+                for (int i = 0; i < s.ExtraAnimLayers.Count; i++)
+                {
+                    EntityAnimLayer el = s.ExtraAnimLayers[i];
+                    if (el.Layer >= anim.layerCount)
+                    {
+                        continue;
+                    }
+                    if (Mathf.Abs(anim.GetLayerWeight(el.Layer) - el.Weight) > 0.01f)
+                    {
+                        anim.SetLayerWeight(el.Layer, el.Weight);
+                    }
+                    if (SyncAnimatorLayer(anim, el.Layer, el.Hash, el.Time))
+                    {
+                        anyChanged = true;
+                    }
+                }
+            }
+            if (anyChanged)
+            {
+                anim.Update(0f);
+            }
+        }
+
+        private static bool SyncAnimatorLayer(Animator anim, int layer, int targetHash, float targetNormTime)
+        {
+            AnimatorStateInfo info = anim.GetCurrentAnimatorStateInfo(layer);
+            float hostTime = targetNormTime > 1f ? targetNormTime - Mathf.Floor(targetNormTime) : targetNormTime;
             float localTime = info.normalizedTime > 1f ? info.normalizedTime - Mathf.Floor(info.normalizedTime) : info.normalizedTime;
             float drift = Mathf.Abs(localTime - hostTime);
             drift = Mathf.Min(drift, 1f - drift) * Mathf.Max(info.length, 0.01f);
-            if (info.fullPathHash != s.AnimHash || drift > 0.15f)
+            if (info.fullPathHash != targetHash || drift > 0.15f)
             {
-                anim.Play(s.AnimHash, 0, hostTime);
-                anim.Update(0f);
+                anim.Play(targetHash, layer, hostTime);
+                return true;
             }
+            return false;
         }
 
         /// <summary>
