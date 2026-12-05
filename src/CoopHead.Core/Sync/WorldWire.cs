@@ -54,17 +54,34 @@ namespace CoopHead.Core.Sync
     /// </summary>
     public static class WorldWire
     {
+        private static int FloatCountForOp(WorldSfxOp op)
+        {
+            switch (op)
+            {
+                case WorldSfxOp.FadeSfxVolume:
+                case WorldSfxOp.FadeSfxVolumeLinear:
+                    return 3;
+                case WorldSfxOp.FadeBgmVolume:
+                case WorldSfxOp.ChangeBgmPitch:
+                case WorldSfxOp.ChangeSfxPitch:
+                    return 2;
+                case WorldSfxOp.Attenuation:
+                case WorldSfxOp.Pan:
+                    return 1;
+                default:
+                    return 0;
+            }
+        }
+
         public static void WriteSfx(PacketWriter w, WorldSfxMessage msg)
         {
             w.WriteByte((byte)msg.Op);
             w.WriteString(msg.Key ?? string.Empty);
             w.WriteInt32(msg.IntArg);
-            if (msg.Op == WorldSfxOp.FadeSfxVolume || msg.Op == WorldSfxOp.FadeSfxVolumeLinear)
-            {
-                w.WriteSingle(msg.FloatA);
-                w.WriteSingle(msg.FloatB);
-                w.WriteSingle(msg.FloatC);
-            }
+            int floats = FloatCountForOp(msg.Op);
+            if (floats >= 1) w.WriteSingle(msg.FloatA);
+            if (floats >= 2) w.WriteSingle(msg.FloatB);
+            if (floats >= 3) w.WriteSingle(msg.FloatC);
         }
 
         public static WorldSfxMessage ReadSfx(PacketReader r)
@@ -72,15 +89,10 @@ namespace CoopHead.Core.Sync
             WorldSfxOp op = (WorldSfxOp)r.ReadByte();
             string key = r.ReadString() ?? string.Empty;
             int intArg = r.ReadInt32();
-            float floatA = 0f;
-            float floatB = 0f;
-            float floatC = 0f;
-            if (op == WorldSfxOp.FadeSfxVolume || op == WorldSfxOp.FadeSfxVolumeLinear)
-            {
-                floatA = r.ReadSingle();
-                floatB = r.ReadSingle();
-                floatC = r.ReadSingle();
-            }
+            int floats = FloatCountForOp(op);
+            float floatA = floats >= 1 ? r.ReadSingle() : 0f;
+            float floatB = floats >= 2 ? r.ReadSingle() : 0f;
+            float floatC = floats >= 3 ? r.ReadSingle() : 0f;
             return new WorldSfxMessage
             {
                 Op = op,

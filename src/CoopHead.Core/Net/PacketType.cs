@@ -15,7 +15,8 @@ namespace CoopHead.Core.Net
         // v12: Dynamic EntityState Parryable + SpriteRenderer (FlipX/FlipY/SpriteHidden), non-collidable
         //     AbstractMonoBehaviour spawns, and dirty child transform/sprite states.
         // v13: WorldSfx FadeSfxVolume/FadeSfxVolumeLinear with fade parameters.
-        public const ushort Version = 13;
+        // v14: WorldSfx BGM, pitch, attenuation, and pan ops.
+        public const ushort Version = 14;
         public const int MaxSaveChunkBytes = 16384;
     }
 
@@ -90,7 +91,15 @@ namespace CoopHead.Core.Net
         StopAll = 6,
         StartBgmAlternate = 7,
         FadeSfxVolume = 8,
-        FadeSfxVolumeLinear = 9
+        FadeSfxVolumeLinear = 9,
+        FadeBgmVolume = 10,
+        PlayBgm = 11,
+        StopBgm = 12,
+        PlayBgmPlaylistManually = 13,
+        ChangeBgmPitch = 14,
+        ChangeSfxPitch = 15,
+        Attenuation = 16,
+        Pan = 17
     }
 
     public enum CoopPlayerMode : byte

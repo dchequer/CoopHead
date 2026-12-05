@@ -197,7 +197,7 @@ namespace CoopHead.Tests
             Assert.Equal(35, (byte)PacketType.ParryHit);
 
             // v11 keeps existing IDs, renames 22/29 to SceneReady/SceneGo, and adds WorldSfx..CameraState (50-53).
-            Assert.Equal(13, CoopProtocol.Version);
+            Assert.Equal(14, CoopProtocol.Version);
             Assert.Equal(16, (byte)PacketType.WorldTriggerRequest);
             Assert.Equal(22, (byte)PacketType.SceneReady);
             Assert.Equal(29, (byte)PacketType.SceneGo);
@@ -305,11 +305,32 @@ namespace CoopHead.Tests
                 FloatB = 0.1f,
                 FloatC = 1.5f
             };
+            var bgmPitch = new CoopHead.Core.Sync.WorldSfxMessage
+            {
+                Op = WorldSfxOp.ChangeBgmPitch,
+                Key = string.Empty,
+                FloatA = 0.5f,
+                FloatB = 0.25f
+            };
+            var pan = new CoopHead.Core.Sync.WorldSfxMessage
+            {
+                Op = WorldSfxOp.Pan,
+                Key = "chess_cannon",
+                FloatA = -0.75f
+            };
+            var stopBgm = new CoopHead.Core.Sync.WorldSfxMessage
+            {
+                Op = WorldSfxOp.StopBgm,
+                Key = string.Empty
+            };
 
-            var w = new PacketWriter(64);
+            var w = new PacketWriter(128);
             CoopHead.Core.Sync.WorldWire.WriteSfx(w, play);
             CoopHead.Core.Sync.WorldWire.WriteSfx(w, fade);
             CoopHead.Core.Sync.WorldWire.WriteSfx(w, fadeLinear);
+            CoopHead.Core.Sync.WorldWire.WriteSfx(w, bgmPitch);
+            CoopHead.Core.Sync.WorldWire.WriteSfx(w, pan);
+            CoopHead.Core.Sync.WorldWire.WriteSfx(w, stopBgm);
 
             byte[] raw = w.ToArray();
             var r = new PacketReader(raw, 0, raw.Length);
@@ -331,6 +352,19 @@ namespace CoopHead.Tests
             Assert.Equal(0.8f, outLinear.FloatA);
             Assert.Equal(0.1f, outLinear.FloatB);
             Assert.Equal(1.5f, outLinear.FloatC);
+
+            var outPitch = CoopHead.Core.Sync.WorldWire.ReadSfx(r);
+            Assert.Equal(WorldSfxOp.ChangeBgmPitch, outPitch.Op);
+            Assert.Equal(0.5f, outPitch.FloatA);
+            Assert.Equal(0.25f, outPitch.FloatB);
+
+            var outPan = CoopHead.Core.Sync.WorldWire.ReadSfx(r);
+            Assert.Equal(WorldSfxOp.Pan, outPan.Op);
+            Assert.Equal("chess_cannon", outPan.Key);
+            Assert.Equal(-0.75f, outPan.FloatA);
+
+            var outStopBgm = CoopHead.Core.Sync.WorldWire.ReadSfx(r);
+            Assert.Equal(WorldSfxOp.StopBgm, outStopBgm.Op);
             Assert.Equal(0, r.Remaining);
         }
     }
