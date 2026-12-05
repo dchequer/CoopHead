@@ -8,13 +8,16 @@ namespace CoopHead.Core.Net
         // v5 (docs/SYNC_CONTRACT.md): transitionId fencing, typed UI intents (WorldTriggerRequest, EquipCardInput,
         //     ShopSelection.Exit), host-authoritative entities (EntitySpawnDestroy, EntityStateBatch, GuestHazardHit).
         //     Existing v4 packet IDs are kept so logs stay comparable.
-        // v6: BossTargetSelected carries (stateIndex, targetSeq); DebugStats carries entity-registry diagnostics.
-        // v7: Phase 5c replication: EntitySpawnDestroy / EntityStateBatch / GuestHazardHit in use; ParryHit,
-        //     DealDamageToTarget and AuthoritativeReceiverHit carry the entity netId; DebugStats adds mirror counters.
-        // v8: EntitySpawnDestroy Spawn carries EntitySpawnFlags (parryable).
-        // v9: Spawn carries damage/collision-death masks, EntityStateBatch a dead flag; ScoreContribution (37).
-        // v10: BossPattern (38): the host's boss attack steps (AbstractLevelState.NextPattern).
-        public const ushort Version = 10;
+        // v6-v10: Puppet-mode replication + BossPattern + ScoreContribution.
+        // v11 (Thin-Guest): Drop puppet AI (BossPattern/BossTargetSelected), add ObjectPool lifecycle,
+        //     EntityState.Active, WorldSfx (50), WorldVfx (51), PlayerForces (52), CameraState (53), and rename
+        //     22/29 to SceneReady/SceneGo while keeping wire IDs.
+        // v12: Dynamic EntityState Parryable + SpriteRenderer (FlipX/FlipY/SpriteHidden), non-collidable
+        //     AbstractMonoBehaviour spawns, and dirty child transform/sprite states.
+        // v13: WorldSfx FadeSfxVolume/FadeSfxVolumeLinear with fade parameters.
+        // v14: WorldSfx BGM, pitch, attenuation, and pan ops.
+        // v15: Multi-layer EntityState Animator layers and child Collider2D state.
+        public const ushort Version = 15;
         public const int MaxSaveChunkBytes = 16384;
     }
 
@@ -42,14 +45,14 @@ namespace CoopHead.Core.Net
 
         SceneTransitionRequest = 20,
         SceneTransitionExecute = 21,
-        SceneLoadedReady = 22,
+        SceneReady = 22,
         PauseStateChanged = 23,
         EquipStateChanged = 24,
         MapInteractiveActivated = 25,
         MapStartUIAction = 26,
         DialogueAction = 27,
         SharedConfirm = 28,
-        LevelStartSync = 29,
+        SceneGo = 29,
 
         PlayerSnapshot = 30,
         PlayerActionEvent = 31,
@@ -59,21 +62,45 @@ namespace CoopHead.Core.Net
         ParryHit = 35,
         EquipCardInput = 36,
         ScoreContribution = 37,
-        BossPattern = 38,
 
         DealDamageToTarget = 40,
         AuthoritativeReceiverHit = 41,
         BossHealthSync = 42,
         BossPhaseSync = 43,
-        BossTargetSelected = 44,
         ObjectParried = 45,
         LevelOutcome = 46,
         EntitySpawnDestroy = 47,
         EntityStateBatch = 48,
         GuestHazardHit = 49,
 
+        WorldSfx = 50,
+        WorldVfx = 51,
+        PlayerForces = 52,
+        CameraState = 53,
+
         // Dev-only: debug view samples (optional; peers without a handler ignore it).
         DebugStats = 60
+    }
+
+    public enum WorldSfxOp : byte
+    {
+        Play = 1,
+        PlayLoop = 2,
+        Stop = 3,
+        Pause = 4,
+        Unpause = 5,
+        StopAll = 6,
+        StartBgmAlternate = 7,
+        FadeSfxVolume = 8,
+        FadeSfxVolumeLinear = 9,
+        FadeBgmVolume = 10,
+        PlayBgm = 11,
+        StopBgm = 12,
+        PlayBgmPlaylistManually = 13,
+        ChangeBgmPitch = 14,
+        ChangeSfxPitch = 15,
+        Attenuation = 16,
+        Pan = 17
     }
 
     public enum CoopPlayerMode : byte
@@ -126,7 +153,7 @@ namespace CoopHead.Core.Net
         ProtocolVersion = 1,
         ModVersion = 2,
         RoleConflict = 3,
-        /// <summary>The host is past the title/slot select; guests can only join from the menus (D10).</summary>
+        /// <summary>The host is past the title/slot select; guests can only join from the menus.</summary>
         HostInGame = 4
     }
 

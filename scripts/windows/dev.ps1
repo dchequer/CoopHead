@@ -24,13 +24,31 @@ if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
+# VS Code C# Dev Kit injects .NET 10 MSBuild hooks (Microsoft.NET.ProjectData.targets / EnableProjectDataOnBuild)
+# into integrated terminals, which fails under this repo's pinned .NET 9 SDK with MSB4062 (System.Runtime 10.0.0.0).
+$env:EnableProjectDataOnBuild = "false"
+$env:EnableProjectDataInProjectFolder = "false"
+foreach ($hookVar in @(
+    "CustomBeforeMicrosoftCommonProps",
+    "CustomAfterMicrosoftCommonProps",
+    "CustomBeforeMicrosoftCommonTargets",
+    "CustomAfterMicrosoftCommonTargets",
+    "CustomBeforeMicrosoftCSharpTargets",
+    "CustomAfterMicrosoftCSharpTargets"
+)) {
+    $val = [System.Environment]::GetEnvironmentVariable($hookVar)
+    if ($val -and ($val -match 'csdevkit|ProjectData|BuildX')) {
+        Remove-Item "Env:$hookVar" -ErrorAction SilentlyContinue
+    }
+}
+
 switch ($Command) {
     "test" {
-        dotnet test (Join-Path $repoRoot "tests\CoopHead.Tests\CoopHead.Tests.csproj") -c Release @RemainingArgs
+        dotnet test (Join-Path $repoRoot "tests\CoopHead.Tests\CoopHead.Tests.csproj") -c Release -p:EnableProjectDataOnBuild=false @RemainingArgs
         exit $LASTEXITCODE
     }
     "build" {
-        dotnet build (Join-Path $repoRoot "CoopHead.Dev.slnf") -c Release @RemainingArgs
+        dotnet build (Join-Path $repoRoot "CoopHead.Dev.slnf") -c Release -p:EnableProjectDataOnBuild=false @RemainingArgs
         exit $LASTEXITCODE
     }
     "install-bepinex" {

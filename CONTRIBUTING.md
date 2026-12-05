@@ -87,6 +87,18 @@ On macOS, install BepInEx 5 in the Cuphead folder first, then run:
 
 Both commands build the plugin at the draft's commit, upload `coophead-manifest.json` and the DLLs, and remove the Draft Note. The macOS command keeps existing `CoopHead-macOS.dmg` and `CoopHead.app.zip` unchanged, building them only when missing. Pass `--with-launcher` to replace them or `--launcher-only` to update only the macOS assets without changing the plugin or Draft Note. It requires `CoopHeadInstaller.exe` on the release and uses it to make `CoopHead-X.Y.Z.zip` if that ZIP is missing. If the installer is missing, attach it from Windows first. Then publish the draft on GitHub. **Never publish without plugin files**: launchers read `coophead-manifest.json` from the latest release and report "Update check failed" without it.
 
+### Alpha / feature-branch test releases
+
+Use `.github/workflows/alpha-release.yml` when you want friends or testers to playtest an open PR / feature branch through the launcher without manually pulling and building locally:
+
+1. Push your commits to the feature branch (not `master`/`main`).
+2. On GitHub, go to **Actions → Alpha Branch Release → Run workflow**, pick your feature branch under **Use workflow from**, and click **Run workflow** (leave `slug` blank to derive `alpha-<slug>` from the branch name, e.g. `gameplay/thin-guest` → `alpha-gameplay-thin-guest`).
+3. **Re-running after new commits:** run **Alpha Branch Release** on the same branch again. It runs the .NET tests, builds the plugin (`0.2.0-alpha.<slug>.<short_sha>`), force-moves the `alpha-<slug>` tag to the new commit, and replaces the GitHub pre-release assets (`--clobber`).
+4. **How testers install & update:** in the CoopHead launcher, click **Options**, check **Include alpha / branch builds (manual WIP test builds)**, and select `alpha-<slug>` under **Plugin version** (**Latest** does not follow `alpha-*` builds). Once pinned, the launcher checks the file SHA-256 hashes in `coophead-manifest.json` against local DLLs, shows **`VERSION CHANGE AVAILABLE`** / **`SWITCH VERSION`** whenever you publish a new commit, and updates automatically when they click **Launch Cuphead**.
+   - Both players must run the same commit.
+   - Alpha builds intentionally skip the in-game startup update check, so testers should start Cuphead from the launcher (not directly via Steam) when picking up a refreshed branch build.
+5. **Cleanup:** `.github/workflows/alpha-cleanup.yml` (**Alpha Release Cleanup**) automatically deletes the matching `alpha-*` release and tag when the PR closes or the branch is deleted (or can be run manually via `workflow_dispatch`).
+
 ### Fully local
 
 1. Merge the PRs that should ship into `master`.

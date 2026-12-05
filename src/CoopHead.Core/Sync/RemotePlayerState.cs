@@ -81,6 +81,9 @@ namespace CoopHead.Core.Sync
         /// <summary>The partner's motor finished (or refused) the dash it replayed.</summary>
         public void DashEnded() => End(RemoteOverride.Dash);
 
+        /// <summary>A plane super finished without an explicit EndSuper event.</summary>
+        public void SuperEnded() => End(RemoteOverride.Super);
+
         public void BeginParryHit() => Begin(RemoteOverride.ParryHit);
 
         public void EndParryHit() => End(RemoteOverride.ParryHit);

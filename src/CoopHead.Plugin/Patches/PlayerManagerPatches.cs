@@ -141,6 +141,12 @@ namespace CoopHead.Plugin.Patches
             {
                 return true;
             }
+            // Inside a level once players are spawned, let vanilla DoesPlayerExist (!IsDead) govern camera
+            // centering (PlayerManager.GetFirst / Center) and boss targeting when one player dies.
+            if (Level.Current != null && Level.Current.PlayersCreated)
+            {
+                return true;
+            }
 
             if (player == PlayerId.PlayerOne || player == PlayerId.PlayerTwo)
             {
@@ -155,6 +161,10 @@ namespace CoopHead.Plugin.Patches
         private static bool BothPlayersActive_Prefix(ref bool __result)
         {
             if (!IsCoopGameplayAllowed())
+            {
+                return true;
+            }
+            if (Level.Current != null && Level.Current.PlayersCreated)
             {
                 return true;
             }

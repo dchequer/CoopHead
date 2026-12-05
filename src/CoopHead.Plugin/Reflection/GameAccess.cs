@@ -37,7 +37,6 @@ namespace CoopHead.Plugin
 
         // Level & Map
         public static readonly FieldInfo LevelAllowMultiplayer = AccessTools.Field(typeof(Level), "allowMultiplayer");
-        public static readonly MethodInfo MapOnPlayerJoined = AccessTools.Method(typeof(Map), "OnPlayerJoined", new[] { typeof(PlayerId) });
         public static readonly MethodInfo LevelOnWin = AccessTools.Method(typeof(Level), "zHack_OnWin");
         public static readonly MethodInfo LevelOnLose = AccessTools.Method(typeof(Level), "_OnLose");
 
@@ -45,7 +44,6 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo PlayerManagerSlots = AccessTools.Field(typeof(PlayerManager), "playerSlots");
         public static readonly Type PlayerSlotType = typeof(PlayerManager).GetNestedType("PlayerSlot", BindingFlags.Public | BindingFlags.NonPublic);
         public static readonly FieldInfo SlotJoinState = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "joinState") : null;
-        public static readonly FieldInfo SlotCanJoin = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "canJoin") : null;
         public static readonly FieldInfo SlotControllerState = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "controllerState") : null;
         public static readonly FieldInfo SlotDisconnectPlm = PlayerSlotType != null ? AccessTools.Field(PlayerSlotType, "controllerDisconnectFromPlm") : null;
         public static readonly Type JoinStateType = PlayerSlotType != null ? PlayerSlotType.GetNestedType("JoinState", BindingFlags.Public | BindingFlags.NonPublic) : null;
@@ -59,19 +57,14 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo AnyPlayerCheckIfDead = AccessTools.Field(typeof(CupheadInput.AnyPlayerInput), "checkIfDead");
 
         // PlayerData
-        public static readonly FieldInfo PlayerDataInventories = AccessTools.Field(typeof(PlayerData), "inventories");
         public static readonly FieldInfo PlayerDataDialoguerState = AccessTools.Field(typeof(PlayerData), "dialoguerState");
         public static readonly MethodInfo PlayerDataLoadDialogue = AccessTools.Method(typeof(PlayerData), "LoadDialogueVariables");
         public static readonly MethodInfo PlayerDataMigrate = AccessTools.Method(typeof(PlayerData), "Migrate");
-        public static readonly FieldInfo InvWeapons = AccessTools.Field(typeof(PlayerData.PlayerInventory), "_weapons");
-        public static readonly FieldInfo InvSupers = AccessTools.Field(typeof(PlayerData.PlayerInventory), "_supers");
-        public static readonly FieldInfo InvCharms = AccessTools.Field(typeof(PlayerData.PlayerInventory), "_charms");
         public static readonly PropertyInfo SteamSavePathProp = AccessTools.Property(typeof(OnlineInterfaceSteam), "SavePath");
 
         // Shop & Equip UI
         public static readonly FieldInfo ShopPlayerOne = AccessTools.Field(typeof(ShopScene), "playerOne");
         public static readonly FieldInfo ShopPlayerTwo = AccessTools.Field(typeof(ShopScene), "playerTwo");
-        public static readonly PropertyInfo ShopCurrentItem = AccessTools.Property(typeof(ShopScenePlayer), "CurrentItem");
         public static readonly FieldInfo ShopPlayerId = AccessTools.Field(typeof(ShopScenePlayer), "player");
         public static readonly FieldInfo ShopPlayerInput = AccessTools.Field(typeof(ShopScenePlayer), "input");
         public static readonly MethodInfo ShopPlayerPurchase = AccessTools.Method(typeof(ShopScenePlayer), "Purchase");
@@ -101,7 +94,6 @@ namespace CoopHead.Plugin
             ? Enum.Parse(MapInteractiveStateProp.PropertyType, "Inactive")
             : null;
         public static readonly MethodInfo MapInteractiveActivate = AccessTools.Method(typeof(AbstractMapInteractiveEntity), "Activate", new[] { typeof(MapPlayerController) });
-        public static readonly MethodInfo MapDialogueStartSpeechBubble = AccessTools.Method(typeof(MapDialogueInteraction), "StartSpeechBubble");
         public static readonly FieldInfo StartUIPlayer = AccessTools.Field(typeof(AbstractMapSceneStartUI), "player");
         public static readonly PropertyInfo StartUIAbleProp = AccessTools.Property(typeof(AbstractMapSceneStartUI), "Able");
         public static readonly FieldInfo DiffStartUIIndex = AccessTools.Field(typeof(MapDifficultySelectStartUI), "index");
@@ -114,8 +106,6 @@ namespace CoopHead.Plugin
 
         // Scene & Pause
         public static readonly FieldInfo MapUIEquipUI = AccessTools.Field(typeof(MapUI), "equipUI");
-        public static readonly FieldInfo MapUIPauseUI = AccessTools.Field(typeof(MapUI), "pauseUI");
-        public static readonly MethodInfo SceneLoaderOut = AccessTools.Method(typeof(SceneLoader), "Out");
         public static readonly MethodInfo PauseGuiPause = AccessTools.Method(typeof(AbstractPauseGUI), "Pause");
         public static readonly MethodInfo PauseGuiUnpause = AccessTools.Method(typeof(AbstractPauseGUI), "Unpause");
         public static readonly MethodInfo LevelCoinCollect = AccessTools.Method(typeof(LevelCoin), "Collect", new[] { typeof(PlayerId) });
@@ -199,11 +189,12 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo ParryEffectPlayer = AccessTools.Field(typeof(AbstractParryEffect), "player");
         public static readonly FieldInfo ParryEffectSprites = AccessTools.Field(typeof(AbstractParryEffect), "sprites");
         public static readonly FieldInfo ParryEffectSpark = AccessTools.Field(typeof(AbstractParryEffect), "spark");
-        public static readonly FieldInfo ParryEffectParryAttack = AccessTools.Field(typeof(AbstractParryEffect), "parryAttack");
         public static readonly FieldInfo ParryEffectProjectiles = AccessTools.Field(typeof(AbstractParryEffect), "projectiles");
         public static readonly FieldInfo ParryEffectSwitches = AccessTools.Field(typeof(AbstractParryEffect), "switches");
         public static readonly FieldInfo ParryEffectEntities = AccessTools.Field(typeof(AbstractParryEffect), "entities");
         public static readonly FieldInfo ParryEffectDidHitSomething = AccessTools.Field(typeof(AbstractParryEffect), "didHitSomething");
+        public static readonly FieldInfo ParryEffectCancel = AccessTools.Field(typeof(AbstractParryEffect), "cancel");
+        public static readonly MethodInfo ParryEffectHitCr = AccessTools.Method(typeof(AbstractParryEffect), "hit_cr", new[] { typeof(bool) });
         public static readonly MethodInfo ParryEffectOnPaused = AccessTools.Method(typeof(AbstractParryEffect), "OnPaused");
         public static readonly MethodInfo ParryEffectOnSuccess = AccessTools.Method(typeof(AbstractParryEffect), "OnSuccess");
         public static readonly MethodInfo ParryEffectOnUnpaused = AccessTools.Method(typeof(AbstractParryEffect), "OnUnpaused");
@@ -217,12 +208,7 @@ namespace CoopHead.Plugin
         // Raises OnSuperChangedEvent, which is what the HUD super cards listen to.
         public static readonly MethodInfo StatsOnSuperChanged = AccessTools.Method(typeof(PlayerStatsManager), "OnSuperChanged", new[] { typeof(bool) });
         public static readonly MethodInfo StatsOnDeath = AccessTools.Method(typeof(PlayerStatsManager), "OnStatsDeath");
-        public static readonly MethodInfo StatsOnPreRevive = AccessTools.Method(typeof(PlayerStatsManager), "OnPreRevive");
-        public static readonly MethodInfo StatsOnRevive = AccessTools.Method(typeof(PlayerStatsManager), "OnRevive");
-        public static readonly MethodInfo StatsOnPartnerStealHealth = AccessTools.Method(typeof(PlayerStatsManager), "OnPartnerStealHealth");
 
-        public static readonly FieldInfo LevelDeathEffect = AccessTools.Field(typeof(LevelPlayerController), "deathEffect");
-        public static readonly FieldInfo PlaneDeathEffect = AccessTools.Field(typeof(PlanePlayerController), "deathEffect");
         public static readonly MethodInfo LevelPlayerOnDeath = AccessTools.Method(typeof(LevelPlayerController), "OnDeath", new[] { typeof(PlayerId) });
         public static readonly MethodInfo PlanePlayerOnDeath = AccessTools.Method(typeof(PlanePlayerController), "OnDeath", new[] { typeof(PlayerId) });
         public static readonly MethodInfo PlayerOnPreRevive = AccessTools.Method(typeof(AbstractPlayerController), "OnPreRevive", new[] { typeof(UnityEngine.Vector3) });
@@ -231,10 +217,41 @@ namespace CoopHead.Plugin
 
         public static readonly FieldInfo PlayerDamageReceiverPlayer = AccessTools.Field(typeof(PlayerDamageReceiver), "player");
         public static readonly FieldInfo DeathEffectPlayerId = AccessTools.Field(typeof(PlayerDeathEffect), "playerId");
+        public static readonly FieldInfo DeathEffectCuphead = AccessTools.Field(typeof(PlayerDeathEffect), "cuphead");
+        public static readonly FieldInfo DeathEffectMugman = AccessTools.Field(typeof(PlayerDeathEffect), "mugman");
+        public static readonly FieldInfo DeathEffectChalice = AccessTools.Field(typeof(PlayerDeathEffect), "chalice");
+        public static readonly FieldInfo DeathEffectSpriteRenderer = AccessTools.Field(typeof(PlayerDeathEffect), "spriteRenderer");
+        public static readonly FieldInfo DeathEffectEffect = AccessTools.Field(typeof(PlayerDeathEffect), "effect");
+        public static readonly FieldInfo DeathEffectChaliceEffect = AccessTools.Field(typeof(PlayerDeathEffect), "chaliceEffect");
         public static readonly FieldInfo DeathEffectExiting = AccessTools.Field(typeof(PlayerDeathEffect), "exiting");
         public static readonly FieldInfo DeathEffectOnReviveEvent = AccessTools.Field(typeof(PlayerDeathEffect), "OnReviveEvent");
+        public static readonly FieldInfo DeathEffectPlayerMode = AccessTools.Field(typeof(PlayerDeathEffect), "playerMode");
         public static readonly MethodInfo DeathEffectOnParrySwitch = AccessTools.Method(typeof(PlayerDeathEffect), "OnParrySwitch");
         public static readonly MethodInfo DeathEffectReviveOutOfFrame = AccessTools.Method(typeof(PlayerDeathEffect), "ReviveOutOfFrame");
         public static readonly MethodInfo DeathEffectOnReviveParryAnimComplete = AccessTools.Method(typeof(PlayerDeathEffect), "OnReviveParryAnimComplete");
+        public static readonly MethodInfo DeathEffectOnAnimComplete = AccessTools.Method(typeof(PlayerDeathEffect), "OnAnimationComplete");
+        public static readonly MethodInfo DeathEffectOnAnimCompletePlane = AccessTools.Method(typeof(PlayerDeathEffect), "OnAnimationCompletePlane");
+
+        // Thin-Guest: ObjectPool, AbstractProjectile, VelocityManager forces, CupheadLevelCamera
+        public static readonly MethodInfo ProjectileAllowCollisionPlayer = AccessTools.PropertyGetter(typeof(AbstractProjectile), "allowCollisionPlayer");
+        public static readonly MethodInfo ProjectilePlayerSafeTime = AccessTools.PropertyGetter(typeof(AbstractProjectile), "PlayerSafeTime");
+        public static readonly FieldInfo ObjectPoolSpawnedObjects = AccessTools.Field(typeof(ObjectPool), "spawnedObjects");
+        public static readonly FieldInfo LevelMotorVelocityManager = AccessTools.Field(typeof(LevelPlayerMotor), "velocityManager");
+        public static readonly FieldInfo VelMgrGroundForce = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager), "<GroundForce>k__BackingField");
+        public static readonly FieldInfo VelMgrAirForce = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager), "<AirForce>k__BackingField");
+        public static readonly FieldInfo VelMgrForces = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager), "forces");
+        public static readonly FieldInfo ForceYAxis = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager.Force), "yAxisForce");
+        public static readonly FieldInfo ForceEnabled = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager.Force), "enabled");
+        public static readonly FieldInfo ForceValue = AccessTools.Field(typeof(LevelPlayerMotor.VelocityManager.Force), "value");
+        public static readonly FieldInfo CameraLocked = AccessTools.Field(typeof(CupheadLevelCamera), "<cameraLocked>k__BackingField");
+        public static readonly FieldInfo CameraAutoScrolling = AccessTools.Field(typeof(CupheadLevelCamera), "<autoScrolling>k__BackingField");
+        public static readonly FieldInfo CameraLeft = AccessTools.Field(typeof(CupheadLevelCamera), "<Left>k__BackingField");
+        public static readonly FieldInfo CameraRight = AccessTools.Field(typeof(CupheadLevelCamera), "<Right>k__BackingField");
+        public static readonly FieldInfo CameraBottom = AccessTools.Field(typeof(CupheadLevelCamera), "<Bottom>k__BackingField");
+        public static readonly FieldInfo CameraTop = AccessTools.Field(typeof(CupheadLevelCamera), "<Top>k__BackingField");
+        public static readonly FieldInfo CameraTargetPos = AccessTools.Field(typeof(CupheadLevelCamera), "targetPos");
+        public static readonly FieldInfo CameraBasePosition = AccessTools.Field(typeof(AbstractCupheadGameCamera), "_position");
+        public static readonly MethodInfo CameraMove = AccessTools.Method(typeof(AbstractCupheadGameCamera), "Move");
+        public static readonly MethodInfo CameraSetZoom = AccessTools.Method(typeof(AbstractCupheadGameCamera), "set_zoom", new[] { typeof(float) });
     }
 }

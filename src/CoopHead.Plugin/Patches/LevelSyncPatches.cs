@@ -19,10 +19,9 @@ namespace CoopHead.Plugin.Patches
             {
                 LevelSyncController.Instance?.ResetSceneRegistry();
                 EntityTracker.Instance?.ResetLevel();
+                WorldSyncController.Instance?.ResetLevel();
                 ScoreSync.ResetLevel();
-                PatternSync.ResetLevel();
                 PlayerSyncController.Instance?.ResetSceneState();
-                UnityEngine.Random.InitState(SceneCoordinator.CurrentLevelSeed);
             }
         }
 
@@ -356,43 +355,6 @@ namespace CoopHead.Plugin.Patches
                 player != null)
             {
                 __instance.PlayerId = player.id;
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(PlayerManager))]
-    internal static class PlayerTargetSyncPatches
-    {
-        [HarmonyPatch("GetRandom")]
-        [HarmonyPrefix]
-        private static bool GetRandom_Prefix(ref AbstractPlayerController __result)
-        {
-            CoopSessionManager session = CoopSessionManager.Instance;
-            if (session == null || !session.IsActive)
-            {
-                return true;
-            }
-
-            if (!session.IsHost && LevelSyncController.ConsumeTargetOverride(out PlayerId overrideId))
-            {
-                AbstractPlayerController target = PlayerManager.GetPlayer(overrideId);
-                if (target != null)
-                {
-                    __result = target;
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        [HarmonyPatch("GetRandom")]
-        [HarmonyPostfix]
-        private static void GetRandom_Postfix(AbstractPlayerController __result)
-        {
-            CoopSessionManager session = CoopSessionManager.Instance;
-            if (session != null && session.IsActive && session.IsHost && __result != null)
-            {
-                LevelSyncController.Instance?.BroadcastTargetSelection(__result.id);
             }
         }
     }
