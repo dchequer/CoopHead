@@ -56,6 +56,10 @@ namespace CoopHead.Plugin.Sync
         {
             if (effect != null)
             {
+                if (_activeDeathEffects.TryGetValue(id, out PlayerDeathEffect existing) && existing != null && existing != effect)
+                {
+                    _session?.Log?.LogWarning("Duplicate PlayerDeathEffect registered for " + id + " (replacing previous live effect).");
+                }
                 _activeDeathEffects[id] = effect;
             }
         }
@@ -1293,6 +1297,11 @@ namespace CoopHead.Plugin.Sync
             int deaths = reader.ReadInt32();
             float x = reader.ReadSingle();
             float y = reader.ReadSingle();
+
+            if (id != _session.RemotePlayerId)
+            {
+                return;
+            }
 
             AbstractPlayerController remote = PlayerManager.GetPlayer(id);
             if (remote == null || remote.stats == null)
