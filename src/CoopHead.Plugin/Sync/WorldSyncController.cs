@@ -22,6 +22,7 @@ namespace CoopHead.Plugin.Sync
 
         private CoopSessionManager _session;
         private static int _localEffectDepth;
+        private static int _localAudioDepth;
         private readonly Dictionary<string, Effect> _effectPrefabs = new Dictionary<string, Effect>();
         private readonly HashSet<string> _effectMissesLogged = new HashSet<string>();
         private bool _effectPrefabsScanned;
@@ -59,6 +60,7 @@ namespace CoopHead.Plugin.Sync
         public void ResetLevel()
         {
             _localEffectDepth = 0;
+            _localAudioDepth = 0;
             _effectPrefabs.Clear();
             _effectMissesLogged.Clear();
             _effectPrefabsScanned = false;
@@ -85,13 +87,30 @@ namespace CoopHead.Plugin.Sync
 
         // ---------------- Filtering ----------------
 
-        public static bool IsLocalPlayerOrUiSfx(string key)
+        public static void PushLocalAudio() => _localAudioDepth++;
+
+        public static void PopLocalAudio()
         {
-            if (SyncScope.IsActive(SyncDomain.WorldAudioVfx)
+            if (_localAudioDepth > 0)
+            {
+                _localAudioDepth--;
+            }
+        }
+
+        public static bool IsInLocalAudioScope()
+        {
+            return _localAudioDepth > 0
+                || SceneLoader.CurrentlyLoading
+                || SyncScope.IsActive(SyncDomain.WorldAudioVfx)
                 || SyncScope.IsActive(SyncDomain.PlayerAction)
                 || SyncScope.IsActive(SyncDomain.Pause)
                 || SyncScope.IsActive(SyncDomain.MapUI)
-                || SyncScope.IsActive(SyncDomain.Dialogue))
+                || SyncScope.IsActive(SyncDomain.Dialogue);
+        }
+
+        public static bool IsLocalPlayerOrUiSfx(string key)
+        {
+            if (IsInLocalAudioScope())
             {
                 return true;
             }
@@ -103,6 +122,7 @@ namespace CoopHead.Plugin.Sync
             return k.StartsWith("player_")
                 || k.StartsWith("sfx_player_")
                 || k.StartsWith("weapon_")
+                || k.StartsWith("plane_shmup_")
                 || k.StartsWith("chalice_")
                 || k.StartsWith("charm_")
                 || k.StartsWith("level_announcer_")
@@ -175,21 +195,20 @@ namespace CoopHead.Plugin.Sync
 
         // ---------------- Host Send ----------------
 
-        public void HostEmitSfx(WorldSfxOp op, string key = "", int intArg = 0)
+        public void HostEmitSfx(
+            WorldSfxOp op,
+            string key = "",
+            int intArg = 0,
+            float floatA = 0f,
+            float floatB = 0f,
+            float floatC = 0f,
+            bool requiresKey = true)
         {
-            if (!IsActiveLevel || !_session.IsHost || IsLocalPlayerOrUiSfx(key))
+            if (!IsActiveLevel || !_session.IsHost)
             {
                 return;
             }
-            WorldSfxCount++;
-            PacketWriter w = new PacketWriter(48);
-            WorldWire.WriteSfx(w, new WorldSfxMessage { Op = op, Key = key ?? string.Empty, IntArg = intArg });
-            _session.Send(PacketType.WorldSfx, w, SendMode.Reliable);
-        }
-
-        public void HostEmitSfxFade(WorldSfxOp op, string key, float startVolume, float endVolume, float time)
-        {
-            if (!IsActiveLevel || !_session.IsHost || IsLocalPlayerOrUiSfx(key))
+            if (requiresKey ? IsLocalPlayerOrUiSfx(key) : IsInLocalAudioScope())
             {
                 return;
             }
@@ -199,9 +218,10 @@ namespace CoopHead.Plugin.Sync
             {
                 Op = op,
                 Key = key ?? string.Empty,
-                FloatA = startVolume,
-                FloatB = endVolume,
-                FloatC = time
+                IntArg = intArg,
+                FloatA = floatA,
+                FloatB = floatB,
+                FloatC = floatC
             });
             _session.Send(PacketType.WorldSfx, w, SendMode.Reliable);
         }
@@ -382,6 +402,30 @@ namespace CoopHead.Plugin.Sync
                         break;
                     case WorldSfxOp.FadeSfxVolumeLinear:
                         AudioManager.FadeSFXVolumeLinear(msg.Key, msg.FloatA, msg.FloatB, msg.FloatC);
+                        break;
+                    case WorldSfxOp.FadeBgmVolume:
+                        AudioManager.FadeBGMVolume(msg.FloatA, msg.FloatB, msg.IntArg != 0);
+                        break;
+                    case WorldSfxOp.PlayBgm:
+                        AudioManager.PlayBGM();
+                        break;
+                    case WorldSfxOp.StopBgm:
+                        AudioManager.StopBGM();
+                        break;
+                    case WorldSfxOp.PlayBgmPlaylistManually:
+                        AudioManager.PlayBGMPlaylistManually(msg.IntArg != 0);
+                        break;
+                    case WorldSfxOp.ChangeBgmPitch:
+                        AudioManager.ChangeBGMPitch(msg.FloatA, msg.FloatB);
+                        break;
+                    case WorldSfxOp.ChangeSfxPitch:
+                        AudioManager.ChangeSFXPitch(msg.Key, msg.FloatA, msg.FloatB);
+                        break;
+                    case WorldSfxOp.Attenuation:
+                        AudioManager.Attenuation(msg.Key, msg.IntArg != 0, msg.FloatA);
+                        break;
+                    case WorldSfxOp.Pan:
+                        AudioManager.Pan(msg.Key, msg.FloatA);
                         break;
                 }
             }
