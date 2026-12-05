@@ -10,12 +10,17 @@ namespace CoopHead.Plugin.Sync
     {
         private readonly SnapshotInterpolator _interpolator = new SnapshotInterpolator(0.045, 0.08);
         private readonly Dictionary<PlayerId, PlayerDeathEffect> _activeDeathEffects = new Dictionary<PlayerId, PlayerDeathEffect>();
+        private readonly Dictionary<PlayerDeathEffect, float> _deathEffectSpawnAt = new Dictionary<PlayerDeathEffect, float>();
+        private readonly HashSet<PlayerDeathEffect> _deathAnimCompleted = new HashSet<PlayerDeathEffect>();
+        private readonly Dictionary<PlayerDeathEffect, float> _deathExitingSince = new Dictionary<PlayerDeathEffect, float>();
 
         private CoopSessionManager _session;
         private uint _outboundSeq = 1;
         private Vector2 _lastLocalPos;
         private bool _hasLastLocalPos;
         private int _lastAppliedAnimHash;
+        private bool _remotePlaneShrunkInitialized;
+        private bool _remoteLastPlaneShrunk;
         private Vector2 _remoteGhostTargetPos;
         private bool _hasRemoteGhostPos;
         private float _nextGhostSendTime;
@@ -47,9 +52,14 @@ namespace CoopHead.Plugin.Sync
             StopAllCoroutines();
             _remoteState.ResetScene();
             _activeDeathEffects.Clear();
+            _deathEffectSpawnAt.Clear();
+            _deathAnimCompleted.Clear();
+            _deathExitingSince.Clear();
             _hasRemoteGhostPos = false;
             _hasLastLocalPos = false;
             _lastAppliedAnimHash = 0;
+            _remotePlaneShrunkInitialized = false;
+            _remoteLastPlaneShrunk = false;
         }
 
         public void RegisterDeathEffect(PlayerDeathEffect effect, PlayerId id)
@@ -61,6 +71,17 @@ namespace CoopHead.Plugin.Sync
                     _session?.Log?.LogWarning("Duplicate PlayerDeathEffect registered for " + id + " (replacing previous live effect).");
                 }
                 _activeDeathEffects[id] = effect;
+                _deathEffectSpawnAt[effect] = Time.realtimeSinceStartup;
+                _deathAnimCompleted.Remove(effect);
+                _deathExitingSince.Remove(effect);
+            }
+        }
+
+        public void NotifyDeathEffectAnimCompleted(PlayerDeathEffect effect)
+        {
+            if (effect != null)
+            {
+                _deathAnimCompleted.Add(effect);
             }
         }
 
@@ -70,6 +91,9 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
+            _deathEffectSpawnAt.Remove(effect);
+            _deathAnimCompleted.Remove(effect);
+            _deathExitingSince.Remove(effect);
             List<PlayerId> toRemove = null;
             foreach (KeyValuePair<PlayerId, PlayerDeathEffect> kv in _activeDeathEffects)
             {
@@ -95,8 +119,13 @@ namespace CoopHead.Plugin.Sync
             _outboundActionSeq = 0; // both PCs restart action sequences with the next session
             _interpolator.Clear();
             _activeDeathEffects.Clear();
+            _deathEffectSpawnAt.Clear();
+            _deathAnimCompleted.Clear();
+            _deathExitingSince.Clear();
             _hasLastLocalPos = false;
             _hasRemoteGhostPos = false;
+            _remotePlaneShrunkInitialized = false;
+            _remoteLastPlaneShrunk = false;
         }
 
         private void FixedUpdate()
@@ -128,6 +157,7 @@ namespace CoopHead.Plugin.Sync
             HookLocalDash();
             TrackRemoteDash();
             WatchRemoteReviveFlag();
+            WatchDeathEffects();
         }
 
         // ---- Dash (Ch 0 DashStart) ----
@@ -233,9 +263,83 @@ namespace CoopHead.Plugin.Sync
             }
             else if (Time.realtimeSinceStartup - _remoteRevivingSince > StuckReviveSec)
             {
-                GameAccess.PlayerIsReviving.SetValue(remote, false);
                 _remoteRevivingSince = -1f;
-                _session.Log?.LogWarning("Partner revive flag stuck for " + StuckReviveSec + " s; cleared (hp " + remote.stats.Health + ").");
+                _session.Log?.LogWarning("Partner revive flag stuck for " + StuckReviveSec + " s; forcing revive completion (hp " + remote.stats.Health + ").");
+                SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
+                try
+                {
+                    ForceCompletePlayerRevive(remote, remote.transform.position, triggerAnim: false);
+                    _remoteState.SetDead(false);
+                }
+                finally
+                {
+                    actionScope.Dispose();
+                }
+            }
+        }
+
+        private void WatchDeathEffects()
+        {
+            if (Level.Current == null || Level.Current.Ending || _activeDeathEffects.Count == 0
+                || PauseManager.state == PauseManager.State.Paused || Time.timeScale == 0f)
+            {
+                return;
+            }
+            float now = Time.realtimeSinceStartup;
+            List<KeyValuePair<PlayerId, PlayerDeathEffect>> snapshot = new List<KeyValuePair<PlayerId, PlayerDeathEffect>>(_activeDeathEffects);
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                PlayerId id = snapshot[i].Key;
+                PlayerDeathEffect effect = snapshot[i].Value;
+                if (effect == null)
+                {
+                    continue;
+                }
+                bool exiting = GameAccess.DeathEffectExiting != null && (bool)GameAccess.DeathEffectExiting.GetValue(effect);
+                if (!exiting)
+                {
+                    if (!_deathAnimCompleted.Contains(effect)
+                        && _deathEffectSpawnAt.TryGetValue(effect, out float spawnedAt)
+                        && now - spawnedAt > 0.85f)
+                    {
+                        _deathAnimCompleted.Add(effect);
+                        PlayerMode mode = GameAccess.DeathEffectPlayerMode?.GetValue(effect) is PlayerMode pm ? pm : PlayerMode.Level;
+                        _session.Log?.LogWarning("PlayerDeathEffect intro stalled for " + id + " (" + mode + "); triggering float_cr fallback.");
+                        if (mode == PlayerMode.Plane)
+                        {
+                            GameAccess.DeathEffectOnAnimCompletePlane?.Invoke(effect, null);
+                        }
+                        else
+                        {
+                            GameAccess.DeathEffectOnAnimComplete?.Invoke(effect, null);
+                        }
+                    }
+                    continue;
+                }
+
+                if (!_deathExitingSince.TryGetValue(effect, out float exitAt))
+                {
+                    _deathExitingSince[effect] = now;
+                }
+                else if (id == _session.RemotePlayerId && now - exitAt > 0.85f)
+                {
+                    _deathExitingSince.Remove(effect);
+                    AbstractPlayerController remote = PlayerManager.GetPlayer(id);
+                    if (remote != null)
+                    {
+                        _session.Log?.LogWarning("PlayerDeathEffect exit anim stalled for " + id + "; completing revive.");
+                        SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
+                        try
+                        {
+                            ForceCompletePlayerRevive(remote, effect.transform.position, triggerAnim: false);
+                            _remoteState.SetDead(false);
+                        }
+                        finally
+                        {
+                            actionScope.Dispose();
+                        }
+                    }
+                }
             }
         }
 
@@ -537,6 +641,20 @@ namespace CoopHead.Plugin.Sync
             {
                 return;
             }
+            if (!remote.gameObject.activeInHierarchy && GetDeathEffect(remote.id) == null)
+            {
+                SyncScope.Handle actionScope = SyncScope.Enter(SyncDomain.PlayerAction);
+                try
+                {
+                    ForceCompletePlayerRevive(remote, new Vector3(snap.PosX, snap.PosY, 0f), triggerAnim: false);
+                    _remoteState.SetDead(false);
+                }
+                finally
+                {
+                    actionScope.Dispose();
+                }
+                _lastAppliedAnimHash = 0;
+            }
 
             // The parry override ends when the game's own parry controller leaves its Parrying state
             // (both LevelPlayerParryController and PlanePlayerParryController expose State).
@@ -574,13 +692,29 @@ namespace CoopHead.Plugin.Sync
             {
                 GameAccess.PlaneMotorMoveDir?.SetValue(pc.motor, new Trilean2(snap.MoveX, snap.MoveY));
                 ReconcilePlaneWeapon(pc, snap);
+                Animator planeAnim = pc.animationController != null ? pc.animationController.animator : pc.animator;
                 if (pc.animationController != null)
                 {
                     pc.animationController.ShrinkState = snap.Shrunk
                         ? PlanePlayerAnimationController.ShrinkStates.Shrunk
                         : PlanePlayerAnimationController.ShrinkStates.Ready;
                 }
-                SyncAnimator(pc.animationController != null ? pc.animationController.animator : pc.animator, snap.AnimStateHash, snap.AnimNormalizedTime);
+                if (planeAnim != null && planeAnim.layerCount > 1)
+                {
+                    planeAnim.SetLayerWeight(1, snap.Shrunk ? 1f : 0f);
+                }
+                if (!_remotePlaneShrunkInitialized)
+                {
+                    _remotePlaneShrunkInitialized = true;
+                    _remoteLastPlaneShrunk = snap.Shrunk;
+                }
+                else if (snap.Shrunk != _remoteLastPlaneShrunk)
+                {
+                    _remoteLastPlaneShrunk = snap.Shrunk;
+                    AudioManager.Play(snap.Shrunk ? "player_plane_shrink" : "player_plane_expand");
+                    _lastAppliedAnimHash = 0;
+                }
+                SyncAnimator(planeAnim, snap.AnimStateHash, snap.AnimNormalizedTime);
             }
         }
 
@@ -1384,7 +1518,7 @@ namespace CoopHead.Plugin.Sync
                 else if (!dead)
                 {
                     _hasRemoteGhostPos = false;
-                    if (wasDead)
+                    if (wasDead || (!remote.gameObject.activeInHierarchy && GetDeathEffect(id) == null))
                     {
                         ForceCompletePlayerRevive(remote, new Vector3(x, y, 0f), triggerAnim: false);
                     }
@@ -1481,13 +1615,17 @@ namespace CoopHead.Plugin.Sync
                 }
             }
 
-            if (player.IsDead)
+            if (player.IsDead || !player.gameObject.activeInHierarchy)
             {
                 GameAccess.PlayerOnPreRevive?.Invoke(player, new object[] { pos });
                 GameAccess.PlayerOnRevive?.Invoke(player, new object[] { pos });
                 if (player is LevelPlayerController lc && player.stats != null && player.stats.isChalice && lc.motor != null)
                 {
                     GameAccess.LevelPlayerOnChaliceRevive?.Invoke(lc.motor, null);
+                }
+                if (!player.gameObject.activeInHierarchy)
+                {
+                    player.gameObject.SetActive(true);
                 }
             }
             GameAccess.PlayerIsReviving?.SetValue(player, false);

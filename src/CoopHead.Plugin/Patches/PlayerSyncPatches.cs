@@ -311,6 +311,21 @@ namespace CoopHead.Plugin.Patches
                         __instance.StartCoroutine(routine);
                     }
                 }
+                else if (hit.GetComponent<AbstractProjectile>() == null
+                    && hit.GetComponent<CollisionChild>() == null
+                    && hit.GetComponentInParent<AbstractProjectile>() is AbstractProjectile parentProj
+                    && parentProj.CanParry
+                    && GameAccess.ParryEffectProjectiles?.GetValue(__instance) is System.Collections.Generic.List<AbstractProjectile> projs
+                    && !projs.Contains(parentProj))
+                {
+                    projs.Add(parentProj);
+                    bool didHit = GameAccess.ParryEffectDidHitSomething != null && (bool)GameAccess.ParryEffectDidHitSomething.GetValue(__instance);
+                    if (!didHit && GameAccess.ParryEffectHitCr != null
+                        && GameAccess.ParryEffectHitCr.Invoke(__instance, new object[] { false }) is System.Collections.IEnumerator routine)
+                    {
+                        __instance.StartCoroutine(routine);
+                    }
+                }
             }
             return true;
         }
@@ -509,6 +524,20 @@ namespace CoopHead.Plugin.Patches
             }
         }
 
+        [HarmonyPatch("OnAnimationComplete")]
+        [HarmonyPostfix]
+        private static void OnAnimationComplete_Postfix(PlayerDeathEffect __instance)
+        {
+            PlayerSyncController.Instance?.NotifyDeathEffectAnimCompleted(__instance);
+        }
+
+        [HarmonyPatch("OnAnimationCompletePlane")]
+        [HarmonyPostfix]
+        private static void OnAnimationCompletePlane_Postfix(PlayerDeathEffect __instance)
+        {
+            PlayerSyncController.Instance?.NotifyDeathEffectAnimCompleted(__instance);
+        }
+
         [HarmonyPatch("OnDestroy")]
         [HarmonyPostfix]
         private static void OnDestroy_Postfix(PlayerDeathEffect __instance)
@@ -557,6 +586,24 @@ namespace CoopHead.Plugin.Patches
             {
                 PlayerSyncController.Instance?.SendPlayerRevived(deadId, __instance.transform.position, isSteal: true);
             }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlanePlayerAnimationController))]
+    internal static class PlanePlayerAnimSyncPatches
+    {
+        // Remote plane shrink state is driven by snapshots; running HandleShrunk on the remote peer
+        // reads empty local input and spams Shrink_Out / player_plane_expand every snapshot tick.
+        [HarmonyPatch("HandleShrunk")]
+        [HarmonyPrefix]
+        private static bool HandleShrunk_Prefix(PlanePlayerAnimationController __instance)
+        {
+            CoopSessionManager session = CoopSessionManager.Instance;
+            if (session == null || !session.IsActive || __instance == null || __instance.player == null)
+            {
+                return true;
+            }
+            return __instance.player.id != session.RemotePlayerId;
         }
     }
 }

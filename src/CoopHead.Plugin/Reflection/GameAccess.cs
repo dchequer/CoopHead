@@ -225,9 +225,12 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo DeathEffectChaliceEffect = AccessTools.Field(typeof(PlayerDeathEffect), "chaliceEffect");
         public static readonly FieldInfo DeathEffectExiting = AccessTools.Field(typeof(PlayerDeathEffect), "exiting");
         public static readonly FieldInfo DeathEffectOnReviveEvent = AccessTools.Field(typeof(PlayerDeathEffect), "OnReviveEvent");
+        public static readonly FieldInfo DeathEffectPlayerMode = AccessTools.Field(typeof(PlayerDeathEffect), "playerMode");
         public static readonly MethodInfo DeathEffectOnParrySwitch = AccessTools.Method(typeof(PlayerDeathEffect), "OnParrySwitch");
         public static readonly MethodInfo DeathEffectReviveOutOfFrame = AccessTools.Method(typeof(PlayerDeathEffect), "ReviveOutOfFrame");
         public static readonly MethodInfo DeathEffectOnReviveParryAnimComplete = AccessTools.Method(typeof(PlayerDeathEffect), "OnReviveParryAnimComplete");
+        public static readonly MethodInfo DeathEffectOnAnimComplete = AccessTools.Method(typeof(PlayerDeathEffect), "OnAnimationComplete");
+        public static readonly MethodInfo DeathEffectOnAnimCompletePlane = AccessTools.Method(typeof(PlayerDeathEffect), "OnAnimationCompletePlane");
 
         // Thin-Guest: ObjectPool, AbstractProjectile, VelocityManager forces, CupheadLevelCamera
         public static readonly MethodInfo ProjectileAllowCollisionPlayer = AccessTools.PropertyGetter(typeof(AbstractProjectile), "allowCollisionPlayer");
