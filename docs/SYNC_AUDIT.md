@@ -34,12 +34,13 @@
 Before committing, building the release installer, and promoting `v0.2` from beta to Latest:
 
 - [x] **House & Tutorial:** Transitions, loadouts, camera pan, parries, door exits.
-- [x] **World 1 — Botanic Panic (`Veggies`):** Potato/Onion/Carrot phases, Guest damage taken & dealt, `scene_win`.
-- [ ] **World 1 — Forest Follies (`Platforming_Level_1_1`):** Re-verify Run & Gun camera continues following Guest after Host dies (`DoesPlayerExist` fix), pit deaths, coins, exit trigger, results screen.
-- [ ] **World 1 — Ruse of an Ooze (`Slime`):** Phase 1->2 (`bigSlime` `Scene` `Active` flag), Phase 3 (`tombStone`), Animator `Bool` transition stability, bouncing velocity extrapolation.
-- [ ] **World 1 — Floral Fury (`Flower`):** Phase 1->2 visual transition, boomerang/seed projectiles, pollen parryables, platform spawns.
+- [x] **Mausoleum I:** Ghosts orientation, parryability, non-damaging collision, and urn win verified cleanly in Steam P2P (`v12`).
+- [x] **World 1 — Botanic Panic (`Veggies`):** Potato/Onion/Carrot phases (including Onion tear streams), Guest damage taken & dealt, `scene_win`.
+- [ ] **World 1 — Forest Follies (`Platforming_Level_1_1`):** Fixed `EntityKind.Scene` mid-level destroy propagation (`EntityTracker.CanBroadcastDestroy`), silenced `AbstractLevelEntity` parry detection (`ParryEffectSyncPatches`), and `Parryable` hazard-damage deferral during `ParryState.Parrying`; pending Steam P2P re-verify.
+- [ ] **World 1 — Ruse of an Ooze (`Slime`):** Phase 1->2 (`bigSlime` `Scene` `Active` flag & `CanBroadcastDestroy` fix on `Explode()`), Phase 3 (`tombStone`), Animator `Bool` transition stability, bouncing velocity extrapolation; pending Steam P2P re-verify.
+- [ ] **World 1 — Floral Fury (`Flower`):** Phase 1->2 visual transition, boomerang/seed projectiles, `AudioManager.FadeSFXVolume` sync (`WorldSfxOp.FadeSfxVolume`), pollen parryables, platform spawns; pending Steam P2P re-verify.
 - [ ] **World 1 — Clip Joint Calamity (`Frogs`):** Both frogs, fan wind (`PlayerForces`), slot machine / coin / tiger / bull / snake platforms & hazards (`ObjectPool` / `Scene` `Active`).
-- [ ] **World 1 — Threatenin' Zeppelin (`FlyingBlimp`):** Plane boss (`Level.Mode` + `PlanePlayerController`), UFOs, `moonLady` morph, camera `zoom` changes (`CameraState`).
+- [ ] **World 1 — Threatenin' Zeppelin (`FlyingBlimp` / `ShmupTutorial`):** Plane boss (`Level.Mode` + `PlanePlayerController`), `PlayerEffectScopePatches` for `AbstractPlaneWeapon.fireProjectile` VFX/shots, `RemotePlayerState.SuperEnded()` for Plane Super, UFOs, `moonLady` morph, camera `zoom` changes (`CameraState`); pending Steam P2P re-verify.
 - [ ] **World 2 — Fiery Frolic (`Dragon`):** Cloud platforms (`_deferredInactive` non-`ObjectPool` spawns + `LevelPlatform.enabled = true`), phase 2/3 (`LeftSideDragon`), stormy phase-3 visuals.
 - [ ] **World 2 — Aviary Action (`FlyingBird`):** Plane fight, pooled feathers (`ObjectPool.Spawn`/`Recycle`), mini-bird Wally Jr. phase.
 - [ ] **Online Steam P2P Playtest:** Verify non-Twin-Test latency behavior (~40–100 ms RTT), Guest hazard hit feel, revive/steal-HP flows, and zero memory/pool leaks across retries.

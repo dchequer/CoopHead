@@ -4,7 +4,19 @@ All notable changes, architecture decisions, and live co-op bug root cause analy
 
 ---
 
-## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 12`, `gameplay/thin-guest`)
+## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 13`, `gameplay/thin-guest`)
+
+### World 1 Playtest Fixes (`CoopProtocol.Version = 13`)
+- **Plane Weapons & Player Effect Scope (`WorldSyncPatches.cs`, `WorldSyncController.cs`):**
+  - Added `PlayerEffectScopePatches` around `AbstractPlaneWeapon.fireProjectile`, `AbstractLevelWeapon.fireProjectile`, `LevelPlayerWeaponManager.CreateExDust`, `PlanePlayerAnimationController.Breakout`, and `PlayerSuperBeam.OnDealDamage` plus `PlaneLevelEffect`/`PlayerSuper`/`PlaneSuper` recognition in `IsLocalPlayerOrUiEffect`, preventing `WorldVfxSyncPatches.Create_Prefix` from returning `null` to callers that immediately dereference `.transform` (which crashed `AbstractPlaneWeapon.fireWeapon_cr` with `NullReferenceException` on Guest).
+- **Plane Super Override Cleanup (`RemotePlayerState.cs`, `PlayerSyncController.cs`):**
+  - Added `RemotePlayerState.SuperEnded()` and cleared `RemoteOverride.Super` when a remote `PlanePlayerController` leaves `Super` (`PlanePlayerWeaponManager` has no `EndSuper()` method), so snapshot animation sync resumes after a remote Plane Super.
+- **Audio Fade Sync (`PacketType.cs`, `WorldWire.cs`, `WorldSyncPatches.cs`, `WorldSyncController.cs`):**
+  - Bumped `CoopProtocol.Version` to `13`; added `WorldSfxOp.FadeSfxVolume` and `WorldSfxOp.FadeSfxVolumeLinear` forwarding `AudioManager.FadeSFXVolume` / `FadeSFXVolumeLinear` to Guest, fixing looped SFX like `flower_boomerang_1` / `flower_boomerang_2` playing indefinitely on Guest.
+- **Overworld Djimmi Spin Guard (`PlayerSyncPatches.cs`):**
+  - Blocked `MapPlayerAnimationController.UpdateDjimmiCode(int)` for `RemotePlayerId`, preventing un-decayed remote map directions from `ApplyMapAnimation` (`SetDirectionRotation`) from triggering phantom Game Djimmi activations.
+- **Death Effect / Super Guards & Diagnostics (`PlayerSyncController.cs`, `PlayerSyncPatches.cs`, `GameAccess.cs`):**
+  - Guarded `PlayerSyncController.OnRemoteHealthEvent` to accept only `RemotePlayerId`, enforced mutually-exclusive active sprite (`cuphead`/`mugman`/`chalice`) in `PlayerDeathEffectSyncPatches.Init_Postfix`, and added concise event logging on `StartSuper` and `PlayerDeathEffect.Init`.
 
 ### Generic Thin-Guest Fixes & Cleanup (`CoopProtocol.Version = 12`)
 - **Non-Collidable `AbstractMonoBehaviour` Spawns & Guest Coroutine Suppression (`EntityTracker.cs`, `EntityTrackerPatches.cs`, `GuestAiSuppressionPatches.cs`, `EntityReplicator.cs`):**
@@ -14,6 +26,10 @@ All notable changes, architecture decisions, and live co-op bug root cause analy
 - **Dynamic `SpriteRenderer` & `Parryable` Sync + No-Op `OnCollisionPlayer` Filtering (`EntityWire.cs`, `EntityReplicator.cs`, `PacketType.cs`):**
   - Bumped `CoopProtocol.Version` to `12`; expanded `EntitySpawnFlags` (`FlipX`, `FlipY`, `SpriteHidden`) and `EntityState` (`ushort` flags + dynamic `Parryable`, `FlipX`, `FlipY`, `SpriteHidden`). Fixes projectiles/enemies that call `SetParryable(true)` or set `SpriteRenderer.flipY` / `enabled = false` in `Start()` or `Die()` (e.g., `MausoleumLevelGhostBase`).
   - Excluded `AbstractProjectile` subclasses with a 1-byte `ret` `OnCollisionPlayer` override (`HasNoOpOnCollisionPlayer`) and no `CollisionChild` from setting `CanHurt`, preventing non-damaging parryable projectiles (`Mausoleum` ghosts) from dealing false hazard hits on Guest.
+- **Scene Entity Destruction & Guest Parry Fixes (`EntityTracker.cs`, `EntityReplicator.cs`, `PlayerSyncPatches.cs`, `LevelSyncController.cs`, `GameAccess.cs`):**
+  - Broadcast `EntityReplicator.HostDestroyed` for **both `EntityKind.Spawned` and `EntityKind.Scene`** entities destroyed mid-level when `!SceneLoader.CurrentlyLoading`, fixing killed scene-placed Run & Gun enemies (`Lobber`, `FlowerGrunt`, etc.) remaining alive and damaging Guest (`LogOutput.log` verified).
+  - Allowed Guest local parries against silenced parryable `AbstractLevelEntity` components (`!entity.enabled && entity.canParry`) inside `ParryEffectSyncPatches.OnCollision_Prefix` without re-enabling their AI scripts, and preferred exact name matching in `LevelSyncController.OnObjectParried`.
+  - Deferred `TryHandleGuestHazardCollision` damage against `Parryable` hazards while Guest's local player is actively in `ParryState.Parrying`, preventing physics trigger dispatch order from cancelling a parry against pink projectiles/entities.
 - **Dead & Obsolete Code Removal (`GameAccess.cs`, `PacketIO.cs`, `EntityReplicator.cs`, `LevelSyncController.cs`, `SceneCoordinator.cs`, `LevelSyncPatches.cs`):**
   - Removed 17 unused reflection members from `GameAccess.cs`, unused `WriteInt16`/`ReadInt16` from `PacketIO.cs`, unused `_mirrorObjects`/`IsMirror` from `EntityReplicator.cs`, and obsolete Puppet-Mode mid-level `UnityEngine.Random.InitState` reseeding (`BossPhaseSync`, `ReleaseLevelBarrier`, `LevelLifecycleSyncPatches.Awake_Prefix`).
 
