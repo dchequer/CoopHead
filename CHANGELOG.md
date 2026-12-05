@@ -4,7 +4,18 @@ All notable changes, architecture decisions, and live co-op bug root cause analy
 
 ---
 
-## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 14`, `gameplay/thin-guest`)
+## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 15`, `gameplay/thin-guest`)
+
+### Playtest Fixes: Revive Visibility, Frogs & Plane Shrink (`CoopProtocol.Version = 15`)
+- **Death / Revive Visibility & Ghost Float Recovery (`PlayerSyncController.cs`, `PlayerSyncPatches.cs`, `GameAccess.cs`):**
+  - Fixed revived partners becoming invisible (`activeSelf == false`) when `WatchRemoteReviveFlag` cleared `_isReviving` or when `OnRemoteHealthEvent`/`ApplyRemoteSnapshot` ran after `OnPreRevive` already cleared `IsDead` before `reviveDelay_cr` completed; `ForceCompletePlayerRevive` now calls `ForceCompletePlayerRevive` on timeout and checks `!player.gameObject.activeInHierarchy` (`SetActive(true)`).
+  - Hooked `PlayerDeathEffect.OnAnimationComplete`/`OnAnimationCompletePlane` and added `WatchDeathEffects()` so stalled `PlayerDeathEffect` intro/exit animations recover cleanly instead of leaving a ghost frozen without `float_cr()` or stuck exiting.
+- **Plane Shrink Loop Fix (`PlayerSyncPatches.cs`, `PlayerSyncController.cs`):**
+  - Added `PlanePlayerAnimSyncPatches` skipping `PlanePlayerAnimationController.HandleShrunk()` on `RemotePlayerId` so local empty inputs don't repeatedly revert `ShrinkState` to `Shrink_Out` and spam `"player_plane_expand"` every snapshot tick.
+  - Updated `ApplyAnimationState` on `PlanePlayerController` to drive Animator Layer 1 weight (`snap.Shrunk ? 1f : 0f`) and play `"player_plane_shrink"` / `"player_plane_expand"` once per transition.
+- **Frogs Slot Platforms, Multi-Layer Flame & Child Colliders (`PacketType.cs`, `EntityWire.cs`, `EntityReplicator.cs`):**
+  - Bumped `CoopProtocol.Version` to `15`; extended `EntityState` with `ExtraAnimLayers` (syncing Animator layers `1..7` when `layerCount > 1`, fixing `FrogsLevelBisonBullet` `"Small"`/`"Big"` fire layer visibility) and `EntityChildState` with per-child `Collider2D.enabled` (`ChildFlagHasCollider`/`ChildFlagColliderEnabled`) so conditional child hitboxes (`BisonBullet.flame`) stay off until Host enables them.
+  - Added `"Damage Shit!"` trigger `CollisionChild` (`240x40`) on mirrored `AbstractFrogsLevelSlotBullet` entities in `EntityReplicator.CreateMirror` (skipped on Guest when `Start()` is silenced), and invalidated `_colliders` cache when `transform.childCount` changes so late `Start()` child colliders are tracked on Host.
 
 ### Pre-Scan Unity API Coverage (`CoopProtocol.Version = 14`)
 - **Full `AudioManager` Sync & Local Audio Scoping (`PacketType.cs`, `WorldWire.cs`, `WorldSyncController.cs`, `WorldSyncPatches.cs`):**
