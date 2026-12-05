@@ -11,13 +11,15 @@ namespace CoopHead.Plugin.Patches
     /// <summary>
     /// Adds a native "CO-OP" item to LevelPauseGUI (used by both in-level PauseGUI and overworld MapPauseUI),
     /// giving full controller/keyboard access to HUD badge preferences, Unstick Characters, Resync Save, and Disconnect.
-    /// Appends to menuItems so vanilla hardcoded indices 0..7 stay intact.
+    /// Inserts directly after Options so visual and Up/Down selection order match, while remapping shifted
+    /// vanilla indices (OnPause/Init/Select) cleanly.
     /// </summary>
     [HarmonyPatch(typeof(LevelPauseGUI))]
     internal static class PauseCoopMenuPatches
     {
         private const string PauseItemName = "CoopHead_PauseCoop";
         private const int OptionsIndex = 3;
+        private const int VanillaExitDesktopIndex = 7;
 
         private static readonly AccessTools.FieldRef<LevelPauseGUI, Text[]> MenuItems =
             AccessTools.FieldRefAccess<LevelPauseGUI, Text[]>("menuItems");
@@ -64,7 +66,9 @@ namespace CoopHead.Plugin.Patches
 
                 NativeUiTheme.PlaceMenuItemBelow(optionsItem, coopItem, items);
 
-                var updated = new List<Text>(items) { coopItem };
+                int insertIndex = OptionsIndex + 1;
+                var updated = new List<Text>(items);
+                updated.Insert(insertIndex, coopItem);
                 MenuItems(__instance) = updated.ToArray();
 
                 PauseCoopController controller = __instance.gameObject.GetComponent<PauseCoopController>();
@@ -72,11 +76,59 @@ namespace CoopHead.Plugin.Patches
                 {
                     controller = __instance.gameObject.AddComponent<PauseCoopController>();
                 }
-                controller.Init(updated.Count - 1);
+                controller.Init(insertIndex);
             }
             catch (Exception ex)
             {
                 CoopSessionManager.Instance?.Log?.LogWarning("Could not add CO-OP to LevelPauseGUI: " + ex);
+            }
+        }
+
+        [HarmonyPatch("Init", new[] { typeof(bool), typeof(OptionsGUI), typeof(AchievementsGUI), typeof(RestartTowerConfirmGUI) })]
+        [HarmonyPostfix]
+        private static void Init_Postfix(LevelPauseGUI __instance)
+        {
+            PauseCoopController controller = __instance.GetComponent<PauseCoopController>();
+            if (controller == null || controller.CoopItemIndex < 0)
+            {
+                return;
+            }
+            // Vanilla Init() hid index 7 on console; after inserting CO-OP at 4, ExitToTitle is 7 and ExitToDesktop is 8.
+            if (PlatformHelper.IsConsole)
+            {
+                Text[] items = MenuItems(__instance);
+                int shiftedExitDesktop = VanillaExitDesktopIndex + 1;
+                if (items != null && shiftedExitDesktop < items.Length)
+                {
+                    items[VanillaExitDesktopIndex]?.gameObject.SetActive(true);
+                    items[shiftedExitDesktop]?.gameObject.SetActive(false);
+                }
+            }
+        }
+
+        [HarmonyPatch("OnPause")]
+        [HarmonyPostfix]
+        private static void OnPause_Postfix(LevelPauseGUI __instance)
+        {
+            PauseCoopController controller = __instance.GetComponent<PauseCoopController>();
+            if (controller == null || controller.CoopItemIndex < 0)
+            {
+                return;
+            }
+            Text[] items = MenuItems(__instance);
+            if (items == null)
+            {
+                return;
+            }
+            // Vanilla OnPause() hardcodes index 4 for Player2Leave; restore CO-OP at 4 and apply Multiplayer to 5.
+            if (controller.CoopItemIndex < items.Length && items[controller.CoopItemIndex] != null)
+            {
+                items[controller.CoopItemIndex].gameObject.SetActive(true);
+            }
+            int shiftedPlayer2Leave = controller.CoopItemIndex + 1;
+            if (shiftedPlayer2Leave < items.Length && items[shiftedPlayer2Leave] != null)
+            {
+                items[shiftedPlayer2Leave].gameObject.SetActive(PlayerManager.Multiplayer);
             }
         }
 
@@ -98,19 +150,35 @@ namespace CoopHead.Plugin.Patches
 
         [HarmonyPatch("Select")]
         [HarmonyPrefix]
-        private static bool Select_Prefix(LevelPauseGUI __instance)
+        private static bool Select_Prefix(LevelPauseGUI __instance, out int __state)
         {
+            __state = Selection(__instance);
             PauseCoopController controller = __instance.GetComponent<PauseCoopController>();
             if (controller == null || controller.CoopItemIndex < 0)
             {
                 return true;
             }
-            if (Selection(__instance) != controller.CoopItemIndex)
+            if (__state == controller.CoopItemIndex)
             {
-                return true;
+                controller.OpenModal();
+                return false;
             }
-            controller.OpenModal();
-            return false;
+            if (__state > controller.CoopItemIndex)
+            {
+                Selection(__instance) = __state - 1;
+            }
+            return true;
+        }
+
+        [HarmonyPatch("Select")]
+        [HarmonyPostfix]
+        private static void Select_Postfix(LevelPauseGUI __instance, int __state)
+        {
+            PauseCoopController controller = __instance.GetComponent<PauseCoopController>();
+            if (controller != null && controller.CoopItemIndex >= 0 && __state > controller.CoopItemIndex)
+            {
+                Selection(__instance) = __state;
+            }
         }
 
         [HarmonyPatch("OnUnpause")]

@@ -54,6 +54,7 @@ namespace CoopHead.Plugin.UI
         private Action _onClose;
 
         private int _selection;
+        private int _openedFrame = -10;
         private int _closedFrame = -10;
         private string _noticeMessage = string.Empty;
         private float _noticeUntil;
@@ -69,6 +70,8 @@ namespace CoopHead.Plugin.UI
         {
             _canvas = NativeUiTheme.CreateOverlayCanvas("CoopHead_ModalCanvas", sortingOrder, raycast: true);
             _canvas.transform.SetParent(transform, false);
+            CanvasGroup modalGroup = _canvas.gameObject.AddComponent<CanvasGroup>();
+            modalGroup.ignoreParentGroups = true;
 
             _root = new GameObject("ModalRoot");
             _root.transform.SetParent(_canvas.transform, false);
@@ -170,6 +173,7 @@ namespace CoopHead.Plugin.UI
             }
 
             IsOpen = true;
+            _openedFrame = Time.frameCount;
             OpenModals.Add(this);
             _root.SetActive(true);
             RebuildRows();
@@ -333,7 +337,7 @@ namespace CoopHead.Plugin.UI
 
         private void Update()
         {
-            if (!IsOpen)
+            if (!IsOpen || Time.frameCount <= _openedFrame)
             {
                 return;
             }
