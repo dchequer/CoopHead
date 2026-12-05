@@ -251,7 +251,7 @@ namespace CoopHead.Plugin.Patches
     {
         [HarmonyPatch("OnCollision")]
         [HarmonyPrefix]
-        private static bool OnCollision_Prefix(AbstractParryEffect __instance)
+        private static bool OnCollision_Prefix(AbstractParryEffect __instance, GameObject hit, CollisionPhase phase)
         {
             CoopSessionManager session = CoopSessionManager.Instance;
             if (session == null || !session.IsActive || SyncScope.IsActive(SyncDomain.PlayerAction))
@@ -263,6 +263,27 @@ namespace CoopHead.Plugin.Patches
             if (player != null && player.id == session.RemotePlayerId)
             {
                 return false;
+            }
+
+            // GuestAiSuppression disables AbstractLevelEntity components on Guest mirrors/scene enemies;
+            // vanilla AbstractParryEffect.OnCollision checks entity.enabled && entity.canParry, so allow
+            // local Guest parries against silenced parryable entities without re-enabling their AI.
+            if (!session.IsHost && phase == CollisionPhase.Enter && hit != null && player != null && !player.IsDead && player.id == session.LocalPlayerId
+                && !(GameAccess.ParryEffectCancel != null && (bool)GameAccess.ParryEffectCancel.GetValue(__instance)))
+            {
+                AbstractLevelEntity entity = hit.GetComponent<AbstractLevelEntity>();
+                if (entity != null && !entity.enabled && entity.canParry && entity.gameObject.activeInHierarchy
+                    && GameAccess.ParryEffectEntities?.GetValue(__instance) is System.Collections.Generic.List<AbstractLevelEntity> entities
+                    && !entities.Contains(entity))
+                {
+                    entities.Add(entity);
+                    bool didHit = GameAccess.ParryEffectDidHitSomething != null && (bool)GameAccess.ParryEffectDidHitSomething.GetValue(__instance);
+                    if (!didHit && GameAccess.ParryEffectHitCr != null
+                        && GameAccess.ParryEffectHitCr.Invoke(__instance, new object[] { false }) is System.Collections.IEnumerator routine)
+                    {
+                        __instance.StartCoroutine(routine);
+                    }
+                }
             }
             return true;
         }

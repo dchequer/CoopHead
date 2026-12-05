@@ -960,6 +960,11 @@ namespace CoopHead.Plugin.Sync
                 return false;
             }
 
+            if (IsParryable(c) && IsActivelyParrying(owner))
+            {
+                return true;
+            }
+
             if (owner.CanTakeDamage && owner.damageReceiver != null && owner.damageReceiver.enabled)
             {
                 int prevHp = owner.stats != null ? owner.stats.Health : 0;
@@ -973,6 +978,12 @@ namespace CoopHead.Plugin.Sync
                 }
             }
             return true;
+        }
+
+        private static bool IsActivelyParrying(AbstractPlayerController player)
+        {
+            return (player is LevelPlayerController lc && lc.parryController != null && lc.parryController.State == LevelPlayerParryController.ParryState.Parrying)
+                || (player is PlanePlayerController pc && pc.parryController != null && pc.parryController.State == PlanePlayerParryController.ParryState.Parrying);
         }
 
         public void OnLocalPlayerHitBy(AbstractMonoBehaviour c)

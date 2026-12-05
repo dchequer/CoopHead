@@ -585,6 +585,10 @@ namespace CoopHead.Plugin.Sync
                 AbstractLevelEntity e = entities[i];
                 if (e == null || !e.canParry) continue;
                 float d = ((Vector2)e.transform.position - pos).sqrMagnitude;
+                if (!string.IsNullOrEmpty(key) && e.name == key)
+                {
+                    d *= 0.25f;
+                }
                 if (d < bestDist)
                 {
                     bestDist = d;

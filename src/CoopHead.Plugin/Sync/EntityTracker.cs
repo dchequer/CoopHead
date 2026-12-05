@@ -185,7 +185,7 @@ namespace CoopHead.Plugin.Sync
             _pending.Remove(c);
             _deferredInactive.Remove(c);
             uint id = _registry.Unregister(c);
-            if (IsHost && EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
+            if (CanBroadcastDestroy(id))
             {
                 EntityReplicator.Instance?.HostDestroyed(id);
             }
@@ -229,10 +229,15 @@ namespace CoopHead.Plugin.Sync
             _deferredInactive.Remove(c);
             _suppressed.Remove(c.gameObject);
             uint id = _registry.Unregister(c);
-            if (IsHost && EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
+            if (CanBroadcastDestroy(id))
             {
                 EntityReplicator.Instance?.HostDestroyed(id);
             }
+        }
+
+        private bool CanBroadcastDestroy(uint id)
+        {
+            return IsHost && _levelStarted && id != 0 && Level.Current != null && !SceneLoader.CurrentlyLoading;
         }
 
         /// <summary>Network id of a registered entity (or one of its children), 0 if none.</summary>
@@ -395,7 +400,7 @@ namespace CoopHead.Plugin.Sync
                 _nextSweep = Time.realtimeSinceStartup + SweepInterval;
                 Swept += _registry.RemoveWhere(o => o == null, id =>
                 {
-                    if (IsHost && EntityRegistry<AbstractMonoBehaviour>.KindOf(id) == EntityKind.Spawned)
+                    if (CanBroadcastDestroy(id))
                     {
                         EntityReplicator.Instance?.HostDestroyed(id);
                     }

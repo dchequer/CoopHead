@@ -193,6 +193,8 @@ namespace CoopHead.Plugin
         public static readonly FieldInfo ParryEffectSwitches = AccessTools.Field(typeof(AbstractParryEffect), "switches");
         public static readonly FieldInfo ParryEffectEntities = AccessTools.Field(typeof(AbstractParryEffect), "entities");
         public static readonly FieldInfo ParryEffectDidHitSomething = AccessTools.Field(typeof(AbstractParryEffect), "didHitSomething");
+        public static readonly FieldInfo ParryEffectCancel = AccessTools.Field(typeof(AbstractParryEffect), "cancel");
+        public static readonly MethodInfo ParryEffectHitCr = AccessTools.Method(typeof(AbstractParryEffect), "hit_cr", new[] { typeof(bool) });
         public static readonly MethodInfo ParryEffectOnPaused = AccessTools.Method(typeof(AbstractParryEffect), "OnPaused");
         public static readonly MethodInfo ParryEffectOnSuccess = AccessTools.Method(typeof(AbstractParryEffect), "OnSuccess");
         public static readonly MethodInfo ParryEffectOnUnpaused = AccessTools.Method(typeof(AbstractParryEffect), "OnUnpaused");
