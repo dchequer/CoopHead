@@ -4,7 +4,17 @@ All notable changes, architecture decisions, and live co-op bug root cause analy
 
 ---
 
-## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 13`, `gameplay/thin-guest`)
+## [Unreleased] - Thin-Guest (`CoopProtocol.Version = 14`, `gameplay/thin-guest`)
+
+### Pre-Scan Unity API Coverage (`CoopProtocol.Version = 14`)
+- **Full `AudioManager` Sync & Local Audio Scoping (`PacketType.cs`, `WorldWire.cs`, `WorldSyncController.cs`, `WorldSyncPatches.cs`):**
+  - Bumped `CoopProtocol.Version` to `14`; extended `WorldSfxOp` and `WorldWire` to sync `FadeBGMVolume`, `PlayBGM`, `StopBGM`, `PlayBGMPlaylistManually`, `ChangeBGMPitch`, `ChangeSFXPitch`, `Attenuation`, and `Pan`, plus added `plane_shmup_` (`plane_shmup_bomb_fire` / `plane_shmup_bomb_explosion`) to `IsLocalPlayerOrUiSfx`.
+  - Split `WorldSyncController.IsInLocalAudioScope()` from keyed `IsLocalPlayerOrUiSfx(key)` so unkeyed/global operations (`StopAll`, `StartBGMAlternate`, BGM fade/play/stop/pitch) actually replicate instead of short-circuiting on empty keys; gated global audio on `!SceneLoader.CurrentlyLoading` and added `PlayerAudioScopePatches` around player Super and `LevelGameOverGUI` `ChangeBGMPitch` callers.
+- **Non-Null `Effect.Create` Suppression & Player Scopes (`WorldSyncPatches.cs`):**
+  - Replaced `WorldVfxSyncPatches.Create_Prefix` null-return suppression with `Create_Postfix` visual/collider/particle/audio silencing on Guest (`SuppressGuestEffect`) so boss/enemy `Effect.Create(...)` callers that dereference `.transform`, `.Play()`, or `.GetComponent()` never throw `NullReferenceException`.
+  - Added `ArcadePlayerWeaponManager.CreateExDust` and `PlayerLevelSpreadExChild/<trail_cr>c__Iterator0.MoveNext` to `PlayerEffectScopePatches`.
+- **Direct `OnTriggerEnter2D` Exceptions (`GuestAiSuppressionPatches.cs`):**
+  - Patched the only two gameplay subclasses overriding `OnTriggerEnter2D` directly (bypassing `AbstractCollidableObject`): suppressed `FlyingMermaidLevelSplashManager.OnTriggerEnter2D` on Guest so disabled trigger callbacks don't spawn duplicate splashes, and isolated `PirateLevelSquidProjectile.OnTriggerEnter2D` so each peer inks only on its own local player hit (`RemotePlayerId` ignored) and `"Level_Ground"` destruction remains Host-authoritative.
 
 ### World 1 Playtest Fixes (`CoopProtocol.Version = 13`)
 - **Plane Weapons & Player Effect Scope (`WorldSyncPatches.cs`, `WorldSyncController.cs`):**
