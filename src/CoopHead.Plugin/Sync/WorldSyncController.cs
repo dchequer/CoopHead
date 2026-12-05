@@ -21,6 +21,7 @@ namespace CoopHead.Plugin.Sync
         private const float ForceHeartbeatInterval = 0.25f;
 
         private CoopSessionManager _session;
+        private static int _localEffectDepth;
         private readonly Dictionary<string, Effect> _effectPrefabs = new Dictionary<string, Effect>();
         private readonly HashSet<string> _effectMissesLogged = new HashSet<string>();
         private bool _effectPrefabsScanned;
@@ -57,6 +58,7 @@ namespace CoopHead.Plugin.Sync
 
         public void ResetLevel()
         {
+            _localEffectDepth = 0;
             _effectPrefabs.Clear();
             _effectMissesLogged.Clear();
             _effectPrefabsScanned = false;
@@ -110,9 +112,23 @@ namespace CoopHead.Plugin.Sync
                 || k.StartsWith("bgm_");
         }
 
+        public static void PushLocalEffect()
+        {
+            _localEffectDepth++;
+        }
+
+        public static void PopLocalEffect()
+        {
+            if (_localEffectDepth > 0)
+            {
+                _localEffectDepth--;
+            }
+        }
+
         public static bool IsLocalPlayerOrUiEffect(Effect effect)
         {
-            if (SyncScope.IsActive(SyncDomain.WorldAudioVfx)
+            if (_localEffectDepth > 0
+                || SyncScope.IsActive(SyncDomain.WorldAudioVfx)
                 || SyncScope.IsActive(SyncDomain.PlayerAction))
             {
                 return true;
@@ -132,10 +148,13 @@ namespace CoopHead.Plugin.Sync
                     || n.StartsWith("LevelPlayer", StringComparison.Ordinal)
                     || n.StartsWith("PlanePlayer", StringComparison.Ordinal)
                     || n.StartsWith("PlaneWeapon", StringComparison.Ordinal)
+                    || n.StartsWith("PlayerSuper", StringComparison.Ordinal)
+                    || n.StartsWith("PlaneSuper", StringComparison.Ordinal)
                     || n.StartsWith("AbstractParry", StringComparison.Ordinal)
                     || n.StartsWith("ArcadePlayer", StringComparison.Ordinal)
                     || n.StartsWith("Charm", StringComparison.Ordinal)
                     || n.StartsWith("HealerCharm", StringComparison.Ordinal)
+                    || n == "PlaneLevelEffect"
                     || n == "ParryAttackSpark"
                     || n == "MapPlayerDust")
                 {
@@ -147,7 +166,11 @@ namespace CoopHead.Plugin.Sync
                 || goName.StartsWith("weapon")
                 || goName.StartsWith("chalice")
                 || goName.StartsWith("charm")
-                || goName.StartsWith("parry");
+                || goName.StartsWith("parry")
+                || goName.StartsWith("plane_weapon")
+                || goName.StartsWith("plane_player")
+                || goName.StartsWith("shmup")
+                || goName.StartsWith("super_");
         }
 
         // ---------------- Host Send ----------------

@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Reflection;
 using CoopHead.Core.Net;
 using CoopHead.Plugin.Session;
 using CoopHead.Plugin.Sync;
@@ -156,6 +158,37 @@ namespace CoopHead.Plugin.Patches
         [HarmonyPrefix]
         private static bool FadeSFXVolumeLinear_Prefix(string key, float startVolume, float endVolume, float time)
             => HandleFadeSfx(WorldSfxOp.FadeSfxVolumeLinear, key, startVolume, endVolume, time);
+    }
+
+    // Effects created from player weapon/super/plane code use unparented plain Effect prefabs whose
+    // callers immediately dereference .transform; keep them un-suppressed on Guest and un-replicated by Host.
+    [HarmonyPatch]
+    internal static class PlayerEffectScopePatches
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            MethodBase[] targets =
+            {
+                AccessTools.Method(typeof(AbstractPlaneWeapon), "fireProjectile"),
+                AccessTools.Method(typeof(AbstractLevelWeapon), "fireProjectile"),
+                AccessTools.Method(typeof(LevelPlayerWeaponManager), "CreateExDust"),
+                AccessTools.Method(typeof(PlanePlayerAnimationController), "Breakout"),
+                AccessTools.Method(typeof(PlayerSuperBeam), "OnDealDamage")
+            };
+            for (int i = 0; i < targets.Length; i++)
+            {
+                if (targets[i] != null)
+                {
+                    yield return targets[i];
+                }
+            }
+        }
+
+        [HarmonyPrefix]
+        private static void Prefix() => WorldSyncController.PushLocalEffect();
+
+        [HarmonyFinalizer]
+        private static void Finalizer() => WorldSyncController.PopLocalEffect();
     }
 
     [HarmonyPatch(typeof(Effect))]

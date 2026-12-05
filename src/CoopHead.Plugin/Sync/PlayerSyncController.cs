@@ -540,6 +540,11 @@ namespace CoopHead.Plugin.Sync
             {
                 _remoteState.ParryEnded();
             }
+            // Plane supers have no EndSuper() method; clear the Super override once the weapon manager leaves Super.
+            if (_remoteState.ActiveOverride == RemoteOverride.Super && remote is PlanePlayerController planeRemote && !IsPlaneSuperActive(planeRemote))
+            {
+                _remoteState.SuperEnded();
+            }
 
             remote.transform.position = new Vector3(snap.PosX, snap.PosY, remote.transform.position.z);
 
@@ -756,6 +761,20 @@ namespace CoopHead.Plugin.Sync
                 return pc.parryController.State == PlanePlayerParryController.ParryState.Parrying;
             }
             return false;
+        }
+
+        private static bool IsPlaneSuperActive(PlanePlayerController pc)
+        {
+            if (pc == null)
+            {
+                return false;
+            }
+            if (pc.weaponManager != null && pc.weaponManager.states != null
+                && pc.weaponManager.states.super != PlanePlayerWeaponManager.States.Super.Ready)
+            {
+                return true;
+            }
+            return pc.stats != null && pc.stats.State == PlayerStatsManager.PlayerState.Super;
         }
 
         private void SyncAnimator(Animator anim, int stateHash, float normalizedTime)
